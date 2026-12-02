@@ -65,12 +65,6 @@
 //                        has "slot": true and the test slot is busy, it is left out with one line.
 //                        A branch cannot move a check to "observe" for its own merge while the base
 //                        branch still enforces that check: it enforces, and one line says so.
-//   maxPrProductLines    most lines of product code a pull request may add before a "WARNING:" line asks
-//                        the head agent to split it (default 700; null or 0 turns it off). Product code:
-//                        a file in productPaths (any file when that list is empty) that is not paperwork,
-//                        not in docs/, and not a test (by testPaths). Binary files do
-//                        not count. Printed by --check (also with --fast) and by the merge; it never stops
-//                        either one, and never changes the exit code.
 //   highRiskPaths        folders (ending in "/") and files where a mistake costs the most (sign-in,
 //                        money, data deletion). A change that touches one is labelled "high" risk: the
 //                        label and the entries that matched go in the pull request comment and in the
@@ -90,7 +84,7 @@
 //                            before it may stop anything.
 //                        Ten switches can watch: protectedTests, reviewReceipts, duplicateNumbers,
 //                        testReasons, incomingCommits, verifiedStamp, changeChecklist, reviewLevels,
-//                        securityReview, findingAnswers. For events, mergeLock, blockLog, and claimCheck
+//                        securityReview, findingAnswers. For events, mergeLock, and claimCheck
 //                        "observe" is refused: they do not stop a merge, or they run in a git hook.
 //                        For each switch that can watch, the mode used is the stricter of the base
 //                        branch's and the branch's own (enforce over observe over off).
@@ -108,21 +102,16 @@
 //                        reviewReceipts: refuse the merge unless every code commit and hand-resolved
 //                          merge after the base matches an approving review receipt from a model other
 //                          than models.builder and models.headAgent. The rules are in scripts/receipt.mjs.
-//                        blockLog: append one JSON line to <git common dir>/kit-block-log.jsonl for each
-//                          refusal ("blocked": a failed check, a number clash, uncovered commits, GitHub
-//                          refusing the merge as check "github"), each check that passed ("passed"), and
-//                          each merge ("merged"): time, outcome, pull request, branch, check, tip, tree,
-//                          and the code commits' fingerprints. A busy slot, a conflict, a setup failure,
-//                          or a merge call that ran out of time is not a refusal.
 //                        claimCheck: read by the rule checker (scripts/check-plans.mjs, checkClaims). A lead
 //                          branch whose own commit claims a slice the base branch already started fails, so
 //                          two identical claims that git merges cleanly never both land.
 //                        events: write what happens to the project's event log (scripts/events.mjs), in
 //                          the shapes of docs/2026-11-18-dashboard-data-contract.md, section 9: `check-run`
 //                          for each check that really ran, `merge-blocked` when a merge stops with exit
-//                          code 1, `merged`, `weakening`, `slice-closed`, and a `task-done` for each task
-//                          nobody logged when a merge closes a slice. Also `would-block` when a gate on
-//                          "observe" would have stopped a merge, and `finding` for each answer to a review
+//                          code 1, `merged`, `weakening`, and `slice-closed` when a merge closes a slice
+//                          (it prints the tasks nobody recorded and never marks them done). Also
+//                          `would-block` when a gate on "observe" would have stopped a merge, and
+//                          `finding` for each answer to a review
 //                          finding (findingAnswers). An event that cannot be written
 //                          prints one warning line and never stops a check or a merge.
 //                          It also turns on the retry cap: when one check fails for the third time in a
@@ -240,7 +229,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync,
+  closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync,
   renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -250,7 +239,6 @@ import { fileURLToPath } from 'node:url';
 export const EXIT = Object.freeze({ ok: 0, failed: 1, usage: 2, busy: 75 });
 export const CACHE_FILE = 'kit-check-cache.json';
 export const LOG_DIR = 'kit-logs';
-export const BLOCK_LOG_FILE = 'kit-block-log.jsonl';
 export const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 export const MAX_TRIES = 3;
 export const TAIL_LINES = 30;
@@ -258,11 +246,11 @@ export const SLOT_MINUTES = 30;
 export const MERGE_LOCK_MINUTES = 10;
 // The GitHub merge call's hard time limit: half the merge lock's lease, renewed right before the call.
 export const MERGE_CALL_SECONDS = 300;
-export const FEATURES = Object.freeze(['protectedTests', 'reviewReceipts', 'mergeLock', 'duplicateNumbers', 'blockLog', 'claimCheck', 'events', 'testReasons', 'incomingCommits', 'verifiedStamp', 'changeChecklist', 'reviewLevels', 'securityReview', 'findingAnswers']);
+export const FEATURES = Object.freeze(['protectedTests', 'reviewReceipts', 'mergeLock', 'duplicateNumbers', 'claimCheck', 'events', 'testReasons', 'incomingCommits', 'verifiedStamp', 'changeChecklist', 'reviewLevels', 'securityReview', 'findingAnswers']);
 // The three modes of a switch, weakest first. In the settings, true means "enforce" and false means "off".
 export const MODES = Object.freeze(['off', 'observe', 'enforce']);
 // The switches that can watch ("observe"): each of them can stop a merge, so each can also only say
-// that it would have. The other four do not stop a merge, or run in a git hook.
+// that it would have. The other three do not stop a merge, or run in a git hook.
 export const WATCHERS = Object.freeze(['protectedTests', 'reviewReceipts', 'duplicateNumbers', 'testReasons', 'incomingCommits', 'verifiedStamp', 'changeChecklist', 'reviewLevels', 'securityReview', 'findingAnswers']);
 // The review levels, lightest first: the same list as LEVELS in scripts/review-level.mjs.
 export const LEVEL_ORDER = Object.freeze(['quick', 'standard', 'deep']);
@@ -341,9 +329,9 @@ export function modeOf(value) {
 // The stricter of two modes: enforce over observe over off.
 export const stricter = (a, b) => MODES[Math.max(MODES.indexOf(a), MODES.indexOf(b))];
 
-// The pull request size warning (maxPrProductLines): above this many added lines of product code, the
-// check and the merge print one WARNING line. It never stops anything.
-export const DEFAULT_MAX_PR_PRODUCT_LINES = 700;
+// A switch retired in 5.5.0: still accepted with any value, and left out. Remove this list in 6.0.0.
+// (maxPrProductLines, retired too, needs no list: this reads only the settings it knows.)
+const RETIRED_FEATURES = ['blockLog'];
 
 // Fills in defaults for the settings this script uses, and fails loud on a bad "checks" list.
 // features[name] says whether a gate runs at all (true for "observe" and "enforce"); modes[name] says how.
@@ -365,12 +353,8 @@ export function settings(config = {}) {
     plansDir: config.plansDir ?? 'docs/plans',
     buildPrefix: config.buildPrefix ?? 'build/',
     productPaths: config.productPaths ?? [],
-    maxPrProductLines: config.maxPrProductLines === undefined ? DEFAULT_MAX_PR_PRODUCT_LINES : config.maxPrProductLines,
     modes: {},
   };
-  if (out.maxPrProductLines !== null && (!Number.isInteger(out.maxPrProductLines) || out.maxPrProductLines < 0)) {
-    throw new Error('settings: "maxPrProductLines" must be a whole number of lines, 0 or more, or null (0 and null turn the warning off)');
-  }
   for (const key of ['leadPrefixes', 'paperworkPaths', 'checks', 'numberedPaths', 'testPaths', 'highRiskPaths', 'presets', 'checkSettingsPaths', 'snapshotPaths', 'productPaths']) {
     if (!Array.isArray(out[key])) throw new Error(`settings: "${key}" must be a list`);
   }
@@ -383,6 +367,7 @@ export function settings(config = {}) {
   const flags = config.features ?? {};
   if (flags === null || typeof flags !== 'object' || Array.isArray(flags)) throw new Error('settings: "features" must be an object of true/false flags');
   for (const [name, value] of Object.entries(flags)) {
+    if (RETIRED_FEATURES.includes(name)) continue;
     if (!FEATURES.includes(name)) throw new Error(`settings: unknown feature "${name}" (known: ${FEATURES.join(', ')})`);
     const mode = modeOf(value);
     if (mode === null) throw new Error(`settings: "features.${name}" must be true or false, or one of the words "off", "observe", "enforce"`);
@@ -433,6 +418,48 @@ export function checkerArgs({ api, root, branch, baseRef }) {
   }
   if (api >= 3 && baseRef) args.push('--base', baseRef);
   return args;
+}
+
+// Node added --test-concurrency in 18.19.0 and 20.10.0. An older Node stops on the unknown flag.
+export function supportsTestConcurrency(version = process.versions.node) {
+  const [major = 0, minor = 0] = String(version).replace(/^v/, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  if (major >= 21) return true;
+  if (major === 20) return minor >= 10;
+  if (major === 18) return minor >= 19;
+  return false;
+}
+
+// Runs node's test runner on `files` with at most 2 test files at a time, to cap memory. On a Node
+// without --test-concurrency, it runs the files one by one instead and stops at the first failure;
+// each file then writes its own log, named after options.logFile, so no file's output is lost.
+// run(command, args, options) returns { code, tail }, like ctx.run. The result also carries logFile:
+// the log of the last file run.
+export function runNodeTests(files, options, run, version = process.versions.node) {
+  if (supportsTestConcurrency(version)) return { ...run(process.execPath, ['--test', '--test-concurrency=2', ...files], options), logFile: options.logFile };
+  let outcome = { code: 0, tail: '', logFile: options.logFile };
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const logFile = options.logFile.replace(/(\.log)?$/, `-${i + 1}-${slug(file)}$1`);
+    outcome = { ...run(process.execPath, ['--test', file], { ...options, logFile }), logFile };
+    if (outcome.code !== 0) break;
+  }
+  return outcome;
+}
+
+// "./src", "src", and "src/" all mean the folder src/; "." and "./" mean the whole repo ("").
+export function normalFolder(p) {
+  const bare = p.replace(/^(\.\/)+/, '').replace(/^\.$/, '');
+  return !bare || bare.endsWith('/') ? bare : `${bare}/`;
+}
+
+// True when `file` is inside one of `dirs` (a folder, written "src", "./src", "src/", or "." for
+// everything) or is one of them exactly (a file, written "build.rs" or "./build.rs"). Used for
+// productPaths here and in scripts/switch-offs.mjs.
+export function underPath(file, dirs) {
+  return dirs.some((p) => {
+    const folder = normalFolder(p);
+    return file.startsWith(folder) || file === folder.slice(0, -1);
+  });
 }
 
 // A path ending in "/" means everything inside that folder; any other entry is one exact file.
@@ -511,7 +538,7 @@ export function guardScope(cfg, base = cfg) {
   const isTest = (f) => isTestFile(f, testPaths);
   const paperwork = (f) => isPaperwork(f, cfg.paperworkPaths) && isPaperwork(f, base.paperworkPaths);
   const productIn = (c, f) => (c.productPaths?.length
-    ? c.productPaths.some((p) => f.startsWith(p.endsWith('/') ? p : `${p}/`))
+    ? underPath(f, c.productPaths)
     : !isPaperwork(f, c.paperworkPaths) && !isTestFile(f, c.testPaths));
   const enforcedOnBase = new Set((base.checks ?? []).filter((c) => c.observe !== true).map((c) => c.name));
   const heldChecks = (cfg.checks ?? []).filter((c) => c.observe === true && enforcedOnBase.has(c.name)).map((c) => c.name);
@@ -628,10 +655,10 @@ export function planChecks({ tier, checks = [], fast = false, kitTests = [], scr
   const planned = [{ name: 'rules', kind: 'rules', command: 'check-plans', slot: false, keyTree: '' }];
   if (kitTests.length) {
     // The kit's tests read only the files in scripts/, so that folder's hash is enough.
-    planned.push({ name: 'kit tests', kind: 'nodeTests', files: kitTests, command: `node --test ${kitTests.join(' ')}`, slot: false, keyTree: scriptsTree });
+    planned.push({ name: 'kit tests', kind: 'nodeTests', files: kitTests, command: `node --test --test-concurrency=2 ${kitTests.join(' ')}`, slot: false, keyTree: scriptsTree });
   }
   if (scriptTests.length) {
-    planned.push({ name: 'script tests', kind: 'nodeTests', files: scriptTests, command: `node --test ${scriptTests.join(' ')}`, slot: false, keyTree: tree });
+    planned.push({ name: 'script tests', kind: 'nodeTests', files: scriptTests, command: `node --test --test-concurrency=2 ${scriptTests.join(' ')}`, slot: false, keyTree: tree });
   }
   const skipped = [];
   for (const check of checks) {
@@ -931,7 +958,7 @@ function pickSettings({ branch, base, baseRef, checkBase = false }, ctx) {
 // onRun({ name, ok, ms, observed }) is called for each check that really ran; a remembered pass is not a run.
 // A check on "observe" that fails is printed and handed to onRun like any other, then the run goes on:
 // its result carries failed: true. what: "merge" or "check", for that printed line.
-function runChecks({ planned, branch, lead, baseRef, useCache, who, wait = 0, what = 'merge', onPass = () => {}, onRun = () => {} }, ctx) {
+function runChecks({ planned, branch, lead, baseRef, useCache, who, wait = 0, what = 'merge', onRun = () => {} }, ctx) {
   const results = [];
   const logDir = join(ctx.commonDir, LOG_DIR);
   const cachePath = join(ctx.commonDir, CACHE_FILE);
@@ -942,7 +969,6 @@ function runChecks({ planned, branch, lead, baseRef, useCache, who, wait = 0, wh
     if (check.cached) {
       ctx.print(`pass  ${check.name} (cached: these exact files already passed)`);
       results.push({ name: check.name, cached: true, ms: 0 });
-      onPass(check.name);
       continue;
     }
     const logFile = join(logDir, `${logStamp(ctx.now())}-${slug(check.name)}.log`);
@@ -957,7 +983,7 @@ function runChecks({ planned, branch, lead, baseRef, useCache, who, wait = 0, wh
         checker.cleanup();
       }
     } else if (check.kind === 'nodeTests') {
-      outcome = ctx.run(process.execPath, ['--test', ...check.files], options);
+      outcome = runNodeTests(check.files, options, ctx.run, ctx.nodeVersion);
     } else if (check.slot && existsSync(slotScript)) {
       const slotArgs = ['tests', '--who', who, '--minutes', String(SLOT_MINUTES)];
       let waited = false;
@@ -994,7 +1020,7 @@ function runChecks({ planned, branch, lead, baseRef, useCache, who, wait = 0, wh
     if (outcome.code !== 0) {
       ctx.print(`FAIL  ${check.name} (${seconds(ms)}, exit code ${outcome.code})`);
       if (outcome.tail) ctx.print(outcome.tail);
-      ctx.print(`Full output: ${logFile}`);
+      ctx.print(`Full output: ${outcome.logFile ?? logFile}`);
       onRun({ name: check.name, ok: false, ms, observed: check.observe });
       if (!check.observe) return { code: EXIT.failed, results, failed: check.name };
       ctx.print(`watching only: the check "${check.name}" is set to "observe", so its failure does not stop this ${what}.`);
@@ -1005,7 +1031,6 @@ function runChecks({ planned, branch, lead, baseRef, useCache, who, wait = 0, wh
     results.push({ name: check.name, cached: false, ms });
     if (useCache && check.key) recordPass(cachePath, check.key, check.name, ctx.now(), ms);
     onRun({ name: check.name, ok: true, ms, observed: check.observe });
-    onPass(check.name);
   }
   return { code: EXIT.ok, results };
 }
@@ -1536,41 +1561,6 @@ function receiptGate(baseRef, scope, ctx, capOpts = {}) {
   return null;
 }
 
-// With blockLog on: one JSON line per refusal ("blocked": a failed check, a number clash, an uncovered
-// commit, GitHub refusing), per check that passed ("passed"), and per merge ("merged"), appended to
-// <git common dir>/kit-block-log.jsonl. The fingerprints are the receipts' own (patch-ids of the code
-// commits after the base), so a later pass of the same check on the same fingerprints marks a block as
-// mistaken, and new fingerprints mark it as a real catch. memo keeps the tip, tree, and fingerprints
-// for one try, so they are worked out once. Never throws: a log that cannot be written is a warning,
-// and the refusal stands.
-function logBlock({ outcome, check = null, pr, branch, base, baseRef, scope, memo }, ctx) {
-  memo.facts ??= blockFacts(baseRef, scope, ctx);
-  const line = { at: new Date(ctx.now()).toISOString(), outcome, pr, branch, base, check, ...memo.facts };
-  try {
-    appendFileSync(join(ctx.commonDir, BLOCK_LOG_FILE), `${JSON.stringify(line)}\n`);
-  } catch (e) {
-    ctx.print(`Warning: block log: could not write ${join(ctx.commonDir, BLOCK_LOG_FILE)}: ${e.message}`);
-  }
-}
-
-function blockFacts(baseRef, scope, ctx) {
-  let fingerprints = null;
-  try {
-    if (!ctx.neededCommits) throw new Error('scripts/receipt.mjs cannot be loaded');
-    const r = ctx.neededCommits({
-      baseRef,
-      git: ctx.git,
-      isPaperwork: scope.isPaperwork,
-      protectedTests: (z) => protectedTestsChanged(z, scope.testPaths),
-    });
-    if (r.fail) throw new Error(r.fail);
-    fingerprints = r.list.map((c) => ({ commit: c.sha, fingerprint: c.fingerprint }));
-  } catch (e) {
-    ctx.print(`Warning: block log: no fingerprints (${e.message})`);
-  }
-  return { tip: ctx.git(['rev-parse', 'HEAD']).stdout.trim(), tree: treeOf('HEAD^{tree}', ctx), fingerprints };
-}
-
 // With protectedTests on: the existing test files this change touched, printed one per line.
 // Returns { list } or { fail } (the failure text) when git cannot list the changes.
 function protectedTests(baseRef, testPaths, ctx) {
@@ -2099,8 +2089,9 @@ function checkMergeOdometer({ slice, pr, branch, tier, prMergedEvent }, ctx) {
 }
 
 // After GitHub confirms a merge, with events on: the `merged` event, one `weakening` event per ruled
-// weakening, and for each plan the merge moved into completed/ as done, `slice-closed` plus a `task-done`
-// (auto: true) for each task nobody logged as done or dropped. Never throws.
+// weakening, and for each plan the merge moved into completed/ as done, `slice-closed` plus one printed
+// line naming each task nobody recorded as done or dropped. It writes no `task-done`: only an agent
+// that names a saved commit records done (scripts/slice.mjs). Never throws.
 // more: the fields the newer gates add to `merged` (verified, level, checklist), each only when its gate
 // ran. answers: the builder's answers to review findings, one `finding` event each (findingAnswers on).
 function recordMerge({ pr, tier, baseRef, cfg, risk, weak, testReasons, more = {}, answers = [], write }, ctx) {
@@ -2119,11 +2110,10 @@ function recordMerge({ pr, tier, baseRef, cfg, risk, weak, testReasons, more = {
       const shown = ctx.git(['show', `HEAD:${plan.path}`]);
       if (shown.code !== 0 || !planIsDone(shown.stdout)) continue;
       write('slice-closed', { pr }, { slice: plan.slice });
-      if (!ctx.parseTasks || !ctx.taskStates || !ctx.readEvents) throw new Error('scripts/slice.mjs cannot be loaded, so unlogged tasks were not marked done');
+      if (!ctx.parseTasks || !ctx.taskStates || !ctx.readEvents) throw new Error('scripts/slice.mjs cannot be loaded, so unrecorded tasks could not be listed');
       const events = ctx.readEvents(ctx.root, { types: ['task-started', 'task-done', 'task-dropped'] }).events;
-      for (const task of ctx.taskStates(ctx.parseTasks(shown.stdout), events, plan.slice)) {
-        if (task.state !== 'done' && task.state !== 'dropped') write('task-done', { task: task.n, title: task.title, note: null, auto: true }, { slice: plan.slice });
-      }
+      const open = ctx.taskStates(ctx.parseTasks(shown.stdout), events, plan.slice).filter((t) => t.state !== 'done' && t.state !== 'dropped');
+      if (open.length) ctx.print(`Slice ${String(plan.slice).padStart(3, '0')} has unrecorded tasks: ${open.map((t) => `${t.n} (${t.title})`).join(', ')}. The merge did not mark them done.`);
     }
   } catch (e) {
     ctx.print(`Warning: event log: ${e.message}. The merge is done.`);
@@ -2171,71 +2161,11 @@ function treeOf(spec, ctx) {
   return r.code === 0 ? r.stdout.trim() : '';
 }
 
-// ---------- Pull request size ----------
-
-// The rows of `git diff --numstat -z`: [{ added, deleted, file }], added and deleted as text ("-" for a
-// binary file). Each row is "<added>\t<deleted>\t<path>" ending in NUL; a rename or copy is
-// "<added>\t<deleted>\t" then NUL, the old path, NUL, the new path, NUL, and file is the new path.
-// Paths come raw (no quotes, no " => "), so "café/a.ts" and a file named "a => b.ts" read as they are.
-export function parseNumstatZ(text) {
-  const parts = String(text ?? '').split('\0');
-  const rows = [];
-  for (let i = 0; i < parts.length; i++) {
-    const m = /^(-|\d+)\t(-|\d+)\t([\s\S]*)$/.exec(parts[i]);
-    if (!m) continue;
-    let file = m[3];
-    if (file === '') {
-      file = parts[i + 2] ?? '';
-      i += 2;
-    }
-    if (file) rows.push({ added: m[1], deleted: m[2], file });
-  }
-  return rows;
-}
-
-// Added lines of product code in `git diff --numstat -z` output. Binary rows ("-") are skipped. A
-// file counts when it is in productPaths (any file when that list is empty), and is not paperwork, not
-// in docs/, and not a test by testPaths. Returns { lines, files }: the added lines, and the files that counted.
-export function countPrProductAddedLines(numstatZ, { productPaths = [], paperworkPaths = ['docs/', 'AGENTS.md'], testPaths = settings({}).testPaths } = {}) {
-  const inProduct = (f) => !productPaths.length || productPaths.some((p) => f.startsWith(p.endsWith('/') ? p : `${p}/`) || f === p);
-  let lines = 0;
-  const files = [];
-  for (const { added, file } of parseNumstatZ(numstatZ)) {
-    if (added === '-') continue;
-    if (!inProduct(file) || file.startsWith('docs/') || isPaperwork(file, paperworkPaths) || isTestFile(file, testPaths)) continue;
-    lines += Number(added);
-    files.push(file);
-  }
-  return { lines, files };
-}
-
-// The WARNING line when a pull request adds more product lines than max, else null. max null or 0: off.
-export function checkPrSizeWarning({ lines, max }) {
-  if (!Number.isInteger(max) || max <= 0 || lines <= max) return null;
-  return `WARNING: this pull request adds ${lines} lines of product code (maxPrProductLines is ${max}). Split the task into smaller pull requests before spending review rounds on it. This warning does not stop anything.`;
-}
-
-// Prints the size warning for baseRef...HEAD with the settings in use. testPaths: what counts as a
-// test (the guard scope's list, base and branch together). Never throws, never stops a run.
-function printPrSize(baseRef, cfg, testPaths, ctx) {
-  try {
-    const max = cfg.maxPrProductLines === undefined ? DEFAULT_MAX_PR_PRODUCT_LINES : cfg.maxPrProductLines;
-    if (!Number.isInteger(max) || max <= 0) return;
-    const stat = ctx.git(['diff', '--numstat', '-z', `${baseRef}...HEAD`]);
-    if (stat.code !== 0) return;
-    const { lines } = countPrProductAddedLines(stat.stdout, { productPaths: cfg.productPaths ?? [], paperworkPaths: cfg.paperworkPaths ?? ['docs/', 'AGENTS.md'], testPaths });
-    const warning = checkPrSizeWarning({ lines, max });
-    if (warning) ctx.print(warning);
-  } catch {
-    // A size count that cannot be made is not worth a stopped check: the warning is advice only.
-  }
-}
-
 // ---------- The two flows ----------
 // ctx: { root, commonDir, config, git(args), gh(args, { timeoutMs }), run(command, args, { cwd, logFile, name }), print(line), now() }
 //   config is this folder's settings. git and gh return { code, stdout, stderr }. run returns
 //   { code, tail } and writes the full output to logFile.
-//   Optional: configFile (path of the settings file), parseSettings(text or null) to check settings
+//   Optional: nodeVersion (default: this Node's; picks how test files run), configFile (path of the settings file), parseSettings(text or null) to check settings
 //   text with the checker's own loader, reloadConfig() to read this folder's settings again,
 //   checkReceipts, neededCommits, and checkWeakenings (from scripts/receipt.mjs) or receiptsError (why it
 //   could not be loaded). collectWeakenings (scripts/test-changes.mjs) or sorterError, and readSettings
@@ -2303,7 +2233,6 @@ export function checkOnly(opts, ctx) {
   if (diff.code === 0) {
     tier = [...splitZ(diff.stdout), ...unsaved].every(scope.isPaperwork) ? 'paperwork' : 'code';
     printRisk(riskOf([...splitZ(diff.stdout), ...unsaved], scope.highRiskPaths), scope, ctx);
-    printPrSize(baseRef, picked.cfg, scope.testPaths, ctx);
   } else ctx.print(`Warning: cannot compare with ${baseRef}, so this counts as a code change.`);
 
   // Unsaved files are not part of the tree hash, so a remembered pass would be about other files.
@@ -2410,7 +2339,6 @@ function mergeSteps(opts, ctx, lock) {
   let skipped = [];
   let touchedTests;
   let settled = false;
-  let log = () => {};
   let cfg = ctx.config; // the settings in use, from the last try
   let scope = guardScope(cfg); // those and the base branch's, taken together
   let risk = { risk: 'normal', riskPaths: [] };
@@ -2463,13 +2391,9 @@ function mergeSteps(opts, ctx, lock) {
     // What a watching gate would have stopped is written down even with the events switch off: watching
     // has no other use than that record.
     const record = recorder({ on: true, branch: head }, ctx);
-    // A refusal: logged (blockLog on), then stopped. Busy, setup failures, and conflicts are not refusals.
-    // The refusal is printed first, so a log that cannot be written never hides it.
-    const memo = {};
-    log = (outcome, check) => picked.cfg.features.blockLog && logBlock({ outcome, check, pr: opts.pr, branch: head, base, baseRef, scope, memo }, ctx);
+    // A refusal: printed, then stopped. Busy, setup failures, and conflicts are not refusals.
     const refuse = (check, text) => {
       if (text) ctx.print(text);
-      log('blocked', check);
       blocked(text || `The check "${check}" failed.`, check);
       return EXIT.failed;
     };
@@ -2485,12 +2409,8 @@ function mergeSteps(opts, ctx, lock) {
     } }, run, ctx);
     const halt = (check, stopped) => (stopped.refused ? refuse(check, stopped.text) : stop(stopped.code, stopped.text));
     // What a newer gate hands back: nothing when it passed, else a refusal.
-    const verdict = (check, text) => {
-      if (text) return { refused: true, text };
-      log('passed', check);
-      return null;
-    };
-    const clash = gate('duplicateNumbers', 'numbers', () => verdict('numbers', numberClash(scope.numberedPaths, ctx)));
+    const verdict = (text) => (text ? { refused: true, text } : null);
+    const clash = gate('duplicateNumbers', 'numbers', () => verdict(numberClash(scope.numberedPaths, ctx)));
     if (clash) return halt('numbers', clash);
 
     // 4. The tier comes from the list of changed files.
@@ -2501,7 +2421,6 @@ function mergeSteps(opts, ctx, lock) {
     tier = splitZ(diff.stdout).every(scope.isPaperwork) ? 'paperwork' : 'code';
     risk = riskOf(splitZ(diff.stdout), scope.highRiskPaths);
     printRisk(risk, scope, ctx);
-    if (attempt === 1) printPrSize(baseRef, cfg, scope.testPaths, ctx);
     touchedTests = undefined;
     const lost = gate('protectedTests', 'protected tests', () => {
       const touched = protectedTests(baseRef, scope.testPaths, ctx);
@@ -2523,7 +2442,6 @@ function mergeSteps(opts, ctx, lock) {
     };
     const unreviewed = gate('reviewReceipts', 'receipts', () => {
       const stopped = receiptGate(baseRef, reviewed([]), ctx, { branch: head, tier, buildPrefix: cfg.buildPrefix, baseRaw: picked.baseRaw });
-      if (!stopped) log('passed', 'receipts');
       return stopped;
     });
     if (unreviewed) return halt('receipts', unreviewed);
@@ -2534,7 +2452,6 @@ function mergeSteps(opts, ctx, lock) {
       if (found.refused) for (const w of found.items.filter((i) => i.ruling === 'refused')) write('weakening', { pr: opts.pr, kind: w.kind, file: w.file, reason: w.reason, ruling: 'refused', ruledBy: w.ruledBy });
       if (found.code !== undefined) return found;
       weak = found.items;
-      log('passed', 'weakenings');
       return null;
     });
     if (weakened) return halt('weakenings', weakened);
@@ -2567,23 +2484,23 @@ function mergeSteps(opts, ctx, lock) {
     const unstamped = gate('verifiedStamp', 'verified', () => {
       const found = verifiedGate({ baseRef, scope }, ctx);
       more.verified = found.counts;
-      return verdict('verified', found.text);
+      return verdict(found.text);
     });
     if (unstamped) return halt('verified', unstamped);
     const unanswered = gate('changeChecklist', 'checklist', () => {
       const found = checklistGate({ list: listed(), approved: () => approved('changeChecklist') }, ctx);
       more.checklist = found.ids;
-      return verdict('checklist', found.text);
+      return verdict(found.text);
     });
     if (unanswered) return halt('checklist', unanswered);
-    const shallow = gate('reviewLevels', 'review level', () => verdict('review level', levelGate({ want: level('reviewLevels'), approved: () => approved('reviewLevels') }, ctx)));
+    const shallow = gate('reviewLevels', 'review level', () => verdict(levelGate({ want: level('reviewLevels'), approved: () => approved('reviewLevels') }, ctx)));
     if (shallow) return halt('review level', shallow);
-    const unsafe = gate('securityReview', 'security review', () => verdict('security review', securityGate({ want: level('securityReview'), approved: () => approved('securityReview') }, ctx)));
+    const unsafe = gate('securityReview', 'security review', () => verdict(securityGate({ want: level('securityReview'), approved: () => approved('securityReview') }, ctx)));
     if (unsafe) return halt('security review', unsafe);
     const owing = gate('findingAnswers', 'findings', () => {
       const found = findingsGate({ baseRef, branch: head }, ctx);
       answers = found.answers;
-      return verdict('findings', found.text);
+      return verdict(found.text);
     });
     if (owing) return halt('findings', owing);
 
@@ -2607,12 +2524,11 @@ function mergeSteps(opts, ctx, lock) {
       const found = incomingGate({ baseRef, branch: head, buildPrefix: cfg.buildPrefix, useCache }, ctx);
       if (found.ran) onRun({ name: INCOMING, ok: found.code === EXIT.ok, ms: found.ms, observed: scope.modes.incomingCommits === 'observe' });
       if (found.code !== EXIT.ok) return { ...found, refused: found.code === EXIT.failed };
-      log('passed', INCOMING);
       first.push(found.result);
       return null;
     });
     if (incoming) return halt(INCOMING, incoming);
-    const ran = runChecks({ planned: plan.planned, branch: head, lead, baseRef, useCache, who, wait: opts.wait, onPass: (name) => log('passed', name), onRun }, ctx);
+    const ran = runChecks({ planned: plan.planned, branch: head, lead, baseRef, useCache, who, wait: opts.wait, onRun }, ctx);
     if (ran.failed) return refuse(ran.failed, '');
     if (ran.code !== EXIT.ok) return ran.code;
     results = [...first, ...ran.results];
@@ -2667,7 +2583,6 @@ function mergeSteps(opts, ctx, lock) {
   }
   if (done.code !== 0) {
     ctx.print(`GitHub refused the merge of pull request #${opts.pr}: ${(done.stderr || done.stdout).trim()}\nNot merged. If a new commit was pushed, run this again so it is checked.`);
-    log('blocked', 'github');
     blocked(`GitHub refused the merge: ${(done.stderr || done.stdout).trim()}`, 'github');
     return EXIT.failed;
   }
@@ -2696,7 +2611,6 @@ function mergeSteps(opts, ctx, lock) {
   if (tier !== 'paperwork' && mergedSlice !== null) {
     checkMergeOdometer({ slice: mergedSlice, pr: opts.pr, branch: head, tier, prMergedEvent }, ctx);
   }
-  log('merged', null);
   // testReasons: true only when the weakening gate was met, so every weakening in this merge is on record.
   if (scope.events) recordMerge({ pr: opts.pr, tier, baseRef, cfg, risk, weak, testReasons: weak !== undefined, more, answers, write }, ctx);
   // Fetch the just-landed merge commit while still holding the merge lock so a waiting merge's

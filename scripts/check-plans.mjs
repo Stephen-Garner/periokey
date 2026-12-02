@@ -58,14 +58,12 @@
 //   graceReviewRound       allow 1 convergence grace round past the cap when the prior round has
 //                          <= 2 important findings and converged (default true; REV-6)
 //   extraReviewRoundSlices slice ids the owner allowed past maxReviewRounds (read from the base branch)
-//   maxTasksPerSlice       most numbered tasks allowed in a new plan (default 3; null turns the cap off)
-//   maxOwnsPerSlice        most paths allowed in a new plan's "owns" list (default 10; null turns the cap off)
-//   forbidBroadOwns        refuse a new plan whose "owns" claims a whole productPaths or screenPaths root, or a
+//   maxTasksPerSlice       most numbered tasks allowed in a plan (default 3; null turns the cap off)
+//   maxOwnsPerSlice        most paths allowed in a plan's "owns" list (default 10; null turns the cap off)
+//   forbidBroadOwns        refuse a plan whose "owns" claims a whole productPaths or screenPaths root, or a
 //                          folder above one, like apps/, packages/, or "." (default true; false turns it off)
 //   screenPaths            folders that hold screens, like ["apps/mobile/app/"] (default [], and then no screen cap)
-//   maxScreensPerSlice     most "owns" entries inside screenPaths in a new plan (default 2; null turns the cap off)
-//   maxPrProductLines      lines of product code a pull request may add before scripts/merge-pr.mjs prints a
-//                          warning to split it (default 700; null or 0 turns the warning off). It never blocks.
+//   maxScreensPerSlice     most "owns" entries inside screenPaths in a plan (default 2; null turns the cap off)
 //   extraTaskSlices        slice ids the owner allowed past maxTasksPerSlice, maxOwnsPerSlice, forbidBroadOwns,
 //                          or maxScreensPerSlice (read from the base branch)
 //   maxTaskReviewRounds    most review rounds allowed per task before stopping (default 4; null turns the cap off)
@@ -80,7 +78,8 @@
 // "## Tasks" section must hold a numbered list: each task starts a line as "N. text", numbered 1, 2, 3
 // with no gaps or repeats. The plan says what the tasks are; scripts/slice.mjs logs what happened to each
 // one. A new plan also needs the
-// header fields invariants, risk, undo, owns, and proof (NEW_PLAN_FIELDS below explains each).
+// header fields invariants, risk, undo, owns, and proof (NEW_PLAN_FIELDS below explains each). The four
+// size limits above cover every plan a lead branch adds, renames, or edits: one on the base may not grow past them.
 //
 // Path claims: two running plans (in active/, status in_progress or in_review) may not own the same path,
 // or one path inside the other, in their "owns" fields.
@@ -212,7 +211,6 @@ export const DEFAULT_CONFIG = Object.freeze({
   forbidBroadOwns: true,
   screenPaths: [],
   maxScreensPerSlice: 2,
-  maxPrProductLines: 700,
   extraTaskSlices: [],
   maxTaskReviewRounds: 4,
   snapshotPaths: [],
@@ -274,7 +272,9 @@ export function loadConfig(root) {
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isText = (v) => typeof v === 'string' && v.length > 0;
-const NULLABLE_INT_KEYS = new Set(['maxTasksPerSlice', 'maxOwnsPerSlice', 'maxTaskReviewRounds', 'maxScreensPerSlice', 'maxPrProductLines']);
+const NULLABLE_INT_KEYS = new Set(['maxTasksPerSlice', 'maxOwnsPerSlice', 'maxTaskReviewRounds', 'maxScreensPerSlice']);
+// Settings retired in 5.5.0: still accepted with any value, and left out. Remove this list in 6.0.0.
+const RETIRED_SETTINGS = ['maxPrProductLines'];
 
 export function mergeConfig(raw) {
   if (!isObject(raw)) throw new Error(`${CONFIG_FILE} must be a JSON object`);
@@ -283,6 +283,7 @@ export function mergeConfig(raw) {
   };
   const config = { ...DEFAULT_CONFIG };
   for (const [key, value] of Object.entries(raw)) {
+    if (RETIRED_SETTINGS.includes(key)) continue;
     if (!(key in DEFAULT_CONFIG)) throw new Error(`${CONFIG_FILE} has unknown setting "${key}" (allowed: ${Object.keys(DEFAULT_CONFIG).join(', ')})`);
     const want = DEFAULT_CONFIG[key];
     if (NULLABLE_INT_KEYS.has(key)) {
@@ -322,9 +323,6 @@ export function mergeConfig(raw) {
   }
   if (config.maxScreensPerSlice !== null && (!Number.isInteger(config.maxScreensPerSlice) || config.maxScreensPerSlice < 1)) {
     bad('"maxScreensPerSlice" must be a whole number of screen paths, 1 or more, or null to turn the cap off');
-  }
-  if (config.maxPrProductLines !== null && (!Number.isInteger(config.maxPrProductLines) || config.maxPrProductLines < 0)) {
-    bad('"maxPrProductLines" must be a whole number of lines, 0 or more, or null (0 and null turn the warning off)');
   }
   if (config.screenPaths.some((p) => ownPath(p) === null)) bad('"screenPaths" must list folders from the repo root, like "apps/mobile/app/"');
   if (config.maxTaskReviewRounds !== null && (!Number.isInteger(config.maxTaskReviewRounds) || config.maxTaskReviewRounds < 1)) {
@@ -373,6 +371,8 @@ const REVIEW_LINE = /^Review: approved by (\S+) on (\d{4}-\d{2}-\d{2})\s*$/m;
 const CHECKBOX = /^\s*- \[[ xX]\]/m;
 const EM_DASH = '\u2014';
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.expo', '.next', 'dist', 'build', 'coverage']);
+// Skipped only by the disk walk (Rust's build output): a tracked docs/target/ file is still checked.
+const DISK_SKIP_DIRS = new Set([...SKIP_DIRS, 'target']);
 
 // ---------- Reading a plan ----------
 
@@ -843,7 +843,7 @@ function listMarkdownOnDisk(root, dir = root, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (!SKIP_DIRS.has(entry.name)) listMarkdownOnDisk(root, full, out);
+      if (!DISK_SKIP_DIRS.has(entry.name)) listMarkdownOnDisk(root, full, out);
     } else if (entry.name.endsWith('.md')) {
       out.push(relative(root, full).split('\\').join('/'));
     }
@@ -1044,7 +1044,7 @@ export function checkRepo(root, { branch = '', kind = null, git = null, config =
       }
     }
   } else if (kind === 'lead' && git) {
-    // A new plan must be in the log format. When git cannot find the base (a repo with no commits yet),
+    // Changed plans may not grow past the size limits, and a new plan must be in the log format. When git cannot find the base (a repo with no commits yet),
     // there is nothing to compare, so the rule is skipped; the merge script names the base, so it always runs there.
     let facts = null;
     try {
@@ -1067,8 +1067,8 @@ export function checkRepo(root, { branch = '', kind = null, git = null, config =
 
 // A plan file added on this branch must have a "log" field, and a "## Tasks" section with a numbered list
 // (1, 2, 3, no gaps or repeats), so scripts/slice.mjs can log each task by its number. plan.tasks is
-// parseTasks of the plan's text; a plan without it counts as having no tasks. A plan whose file name is
-// already in either plan folder on the base branch is not new: a move from active/ to completed/ that git
+// parseTasks of the plan's text; a plan without it counts as having no tasks. A plan already on the base
+// branch (checkNewPlans says how it is matched) is not new: a move from active/ to completed/ that git
 // did not see as a rename still passes, and so does every plan a project wrote before these rules.
 // A new plan also needs each of NEW_PLAN_FIELDS, and every id its "invariants" lists must be in
 // invariantIds (the ids in docs/invariants.md).
@@ -1128,14 +1128,18 @@ export function screenClaims(owns, screenPaths) {
   });
 }
 
-// basePlanPaths: every plan path on the base branch. A plan whose three-digit id is among them is not new
-// either, so renaming an older plan keeps it an older plan. invariantIds null: the invariants file is not read.
+// Checks each plan a lead branch adds, renames, or edits. A plan is on the base when a base plan in active/ or
+// completed/ has its three-digit number (the same file name first, then the first path in sorted order), so a
+// rename or move keeps it an older plan. invariantIds null: the invariants file is not read.
+// The size gates (tasks, owns, broad owns, screens) cover every changed plan: a plan on the base may keep or
+// shrink its base count past a limit, but not grow, and may keep only a broad path its base plan lists.
+// The format rules (log, numbered tasks, NEW_PLAN_FIELDS, invariants) cover only plans not on the base.
 // baseConfig: when given, extraTaskSlices is read from the base branch's settings, and every size gate uses
 // the stricter of baseConfig and config (the smaller cap, forbidBroadOwns on if either has it, both lists of
 // productPaths and screenPaths), so a branch cannot waive its own size gate in the same pull request.
 export function checkNewPlans({ plans, changes, readBase, config = DEFAULT_CONFIG, baseConfig = null, invariantIds = new Set(), basePlanPaths = [] }) {
   const errors = [];
-  const added = new Set(changes.filter((c) => c.status === 'A' || c.status === 'R').map((c) => c.path));
+  const changed = new Set(changes.filter((c) => ['A', 'R', 'M'].includes(c.status)).map((c) => c.path));
   const extraTaskSlices = (baseConfig ?? config).extraTaskSlices ?? [];
   const maxTasksPerSlice = baseConfig ? stricterCap(baseConfig.maxTasksPerSlice, config.maxTasksPerSlice) : config.maxTasksPerSlice;
   const maxOwnsPerSlice = baseConfig ? stricterCap(baseConfig.maxOwnsPerSlice, config.maxOwnsPerSlice) : config.maxOwnsPerSlice;
@@ -1146,42 +1150,54 @@ export function checkNewPlans({ plans, changes, readBase, config = DEFAULT_CONFI
   const screenCap = screenPaths.length > 0 && Number.isInteger(maxScreensPerSlice) && maxScreensPerSlice > 0;
   // A screen root is broad even with the screen cap off: owning all of it is every screen at once.
   const broadRoots = [...both('productPaths'), ...screenPaths];
+  // A limit, raised to the count the plan already has on the base. null stays off.
+  const limit = (max, baseCount) => (max == null ? max : Math.max(max, baseCount));
+  const ownsOf = (header) => (Array.isArray(header?.owns) ? header.owns.filter((p) => p !== 'none') : []);
   for (const plan of plans) {
-    if (!added.has(plan.path) || !plan.header) continue;
-    const problems = [];
-    if (!('log' in plan.header)) problems.push(`a new plan needs the header field "log: ${logPathFor(plan.file, config)}" (copy ${config.plansDir}/_template.md)`);
+    if (!changed.has(plan.path) || !plan.header) continue;
+    const id = plan.file.match(/^(\d{3})-/)?.[1];
+    const basePath = ['active', 'completed'].map((folder) => `${config.plansDir}/${folder}/${plan.file}`).find((p) => readBase(p) !== null)
+      ?? (id === undefined ? undefined : [...basePlanPaths].sort().find((p) => planFileIn(p, config)?.startsWith(`${id}-`)));
+    const onBase = basePath !== undefined;
+    const baseText = onBase ? readBase(basePath) ?? '' : '';
+    const baseOwns = onBase ? ownsOf(parsePlan(baseText).header) : [];
+    const sizes = [];
     const tasks = plan.tasks ?? [];
-    const taskProblem = tasksProblem(tasks);
-    if (taskProblem) problems.push(`a new plan needs numbered tasks: ${taskProblem}`);
-    const sliceId = Number.isInteger(plan.header.id) ? plan.header.id : Number(plan.file.match(/^(\d{3})-/)?.[1]);
+    const sliceId = Number.isInteger(plan.header.id) ? plan.header.id : Number(id);
     const sliceLabel = Number.isInteger(sliceId) ? `slice ${sliceId}` : 'this slice';
     const extraAllowed = Number.isInteger(sliceId) && extraTaskSlices.includes(sliceId);
-    if (maxTasksPerSlice != null && tasks.length > maxTasksPerSlice && !extraAllowed) {
-      problems.push(`new plan has ${tasks.length} tasks (max ${maxTasksPerSlice}): split the roadmap row into smaller sequential slices, or ask the user to add ${sliceLabel} to "extraTaskSlices" in ${CONFIG_FILE} on the base branch`);
+    const ask = `ask the user to add ${sliceLabel} to "extraTaskSlices" in ${CONFIG_FILE} on the base branch`;
+    const taskMax = limit(maxTasksPerSlice, onBase ? parseTasks(baseText).length : 0);
+    if (taskMax != null && tasks.length > taskMax) {
+      sizes.push(`plan has ${tasks.length} tasks (max ${taskMax}): split the roadmap row into smaller sequential slices, or ${ask}`);
     }
-    const ownedPaths = Array.isArray(plan.header.owns) ? plan.header.owns.filter((p) => p !== 'none') : [];
-    if (maxOwnsPerSlice != null && ownedPaths.length > maxOwnsPerSlice && !extraAllowed) {
-      problems.push(`new plan owns ${ownedPaths.length} paths (max ${maxOwnsPerSlice}): split the slice into smaller slices with narrower ownership, or ask the user to add ${sliceLabel} to "extraTaskSlices" in ${CONFIG_FILE} on the base branch`);
+    const ownedPaths = ownsOf(plan.header);
+    const ownsMax = limit(maxOwnsPerSlice, baseOwns.length);
+    if (ownsMax != null && ownedPaths.length > ownsMax) {
+      sizes.push(`plan owns ${ownedPaths.length} paths (max ${ownsMax}): split the slice into smaller slices with narrower ownership, or ${ask}`);
     }
-    if (forbidBroadOwns && broadRoots.length && !extraAllowed) {
+    if (forbidBroadOwns && broadRoots.length) {
+      const kept = new Set(baseOwns.map((p) => ownPath(p) ?? p));
       for (const entry of ownedPaths) {
         const root = broadClaim(entry, broadRoots);
-        if (root !== null) problems.push(`"owns" lists ${entry}, which claims all of ${root}: own the specific folders or files this slice changes inside it, or ask the user to add ${sliceLabel} to "extraTaskSlices" in ${CONFIG_FILE} on the base branch`);
+        if (root !== null && !kept.has(ownPath(entry) ?? entry)) sizes.push(`"owns" lists ${entry}, which claims all of ${root}: own the specific folders or files this slice changes inside it, or ${ask}`);
       }
     }
     const screens = screenCap ? screenClaims(ownedPaths, screenPaths) : [];
-    if (screens.length > maxScreensPerSlice && !extraAllowed) {
-      problems.push(`new plan owns ${screens.length} screen paths (max ${maxScreensPerSlice}: ${screens.join(', ')}): split the slice so each one builds at most ${maxScreensPerSlice} screens, or ask the user to add ${sliceLabel} to "extraTaskSlices" in ${CONFIG_FILE} on the base branch`);
+    const screenMax = screenCap ? limit(maxScreensPerSlice, screenClaims(baseOwns, screenPaths).length) : null;
+    if (screenMax != null && screens.length > screenMax) {
+      sizes.push(`plan owns ${screens.length} screen paths (max ${screenMax}: ${screens.join(', ')}): split the slice so each one builds at most ${screenMax} screens, or ${ask}`);
     }
-    for (const k of NEW_PLAN_FIELDS) if (!(k in plan.header)) problems.push(`a new plan needs the header field "${k}:" (${FIELD_HINTS[k]})`);
-    const ids = Array.isArray(plan.header.invariants) ? plan.header.invariants.map(String) : [];
-    if (ids.length && invariantIds === null) problems.push(`"invariants" names ${ids.join(', ')}, but ${INVARIANTS_FILE} has no line "${INVARIANTS_MARKER}", so its ids are not read. Add that line once the table has the columns Id, Rule, Area, Check, State`);
-    else for (const id of ids.filter((x) => !invariantIds.has(x))) problems.push(`"invariants" names ${id}, which is not in ${INVARIANTS_FILE}`);
-    if (!problems.length) continue;
-    const id = plan.file.match(/^(\d{3})-/)?.[1];
-    const onBase = ['active', 'completed'].some((folder) => readBase(`${config.plansDir}/${folder}/${plan.file}`) !== null)
-      || (id !== undefined && basePlanPaths.some((p) => planFileIn(p, config)?.startsWith(`${id}-`)));
-    if (onBase) continue;
+    const problems = extraAllowed ? [] : sizes;
+    if (!onBase) {
+      if (!('log' in plan.header)) problems.push(`a new plan needs the header field "log: ${logPathFor(plan.file, config)}" (copy ${config.plansDir}/_template.md)`);
+      const taskProblem = tasksProblem(tasks);
+      if (taskProblem) problems.push(`a new plan needs numbered tasks: ${taskProblem}`);
+      for (const k of NEW_PLAN_FIELDS) if (!(k in plan.header)) problems.push(`a new plan needs the header field "${k}:" (${FIELD_HINTS[k]})`);
+      const ids = Array.isArray(plan.header.invariants) ? plan.header.invariants.map(String) : [];
+      if (ids.length && invariantIds === null) problems.push(`"invariants" names ${ids.join(', ')}, but ${INVARIANTS_FILE} has no line "${INVARIANTS_MARKER}", so its ids are not read. Add that line once the table has the columns Id, Rule, Area, Check, State`);
+      else for (const x of ids.filter((x) => !invariantIds.has(x))) problems.push(`"invariants" names ${x}, which is not in ${INVARIANTS_FILE}`);
+    }
     errors.push(...problems.map((p) => `${plan.path}: ${p}`));
   }
   return errors;

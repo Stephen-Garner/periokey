@@ -135,7 +135,12 @@
 //   - A changed value on a later line of an assertion that spans lines. That file is "unclear", not
 //     "expectation-changed"; it is still a weakening.
 //   - Test helpers, fixtures, and setup files outside "testPaths". A project should add the folders
-//     that hold them to "testPaths", and its own snapshot files to "snapshotPaths".
+//     that hold them to "testPaths", and its own snapshot files to "snapshotPaths". One exception: a
+//     Rust file outside "testPaths" can hold its own tests (#[cfg(test)] mod tests). When a preset
+//     covers ".rs", such a file that is added, changed, deleted, or renamed is "test-removed" when a
+//     test fn (one with #[test], #[tokio::test], or another *::test attribute) on the base branch is
+//     gone by name, and "test-skipped" when a test gains a skip marker (#[ignore]). Comments and
+//     strings do not count. Any other edit to it is product code, not a test edit.
 //   - Whether a renamed test file is still found by the test runner. A rename is "unclear".
 //   - A weakening that was made and undone inside the branch: only the final difference is read.
 //   - Check settings kept in files that change for other reasons (package.json, pyproject.toml,
@@ -157,7 +162,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadConfig, mergeConfig } from './check-plans.mjs';
-import { ALWAYS_ON, FLAKY_KINDS, PRESETS_DIR, validatePreset } from './presets.mjs';
+import { ALWAYS_ON, FLAKY_KINDS, PRESETS_DIR, rustCodeLines, validatePreset } from './presets.mjs';
 
 export const KINDS = Object.freeze(['test-deleted', 'test-removed', 'test-skipped', ...FLAKY_KINDS, 'expectation-changed', 'unclear', 'test-edited', 'ratchet-raised', 'check-removed', 'check-settings-changed']);
 export const REASON_DIR = 'docs/weakenings/';
@@ -172,7 +177,7 @@ export const RATCHETS_FILE = 'kit.ratchets.json';
 // setup and is free; a file added where the base branch already has one of its family is a change.
 const SETTINGS_FAMILIES = [
   ['.oxlintrc', 'oxlint.config'], ['eslint.config', '.eslintrc', '.eslintignore'], ['biome'], ['ruff.toml', '.ruff.toml'], ['.sqlfluff', '.sqlfluffignore'],
-  ['clippy.toml', '.clippy.toml'], ['.squawk.toml'],
+  ['clippy.toml', '.clippy.toml'], ['.squawk.toml'], ['.cargo/'], ['rustfmt.toml', '.rustfmt.toml'], ['deny.toml'],
   ['tsconfig', 'jsconfig'], ['pyrefly.toml'], ['mypy.ini'], ['pyrightconfig'],
   ['jest.config'], ['vitest.config', 'vitest.workspace'], ['playwright.config'], ['pytest.ini', 'tox.ini'], ['.mocharc'],
   // What runs the checks: the commit hooks (lefthook reads lefthook.*, .lefthook.*, and .config/lefthook.*) and CI.
@@ -646,6 +651,61 @@ export function sortTestChange({ file, baseText, tipText, patterns, snapshotPath
   return { kind: found[0].kind, what: found.map((f) => f.what).join('; ') };
 }
 
+// A test attribute: #[test], #[tokio::test], #[tokio::test(flavor = "multi_thread")], #[async_std::test].
+const RUST_TEST_ATTR = /#\[\s*(?:(?:::)?\w+\s*::\s*)*test\s*[\]()]/;
+// A raw identifier (fn r#gen) keeps its r# in the name; Unicode XID identifiers match Rust's own rule.
+const RUST_FN = /\bfn\s+((?:r#)?[\p{XID_Start}_]\p{XID_Continue}*)/gu;
+
+// The tests in Rust text: [{ name, line, skipped }], one per fn whose attributes hold a test attribute.
+// Comments and strings are cut out first (rustCodeLines). A fn's attributes are the text between it
+// and the end of the item before it (a ";", "{", or "}" outside brackets), so #[ignore] or #[test]
+// on a line above, on the same line, or spread over lines inside cfg_attr all count. skipped: a skip
+// marker (skippedTests: the presets' patterns) is in those attributes.
+export function rustTests(text, skippedTests = []) {
+  if (text === null || text === undefined) return [];
+  const code = rustCodeLines(text).join('\n');
+  const tests = [];
+  for (const m of code.matchAll(RUST_FN)) {
+    let depth = 0;
+    let k = m.index - 1;
+    for (; k >= 0; k--) {
+      const ch = code[k];
+      if (ch === ']' || ch === ')') depth++;
+      else if (ch === '[' || ch === '(') depth--;
+      else if (depth <= 0 && (ch === ';' || ch === '{' || ch === '}')) break;
+    }
+    const head = code.slice(k + 1, m.index);
+    if (!RUST_TEST_ATTR.test(head)) continue;
+    const flat = head.replace(/\s+/g, ' ');
+    const skipped = skippedTests.some((re) => re.test(flat) || head.split('\n').some((l) => re.test(l)));
+    tests.push({ name: m[1], line: code.slice(0, m.index).split('\n').length, skipped });
+  }
+  return tests;
+}
+
+// The tests inside a Rust file outside "testPaths" (#[cfg(test)] mod tests), base text against tip
+// text (null: no file on that side, so a new file has no base tests and a deleted one no tip tests).
+// Tests are matched by fn name and counted. Two things count: a test on the base branch that is gone
+// (removed, renamed, or no longer marked a test), and a test that now has a skip marker (#[ignore])
+// it did not have. A comment or a string never counts. Returns { kind, what }, or null.
+export function sortInlineRustTests(baseText, tipText, skippedTests = []) {
+  const count = (tests) => {
+    const m = new Map();
+    for (const t of tests) m.set(t.name, (m.get(t.name) ?? 0) + 1);
+    return m;
+  };
+  const fewer = (a, b) => [...a].filter(([name, n]) => n > (b.get(name) ?? 0)).map(([name]) => name);
+  const base = rustTests(baseText, skippedTests);
+  const tip = rustTests(tipText, skippedTests);
+  const gone = fewer(count(base), count(tip));
+  const newlySkipped = fewer(count(tip.filter((t) => t.skipped)), count(base.filter((t) => t.skipped)));
+  const names = (list) => `${list.slice(0, 3).join(', ')}${list.length > 3 ? ` (and ${list.length - 3} more)` : ''}`;
+  const found = [];
+  if (gone.length) found.push({ kind: 'test-removed', what: `an inline Rust test was removed: ${plural(gone.length, 'test')} on the base branch ${gone.length === 1 ? 'is' : 'are'} gone: ${names(gone)}` });
+  if (newlySkipped.length) found.push({ kind: 'test-skipped', what: `an inline Rust test was skipped: ${plural(newlySkipped.length, 'test')} now ${newlySkipped.length === 1 ? 'has' : 'have'} a skip marker: ${names(newlySkipped)}` });
+  return found.length ? { kind: found[0].kind, what: found.map((f) => f.what).join('; ') } : null;
+}
+
 // kit.ratchets.json, base text against tip text (null: the file is gone). null means nothing was raised.
 export function sortRatchets(baseText, tipText) {
   const read = (text) => {
@@ -702,6 +762,9 @@ export function sortSettings(baseText, tipText, read = JSON.parse) {
     for (const e of missing(tip?.[key], base?.[key])) parts.push(`"${e}" was added to "${key}"${key === 'notYetClean' ? ', so the strict rules are off there' : ''}`);
   }
   for (const [name, value] of Object.entries(base?.features ?? {})) {
+    // blockLog was retired in 5.5.0 and does nothing, so removing it takes nothing away. Remove this in
+    // 6.0.0, with RETIRED_FEATURES in scripts/merge-pr.mjs.
+    if (name === 'blockLog') continue;
     const now = modeOf(tip?.features?.[name]);
     if (modeOf(value) === 'enforce' && now !== 'enforce') parts.push(`the switch ${name} went from enforce to ${now}: ${now === 'observe' ? 'it now only watches' : 'it no longer runs'}`);
   }
@@ -969,6 +1032,9 @@ export function collect({ baseRef, tip = 'HEAD', git, isTest, extraSettingsFiles
     return !baseFiles.some((f) => isCheckSettings(f, family));
   };
   const guards = (file) => isTest(file) || isSnapshot(file, snapshotPaths);
+  // A Rust file is read for its own tests only when a loaded preset covers .rs.
+  const inlineRust = (file) => file.endsWith('.rs') && sets.some((p) => p.extensions.includes('.rs'));
+  const rustSkips = (file) => patternsFor(file, sets).skippedTests;
   // The formatter command is the base branch's. Only when the base branch's copy of a preset cannot
   // be loaded (an older form) does this branch's copy stand in, with a line that says so. A base
   // branch that has no copy at all names no formatter.
@@ -1020,6 +1086,9 @@ export function collect({ baseRef, tip = 'HEAD', git, isTest, extraSettingsFiles
       const parts = sortFlaky(exactLines(before), exactLines(after), now, flakyOf(sets, 'settings')).found;
       if (!(fresh && firstOfFamily(now))) parts.push({ kind: 'check-settings-changed', what: `a lint, type, or test settings file was ${fresh ? 'added' : gone ? 'deleted' : e.to ? `renamed to ${e.to}` : 'changed'}` });
       if (parts.length) sorted = { kind: parts[0].kind, what: parts.map((p) => p.what).join('; ') };
+    } else if (fresh && !guards(now) && inlineRust(now)) {
+      // A new product Rust file: free, unless one of its own tests is skipped.
+      sorted = sortInlineRustTests(null, after, rustSkips(now));
     } else if (fresh) {
       // A new test file is free, unless a line in it writes to something every test shares, or it
       // waits, sets a time limit, or retries.
@@ -1032,8 +1101,14 @@ export function collect({ baseRef, tip = 'HEAD', git, isTest, extraSettingsFiles
       const parts = tested && !isKitFile(now) ? sortFlaky([], exactLines(after), now, patternsFor(now, sets).flaky).found : [];
       if (write) parts.push({ kind: 'unclear', what: `${SHARED_WRITE}: ${cut(write, 80)}` });
       if (parts.length) sorted = { kind: parts[0].kind, what: parts.map((p) => p.what).join('; ') };
-    } else if (!guards(e.file)) testsAdded += e.to && isTest(e.to) ? 1 : 0;
-    else if (gone) sorted = { kind: 'test-deleted', what: `the ${isTest(e.file) ? 'test' : 'snapshot'} file was deleted` };
+    } else if (!guards(e.file)) {
+      testsAdded += e.to && isTest(e.to) ? 1 : 0;
+      // A product Rust file can hold its own tests. Deleted, or renamed to a name that is not .rs,
+      // it has none left on the branch.
+      if (inlineRust(e.file)) sorted = sortInlineRustTests(before, gone || !now.endsWith('.rs') ? null : after, rustSkips(e.file));
+      // Renamed to .rs from another kind of file: as good as a new Rust file, so its skipped tests count.
+      else if (e.to && inlineRust(now) && !guards(now)) sorted = sortInlineRustTests('', after, rustSkips(now));
+    } else if (gone) sorted = { kind: 'test-deleted', what: `the ${isTest(e.file) ? 'test' : 'snapshot'} file was deleted` };
     else if (e.to && !guards(e.to)) sorted = { kind: 'test-deleted', what: `renamed to ${e.to}, which "testPaths" does not count as a test file` };
     else {
       sorted = sortTestChange({ file: now, baseText: before, tipText: after, patterns: patternsFor(now, sets), snapshotPaths });

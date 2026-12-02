@@ -11,6 +11,9 @@
 //   the dashboard shows the progress right away.
 //   A task's state is its newest event: todo (no event yet), doing, done, or dropped. Asking for the
 //   state a task already has writes nothing, so every command is safe to run twice.
+//   "task done" needs --commit: a commit on this branch, not yet on the base branch, that holds the
+//   work. It saves the full id. Record done after that commit and before the merge. This proves the
+//   work was saved, not that it is correct or reviewed.
 //   The slice comes from --slice, or else from the branch name (build/082-x is slice 82). The plan is
 //   read from the working tree's plan folders (their names come from scripts/kit.config.json); a plan
 //   the working tree lacks is read from the base branch (origin/main, else main).
@@ -18,7 +21,7 @@
 //
 // How to run (Node 18 or newer), from the project's main checkout or any of its worktrees:
 //   node scripts/slice.mjs task start <n> [--slice N]
-//   node scripts/slice.mjs task done <n> [--slice N] [--note "..."]
+//   node scripts/slice.mjs task done <n> --commit <id> [--slice N] [--note "..."]
 //   node scripts/slice.mjs task drop <n> --why "..." [--slice N]
 //       A task number that is not in the plan is refused, with the numbers that exist.
 //   node scripts/slice.mjs status [--slice N] [--json]
@@ -56,7 +59,7 @@ const FOLDERS = ['active', 'completed'];
 const PLAN_NAME = /^(\d{3})-[^/]*\.md$/;
 const SHORT_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const USAGE = 'Usage: node scripts/slice.mjs task start <n> [--slice N]\n'
-  + '       node scripts/slice.mjs task done <n> [--slice N] [--note <text>]\n'
+  + '       node scripts/slice.mjs task done <n> --commit <id> [--slice N] [--note <text>]\n'
   + '       node scripts/slice.mjs task drop <n> --why <text> [--slice N]\n'
   + '       node scripts/slice.mjs status [--slice N] [--json]\n'
   + '       node scripts/slice.mjs handoff --next <text> [--slice N] [--thread-pr N] [--note <text>] [--json]\n'
@@ -90,11 +93,12 @@ export function taskStates(tasks, events, slice) {
 
 // One slice's tasks with their states, and the count: { tasks, done, total, logged }.
 // total leaves out dropped tasks. logged: the slice has at least one task event.
-// A slice whose plan status is "done" counts as fully done: every task not dropped is done.
+// A slice whose plan status is "done" and that has no task event counts as fully done: every task
+// not dropped is done. With any task event, it shows the real count.
 export function sliceTasks({ slice, status, tasks }, events) {
   const logged = (events || []).some((e) => e.slice === slice && e.type in TASK_STATE);
   let states = taskStates(tasks || [], events, slice);
-  if (status === 'done') states = states.map((t) => (t.state === 'dropped' ? t : { ...t, state: 'done' }));
+  if (status === 'done' && !logged) states = states.map((t) => (t.state === 'dropped' ? t : { ...t, state: 'done' }));
   const kept = states.filter((t) => t.state !== 'dropped');
   return { tasks: states, done: kept.filter((t) => t.state === 'done').length, total: kept.length, logged };
 }
@@ -332,10 +336,37 @@ const cleanText = (what, v) => {
   return text;
 };
 
+// The full id of commit, which must be in the history of HEAD but not of the base ref. Refuses
+// otherwise, and when there is no base ref or git cannot answer.
+function savedCommit(cwd, commit) {
+  if (!commit) throw refuse('task done needs --commit <id>: a commit on this branch, not yet on the base branch, that holds the work.');
+  const { root, baseRef } = projectOf(cwd);
+  if (!baseRef) throw refuse('There is no base branch here (origin/main or main), so the commit cannot be checked.');
+  let full;
+  try {
+    full = String(commit).startsWith('-') ? '' : git(root, ['rev-parse', '-q', '--verify', `${commit}^{commit}`]).trim();
+  } catch {
+    full = '';
+  }
+  if (!full) throw refuse(`${commit} is not a commit here.`);
+  const inside = (ref) => {
+    try {
+      git(root, ['merge-base', '--is-ancestor', full, ref]);
+      return true;
+    } catch (e) {
+      if (e.status === 1) return false;
+      throw refuse(`git could not say whether ${commit} is in ${ref}.`);
+    }
+  };
+  if (!inside('HEAD')) throw refuse(`${commit} is not on this branch.`);
+  if (inside(baseRef)) throw refuse(`${commit} is already on ${baseRef}. Name a commit this branch has not merged yet.`);
+  return full;
+}
+
 // Writes one task event. action: start, done, or drop. Returns { written, event, slice, task }, where
 // task is { n, title, state, at } after the call. written is false, and nothing is appended, when the
-// task already has that state.
-export function logTask(cwd, action, n, { slice, note = null, why = null } = {}, opts) {
+// task already has that state. done checks commit first, even when the task is already done.
+export function logTask(cwd, action, n, { slice, note = null, why = null, commit = null } = {}, opts) {
   const type = ACTIONS[action];
   if (!type) throw usage('task needs start, done, or drop.');
   if (!/^\d+$/.test(String(n ?? ''))) throw usage(`task ${action} needs the task number, such as 3.`);
@@ -351,10 +382,11 @@ export function logTask(cwd, action, n, { slice, note = null, why = null } = {},
       ? `Slice ${nnn(sl)} has no task ${num}. Its plan (${plan.path}) lists these task numbers: ${plan.tasks.map((t) => t.n).join(', ')}.`
       : `The plan for slice ${nnn(sl)} (${plan.path}) has no numbered tasks under "## Tasks", so there is nothing to log.`);
   }
+  const full = action === 'done' ? savedCommit(cwd, commit) : null;
   const [now] = taskStates([task], readEvents(cwd, { types: TASK_TYPES }).events, sl);
   if (now.state === TASK_STATE[type]) return { written: false, event: null, slice: sl, task: now };
   const data = { task: num, title: task.title };
-  if (action === 'done') data.note = note;
+  if (action === 'done') Object.assign(data, { note, commit: full });
   if (action === 'drop') data.why = why;
   const event = appendEvent(cwd, { type, data, slice: sl }, opts);
   return { written: true, event, slice: sl, task: { ...now, state: TASK_STATE[type], at: event.at } };
@@ -536,8 +568,8 @@ export function run(argv, io = {}) {
       const [action, ...more] = rest;
       if (!ACTIONS[action]) throw usage('task needs start, done, or drop.');
       const o = parseFlags(more);
-      only(o, { start: ['slice'], done: ['slice', 'note'], drop: ['slice', 'why'] }[action], 1);
-      const r = logTask(cwd, action, o._[0], { slice: o.slice, note: o.note, why: o.why }, opts);
+      only(o, { start: ['slice'], done: ['slice', 'note', 'commit'], drop: ['slice', 'why'] }[action], 1);
+      const r = logTask(cwd, action, o._[0], { slice: o.slice, note: o.note, why: o.why, commit: o.commit }, opts);
       const what = `slice ${nnn(r.slice)} task ${r.task.n} (${r.task.title})`;
       out(r.written ? `${r.task.state}: ${what}\n` : `already ${r.task.state} since ${r.task.at}: ${what}; nothing written\n`);
       return 0;

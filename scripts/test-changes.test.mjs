@@ -14,7 +14,7 @@ import { mergeConfig } from './check-plans.mjs';
 import { loadPresets } from './presets.mjs';
 import {
   CHECK_SETTINGS_FILES, KINDS, REASON_DIR, REASON_MAX, changeId, collect, describe, isCheckSettings, isSnapshot, linesOf, netChange, onlyAdded,
-  parseNameStatus, patternsFor, reasonFile, reasonFor, reasonKey, reasonLine, reasonProblem, sameButLayout, sortRatchets, sortSettings, sortTestChange,
+  parseNameStatus, patternsFor, reasonFile, reasonFor, reasonKey, reasonLine, reasonProblem, sameButLayout, sortInlineRustTests, sortRatchets, sortSettings, sortTestChange,
 } from './test-changes.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -257,6 +257,12 @@ test('sortSettings: a removed check, a folder added to notYetClean, or a switch 
   assert.equal(sortSettings(s({}), '{ not json').kind, 'unclear');
 });
 
+test('sortSettings: removing the retired blockLog switch takes nothing away; removing a live switch still counts', () => {
+  const base = JSON.stringify({ features: { blockLog: true, events: true } });
+  assert.equal(sortSettings(base, JSON.stringify({ features: { events: true } })), null);
+  assert.match(sortSettings(base, JSON.stringify({ features: { blockLog: true } })).what, /the switch events went from enforce to off/);
+});
+
 test('isCheckSettings: the default lint, type, and test settings names anywhere in the tree, plus the project\'s own entries', () => {
   for (const file of ['.oxlintrc.json', 'apps/web/eslint.config.mjs', '.eslintrc', '.eslintrc.cjs', 'tsconfig.json', 'apps/web/tsconfig.build.json', 'jest.config.ts', 'vitest.config.mts', 'playwright.config.ts', 'pytest.ini', 'ruff.toml', 'biome.jsonc', 'mypy.ini', 'pyrefly.toml', '.sqlfluff']) {
     assert.equal(isCheckSettings(file, CHECK_SETTINGS_FILES), true, file);
@@ -269,6 +275,85 @@ test('isCheckSettings: the default lint, type, and test settings names anywhere 
   assert.equal(isCheckSettings('apps/web/package.json', more), true, 'a path matches that one file');
   assert.equal(isCheckSettings('package.json', more), false);
   assert.equal(isCheckSettings('config/lint/rules.json', more), true, 'a path ending in "/" is a whole folder');
+});
+
+test('isCheckSettings: Rust settings count too: anything in .cargo/, rustfmt.toml, .rustfmt.toml, and deny.toml', () => {
+  for (const file of ['.cargo/config.toml', '.cargo/audit.toml', 'rustfmt.toml', '.rustfmt.toml', 'crates/core/rustfmt.toml', 'deny.toml', 'clippy.toml']) {
+    assert.equal(isCheckSettings(file, CHECK_SETTINGS_FILES), true, file);
+  }
+  for (const file of ['Cargo.toml', 'Cargo.lock', 'src/cargo.rs', 'docs/rustfmt.md']) {
+    assert.equal(isCheckSettings(file, CHECK_SETTINGS_FILES), false, file);
+  }
+});
+
+// A product Rust file that holds its own tests.
+const LIB_RS = text(
+  'pub fn add(a: i32, b: i32) -> i32 {',
+  '    a + b',
+  '}',
+  '',
+  '#[cfg(test)]',
+  'mod tests {',
+  '    use super::*;',
+  '',
+  '    #[test]',
+  '    fn adds() {',
+  '        assert_eq!(add(1, 2), 3);',
+  '    }',
+  '',
+  '    #[tokio::test]',
+  '    async fn adds_later() {',
+  '        assert_eq!(add(2, 2), 4);',
+  '    }',
+  '}',
+);
+const rustSkips = patternsFor('src/lib.rs', PRESETS).skippedTests;
+
+test('sortInlineRustTests: a test that is gone is test-removed, a test that gains ignore is test-skipped, product edits and new tests are free', () => {
+  const inline = (tip) => sortInlineRustTests(LIB_RS, tip, rustSkips);
+  assert.equal(inline(LIB_RS.replace('    a + b', '    b + a')), null, 'a product edit');
+  assert.equal(inline(LIB_RS.replace('}\n', '}\n\npub fn sub(a: i32, b: i32) -> i32 {\n    a - b\n}\n')), null, 'a new product function');
+  assert.equal(inline(LIB_RS.replace('    #[test]\n', '    #[test]\n    fn more() {\n        assert_eq!(add(0, 0), 0);\n    }\n\n    #[test]\n')), null, 'a new test');
+  const removed = inline(LIB_RS.replace('    #[test]\n', ''));
+  assert.equal(removed.kind, 'test-removed');
+  assert.match(removed.what, /an inline Rust test was removed: 1 test on the base branch is gone: adds$/);
+  assert.equal(inline(LIB_RS.replace('    #[tokio::test]\n', '')).kind, 'test-removed', 'an async runtime test');
+  const skipped = inline(LIB_RS.replace('    #[test]\n', '    #[test]\n    #[ignore = "slow"]\n'));
+  assert.equal(skipped.kind, 'test-skipped');
+  assert.match(skipped.what, /an inline Rust test was skipped: 1 test now has a skip marker: adds$/);
+  assert.equal(inline(LIB_RS.replace('    #[test]\n', '    #[test] #[ignore]\n')).kind, 'test-skipped', 'ignore on the same line');
+  assert.equal(inline(LIB_RS.replace('    #[test]\n', '    #[test]\n    // #[ignore]\n')), null, 'a skip marker in a comment');
+  const both = inline(LIB_RS.replace('    #[test]\n', '').replace('    #[tokio::test]\n', '    #[tokio::test]\n    #[ignore]\n'));
+  assert.equal(both.kind, 'test-removed', 'removed comes first');
+  assert.match(both.what, /removed: .*adds; an inline Rust test was skipped: .*adds_later$/);
+});
+
+test('sortInlineRustTests: comments and strings never count, and a test attribute is paired with the fn it marks', () => {
+  const inline = (base, tip) => sortInlineRustTests(base, tip, rustSkips);
+  assert.equal(inline(LIB_RS, LIB_RS.replace('    #[test]\n', '    #[test] // checks the sum\n')), null, 'a trailing comment on #[test]');
+  const commented = LIB_RS.replace('}\n\n#[cfg(test)]', '}\n\n// #[test]\n/* #[test] /* nested */ #[test] */\nfn helper() {}\n\n#[cfg(test)]');
+  assert.equal(inline(commented, LIB_RS), null, 'a #[test] inside a comment removed, and its fn with it');
+  assert.equal(inline(commented, commented.replace('fn helper() {}', '')), null, 'the fn under commented-out attributes is not a test');
+  const inString = 'const S: &str = "#[test]";\nconst R: &str = r#"#[test]"#;\nfn not_a_test() {}\n';
+  assert.equal(inline(inString, ''), null, 'a #[test] inside a string or raw string');
+  const renamed = inline(LIB_RS, LIB_RS.replace('fn adds()', 'fn sums()'));
+  assert.equal(renamed.kind, 'test-removed', '#[test] fn foo to #[test] fn bar');
+  assert.match(renamed.what, /gone: adds$/);
+  const unmarked = inline(LIB_RS, LIB_RS.replace('    #[tokio::test]\n', '    #[tokio::main]\n'));
+  assert.match(unmarked.what, /gone: adds_later$/, 'a fn that is no longer marked a test');
+  const spread = text('#[cfg(test)]', 'mod t {', '    #[tokio::test(', '        flavor = "multi_thread"', '    )]', '    #[cfg_attr(', '        miri,', '        ignore', '    )]', '    async fn spread() {}', '}');
+  assert.equal(inline(spread.replace(/ {4}#\[cfg_attr\([^\]]*\]\n/, ''), spread).kind, 'test-skipped', 'attributes spread over lines');
+  const glued = inline('#[test] fn/**/works() {}\n', '');
+  assert.match(glued?.what ?? '', /gone: works$/, 'a block comment between fn and its name keeps them two words');
+  const raw = inline('#[test] fn r#gen() {}\n', '#[test] fn r#other() {}\n');
+  assert.equal(raw?.kind, 'test-removed', 'a raw identifier renamed');
+  assert.match(raw.what, /gone: r#gen$/);
+  const unicode = inline('#[test] fn 加算() {}\n', '');
+  assert.equal(unicode?.kind, 'test-removed', 'a non-ASCII Rust identifier removed');
+  assert.match(unicode.what, /gone: 加算$/);
+  assert.equal(inline(null, LIB_RS), null, 'a new file with plain tests');
+  assert.equal(inline(LIB_RS, null).kind, 'test-removed', 'a deleted file with tests');
+  assert.equal(inline(null, null), null);
 });
 
 // ---------- Reasons and ids ----------
@@ -374,6 +459,57 @@ test('collect: every kind is found on one branch, new tests and added lines are 
     assert.ok(out.items.every((i) => i.reason === null && i.id === null && /no reason line yet/.test(i.problem)));
     assert.match(out.items.find((i) => i.file === 'src/moved.test.ts').what, /renamed to src\/moved\.ts\.bak, which "testPaths" does not count as a test file/);
     assert.match(describe(out), /Add one line for each to docs\/weakenings\/build-084-welcome\.md \(make the file if it is not there\):\n {2}- \.eslintignore: <why/);
+  } finally { r.cleanup(); }
+});
+
+test('collect: a product .rs file outside "testPaths" is looked at for its own tests, only when a preset covers .rs', () => {
+  const r = repo();
+  try {
+    write(r.dir, 'src/lib.rs', LIB_RS);
+    write(r.dir, 'src/math.rs', LIB_RS);
+    write(r.dir, 'src/fine.rs', LIB_RS);
+    git(r.dir, 'switch', '-q', 'main');
+    commit(r.dir, 'Add Rust');
+    git(r.dir, 'switch', '-q', 'build/084-welcome');
+    git(r.dir, 'merge', '-q', '--ff-only', 'main');
+    write(r.dir, 'src/lib.rs', LIB_RS.replace('    #[test]\n', '')); // test-removed
+    write(r.dir, 'src/math.rs', LIB_RS.replace('    #[tokio::test]\n', '    #[tokio::test]\n    #[ignore]\n')); // test-skipped
+    write(r.dir, 'src/fine.rs', LIB_RS.replace('    a + b', '    b + a')); // product code: free
+    commit(r.dir, 'Change Rust');
+    const out = r.read();
+    assert.equal(out.fail, undefined);
+    assert.deepEqual(out.items.map((i) => [i.file, i.kind]), [['src/lib.rs', 'test-removed'], ['src/math.rs', 'test-skipped']]);
+    const noRust = r.read({ presets: PRESETS.filter((p) => p.name !== 'rust'), basePresets: [] });
+    assert.deepEqual(noRust.items, [], 'no Rust preset: a .rs file is product code');
+  } finally { r.cleanup(); }
+});
+
+test('collect: a product .rs file that is added, deleted, or renamed is looked at for its own tests too', () => {
+  const r = repo();
+  try {
+    // Each file is told apart by its first line, so git pairs each rename with the right file.
+    const named = (name) => `// ${name}\n${LIB_RS}`;
+    write(r.dir, 'src/gone.rs', text('pub fn old() {}', '#[cfg(test)]', 'mod t {', '    #[test]', '    fn checks_old() {}', '}'));
+    write(r.dir, 'src/moved.rs', named('moved'));
+    write(r.dir, 'src/kept.rs', named('kept'));
+    write(r.dir, 'src/case.txt', named('case').replace('    #[test]\n', '    #[test] #[ignore]\n'));
+    write(r.dir, 'src/notes.txt', named('notes'));
+    git(r.dir, 'switch', '-q', 'main');
+    commit(r.dir, 'Add Rust');
+    git(r.dir, 'switch', '-q', 'build/084-welcome');
+    git(r.dir, 'merge', '-q', '--ff-only', 'main');
+    write(r.dir, 'src/new.rs', named('new').replace('    #[test]\n', '    #[test]\n    #[ignore]\n')); // added with a skipped test
+    write(r.dir, 'src/plain.rs', named('plain')); // added with plain tests: free
+    git(r.dir, 'rm', '-q', 'src/gone.rs'); // deleted with its tests
+    git(r.dir, 'mv', 'src/moved.rs', 'src/moved.txt'); // renamed to a name that is not .rs
+    git(r.dir, 'mv', 'src/kept.rs', 'src/still.rs'); // renamed .rs to .rs with every test: free
+    git(r.dir, 'mv', 'src/case.txt', 'src/case.rs'); // renamed to .rs with a skipped test: as good as a new Rust file
+    git(r.dir, 'mv', 'src/notes.txt', 'src/notes.rs'); // renamed to .rs with plain tests: free
+    commit(r.dir, 'Move Rust around');
+    const out = r.read();
+    assert.equal(out.fail, undefined);
+    assert.deepEqual(out.items.map((i) => [i.file, i.kind]).sort(), [['src/case.txt', 'test-skipped'], ['src/gone.rs', 'test-removed'], ['src/moved.rs', 'test-removed'], ['src/new.rs', 'test-skipped']]);
+    assert.equal(out.items.find((i) => i.file === 'src/case.txt').to, 'src/case.rs');
   } finally { r.cleanup(); }
 });
 

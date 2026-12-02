@@ -105,6 +105,15 @@ function repo(files = {}) {
   return { dir, sh, write, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+// Saves one commit on the current branch, after switching to branch when given. Returns its full id.
+// Each message is new, so two commits made in the same second never get the same id.
+let saves = 0;
+function save(r, branch = null) {
+  if (branch) r.sh('switch', '-q', '-c', branch);
+  r.sh('commit', '-q', '--allow-empty', '-m', `work ${++saves}`);
+  return r.sh('rev-parse', 'HEAD').trim();
+}
+
 // Runs the command line in dir. Returns { code, out, err }.
 function cli(dir, ...argv) {
   let out = '';
@@ -136,15 +145,15 @@ test('taskStates: a task is todo with no event, else the state of its newest eve
   assert.equal(taskStates(tasks, [...events, ev('task-started', 82, 1, '2026-11-18T07:00:00Z')], 82)[0].state, 'doing');
 });
 
-test('sliceTasks: dropped tasks leave the total; a done slice counts as fully done; logged needs a task event', () => {
+test('sliceTasks: dropped tasks leave the total; a done slice with no records counts as fully done; logged needs a task event', () => {
   const tasks = [{ n: 1, title: 'one' }, { n: 2, title: 'two' }, { n: 3, title: 'three' }];
   const ev = (type, task) => ({ type, slice: 82, at: '2026-11-18T01:00:00Z', data: { task } });
   const events = [ev('task-done', 1), ev('task-dropped', 3)];
   const live = sliceTasks({ slice: 82, status: 'in_progress', tasks }, events);
   assert.deepEqual([live.done, live.total, live.logged], [1, 2, true]);
   const closed = sliceTasks({ slice: 82, status: 'done', tasks }, events);
-  assert.deepEqual([closed.done, closed.total], [2, 2]);
-  assert.deepEqual(closed.tasks.map((t) => t.state), ['done', 'done', 'dropped']);
+  assert.deepEqual([closed.done, closed.total, closed.logged], [1, 2, true]);
+  assert.deepEqual(closed.tasks.map((t) => t.state), ['done', 'todo', 'dropped']);
   const quiet = sliceTasks({ slice: 82, status: 'in_progress', tasks }, [{ type: 'ask', slice: 82, at: 'x', data: {} }, { type: 'task-done', slice: 84, at: 'x', data: { task: 1 } }]);
   assert.deepEqual([quiet.done, quiet.total, quiet.logged], [0, 3, false]);
 });
@@ -152,12 +161,13 @@ test('sliceTasks: dropped tasks leave the total; a done slice counts as fully do
 test('task start, done, and drop write one event each, with the slice at the top and the task in data', () => {
   const r = repo({ [P82]: plan(82) });
   try {
+    const id = save(r, 'build/082-search');
     const started = logTask(r.dir, 'start', 1, { slice: 82 }, OPTS);
     assert.equal(started.written, true);
     assert.deepEqual([started.event.type, started.event.slice, started.event.data], ['task-started', 82, { task: 1, title: 'Order module: the rule.' }]);
-    const done = logTask(r.dir, 'done', '1', { slice: '082', note: '  Tests pass.  ' }, OPTS);
-    assert.deepEqual([done.event.type, done.event.slice, done.event.data], ['task-done', 82, { task: 1, title: 'Order module: the rule.', note: 'Tests pass.' }]);
-    assert.deepEqual(logTask(r.dir, 'done', 2, { slice: 82 }, OPTS).event.data, { task: 2, title: 'Server marking', note: null });
+    const done = logTask(r.dir, 'done', '1', { slice: '082', note: '  Tests pass.  ', commit: id }, OPTS);
+    assert.deepEqual([done.event.type, done.event.slice, done.event.data], ['task-done', 82, { task: 1, title: 'Order module: the rule.', note: 'Tests pass.', commit: id }]);
+    assert.deepEqual(logTask(r.dir, 'done', 2, { slice: 82, commit: id }, OPTS).event.data, { task: 2, title: 'Server marking', note: null, commit: id });
     const dropped = logTask(r.dir, 'drop', 3, { slice: 82, why: 'Moved to slice 90.' }, OPTS);
     assert.deepEqual([dropped.event.type, dropped.event.data], ['task-dropped', { task: 3, title: 'Result page', why: 'Moved to slice 90.' }]);
     assert.deepEqual(taskEvents(r.dir), [['task-started', 82, 1], ['task-done', 82, 1], ['task-done', 82, 2], ['task-dropped', 82, 3]]);
@@ -169,9 +179,10 @@ test('task start, done, and drop write one event each, with the slice at the top
 test('running a task command twice writes nothing the second time, exits 0, and says so', () => {
   const r = repo({ [P82]: plan(82) });
   try {
-    const first = cli(r.dir, 'task', 'done', '1', '--slice', '82');
+    const id = save(r, 'build/082-search');
+    const first = cli(r.dir, 'task', 'done', '1', '--slice', '82', '--commit', id);
     assert.deepEqual([first.code, first.out], [0, 'done: slice 082 task 1 (Order module: the rule.)\n']);
-    const again = cli(r.dir, 'task', 'done', '1', '--slice', '82', '--note', 'Again.');
+    const again = cli(r.dir, 'task', 'done', '1', '--slice', '82', '--note', 'Again.', '--commit', id);
     assert.equal(again.code, 0);
     assert.match(again.out, /^already done since \S+: slice 082 task 1 \(Order module: the rule\.\); nothing written\n$/);
     assert.equal(cli(r.dir, 'task', 'start', '2', '--slice', '82').code, 0);
@@ -185,6 +196,79 @@ test('running a task command twice writes nothing the second time, exits 0, and 
   } finally {
     r.cleanup();
   }
+});
+
+test('task done saves the full commit id', () => {
+  const r = repo({ [P82]: plan(82) });
+  try {
+    save(r, 'build/082-search');
+    const short = r.sh('rev-parse', '--short', 'HEAD').trim();
+    const res = cli(r.dir, 'task', 'done', '1', '--commit', short);
+    assert.equal(res.code, 0, res.err);
+    const [event] = readEvents(r.dir).events;
+    assert.equal(event.data.commit, r.sh('rev-parse', short).trim());
+    assert.match(event.data.commit, /^[0-9a-f]{40}$/);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test('task done refuses unproven work', () => {
+  const r = repo({ [P82]: plan(82) });
+  try {
+    const onBase = r.sh('rev-parse', 'HEAD').trim();
+    const other = save(r, 'build/082-other');
+    r.sh('switch', '-q', 'main');
+    save(r, 'build/082-search');
+    const tree = r.sh('rev-parse', 'HEAD^{tree}').trim();
+    const cases = [
+      [[], /^Refused: task done needs --commit/],
+      [['--commit', 'abc1234'], /^Refused: abc1234 is not a commit here\./],
+      [['--commit', onBase], /is already on main\./],
+      [['--commit', other], /is not on this branch\./],
+      [['--commit', tree], /is not a commit here\./],
+    ];
+    for (const [more, msg] of cases) {
+      const res = cli(r.dir, 'task', 'done', '1', ...more);
+      assert.equal(res.code, 2, more.join(' '));
+      assert.match(res.err, msg, more.join(' '));
+    }
+    r.sh('branch', '-q', '-D', 'main');
+    const noBase = cli(r.dir, 'task', 'done', '1', '--commit', 'HEAD');
+    assert.equal(noBase.code, 2);
+    assert.match(noBase.err, /^Refused: There is no base branch/);
+    assert.ok(!existsSync(eventsFile(r.dir)));
+  } finally {
+    r.cleanup();
+  }
+});
+
+test('a repeated done still needs a good commit', () => {
+  const r = repo({ [P82]: plan(82) });
+  try {
+    const id = save(r, 'build/082-search');
+    assert.equal(cli(r.dir, 'task', 'done', '1', '--commit', id).code, 0);
+    assert.equal(cli(r.dir, 'task', 'done', '1', '--commit', 'nope').code, 2, 'a bad id is refused though the task is done');
+    const again = logTask(r.dir, 'done', 1, { commit: id }, OPTS);
+    assert.equal(again.written, false);
+    assert.equal(taskEvents(r.dir).length, 1);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test('a finished slice keeps its real count', () => {
+  const tasks = [{ n: 1, title: 'one' }, { n: 2, title: 'two' }, { n: 3, title: 'three' }];
+  const ev = (type, task, extra = {}) => ({ type, slice: 82, at: '2026-11-18T01:00:00Z', data: { task, ...extra } });
+  const some = sliceTasks({ slice: 82, status: 'done', tasks }, [ev('task-done', 1, { commit: 'a'.repeat(40) })]);
+  assert.deepEqual([some.done, some.total, some.logged], [1, 3, true]);
+  const none = sliceTasks({ slice: 82, status: 'done', tasks }, []);
+  assert.deepEqual([none.done, none.total, none.logged], [3, 3, false]);
+  const auto = sliceTasks({ slice: 82, status: 'done', tasks }, [ev('task-done', 1, { auto: true }), ev('task-done', 2, { auto: true }), ev('task-done', 3, { backfilled: true })]);
+  assert.deepEqual([auto.done, auto.total], [3, 3]);
+  const dropped = sliceTasks({ slice: 82, status: 'done', tasks }, [ev('task-done', 1), ev('task-dropped', 3)]);
+  assert.deepEqual(dropped.tasks.map((t) => t.state), ['done', 'todo', 'dropped']);
+  assert.deepEqual([dropped.done, dropped.total], [1, 2]);
 });
 
 test('a task number that is not in the plan is refused, with the numbers that exist, and nothing is written', () => {
@@ -211,8 +295,8 @@ test('the slice comes from the branch name when --slice is missing; a branch wit
     const none = cli(r.dir, 'task', 'done', '1');
     assert.equal(none.code, 2);
     assert.match(none.err, /^Wrong usage: The branch main has no slice number in its name \(build\/082-x is slice 82\)\. Pass --slice N\.\nUsage: /);
-    r.sh('switch', '-q', '-c', 'build/082-search-2');
-    assert.equal(cli(r.dir, 'task', 'done', '1').out, 'done: slice 082 task 1 (Order module: the rule.)\n');
+    const id = save(r, 'build/082-search-2');
+    assert.equal(cli(r.dir, 'task', 'done', '1', '--commit', id).out, 'done: slice 082 task 1 (Order module: the rule.)\n');
     // --slice wins over the branch.
     assert.equal(cli(r.dir, 'task', 'start', '2', '--slice', '84').code, 0);
     assert.deepEqual(taskEvents(r.dir), [['task-done', 82, 1], ['task-started', 84, 2]]);
@@ -234,12 +318,13 @@ test('a plan the working tree lacks is read from the base ref; the working tree 
     r.sh('switch', '-q', 'build/082-search');
     assert.ok(!existsSync(join(r.dir, P82)));
     assert.deepEqual(readPlans(r.dir).map((p) => [p.slice, p.from, p.tasks.length]), [[82, 'main', 3]]);
-    assert.equal(cli(r.dir, 'task', 'done', '3').code, 0);
-    assert.equal(cli(r.dir, 'task', 'done', '4').code, 2);
+    const id = save(r);
+    assert.equal(cli(r.dir, 'task', 'done', '3', '--commit', id).code, 0);
+    assert.equal(cli(r.dir, 'task', 'done', '4', '--commit', id).code, 2);
     // Now the working tree has its own copy with a fourth task.
     r.write(P82, plan(82, { tasks: '1. a\n2. b\n3. c\n4. d\n' }));
     assert.deepEqual(readPlans(r.dir).map((p) => [p.slice, p.from, p.tasks.length]), [[82, 'the working tree', 4]]);
-    assert.equal(cli(r.dir, 'task', 'done', '4').code, 0);
+    assert.equal(cli(r.dir, 'task', 'done', '4', '--commit', id).code, 0);
   } finally {
     r.cleanup();
   }
@@ -249,7 +334,7 @@ test('the plan folder comes from the kit settings', () => {
   const r = repo({ 'scripts/kit.config.json': JSON.stringify({ plansDir: 'notes/plans' }), 'notes/plans/active/082-search.md': plan(82), [P82]: plan(82, { tasks: '1. only one\n' }) });
   try {
     assert.equal(sliceStatus(r.dir, { slice: 82 }).path, 'notes/plans/active/082-search.md');
-    assert.equal(cli(r.dir, 'task', 'done', '3', '--slice', '82').code, 0);
+    assert.equal(cli(r.dir, 'task', 'done', '3', '--slice', '82', '--commit', save(r, 'lead/082-x')).code, 0);
   } finally {
     r.cleanup();
   }
@@ -265,6 +350,8 @@ test('wrong usage and refused text exit 2 and write nothing', () => {
       [['task', 'done', 'two', '--slice', '82'], /^Wrong usage: task done needs the task number/],
       [['task', 'done', '1', '--slice', 'x'], /^Wrong usage: --slice needs a slice number, such as 82\./],
       [['task', 'start', '1', '--slice', '82', '--note', 'x'], /^Wrong usage: unknown option --note/],
+      [['task', 'start', '1', '--slice', '82', '--commit', 'HEAD'], /^Wrong usage: unknown option --commit/],
+      [['task', 'drop', '1', '--slice', '82', '--why', 'x', '--commit', 'HEAD'], /^Wrong usage: unknown option --commit/],
       [['task', 'done', '1', '2', '--slice', '82'], /^Wrong usage: unexpected 2/],
       [['task', 'drop', '1', '--slice', '82'], /^Refused: Dropping a task needs --why/],
       [['task', 'done', '1', '--slice', '82', '--note', 'n'.repeat(301)], /^Refused: The note is 301 characters; shorten it to 300 or fewer\./],
@@ -291,8 +378,7 @@ test('wrong usage and refused text exit 2 and write nothing', () => {
 test('status lists each task with its state and time, as text and as JSON', () => {
   const r = repo({ [P82]: plan(82) });
   try {
-    r.sh('switch', '-q', '-c', 'build/082-search');
-    const done = logTask(r.dir, 'done', 1, {}, OPTS);
+    const done = logTask(r.dir, 'done', 1, { commit: save(r, 'build/082-search') }, OPTS);
     const doing = logTask(r.dir, 'start', 2, {}, OPTS);
     const s = sliceStatus(r.dir);
     assert.deepEqual(s, {
@@ -325,7 +411,7 @@ test('list gives one line per plan from the headers: id, status, builder, review
     'docs/plans/active/notes.md': 'not a plan\n',
   });
   try {
-    logTask(r.dir, 'done', 1, { slice: 82 }, OPTS);
+    logTask(r.dir, 'done', 1, { slice: 82, commit: save(r, 'build/082-search') }, OPTS);
     logTask(r.dir, 'drop', 3, { slice: 82, why: 'Cut.' }, OPTS);
     const rows = listSlices(r.dir);
     assert.deepEqual(rows.map((x) => [x.id, x.status, x.builder, x.reviewer, x.done, x.total, x.title]), [
@@ -530,7 +616,8 @@ test('CLI handoff --next, handoff --show (text & --json), and health before/afte
   const r = repo({ [P82]: plan(82) });
   try {
     // Log task 1 done and task 2 started.
-    assert.equal(cli(r.dir, 'task', 'done', '1', '--slice', '82').code, 0);
+    const id = save(r, 'build/082-search');
+    assert.equal(cli(r.dir, 'task', 'done', '1', '--slice', '82', '--commit', id).code, 0);
     assert.equal(cli(r.dir, 'task', 'start', '2', '--slice', '82').code, 0);
 
     // 1 code PR + 1 paperwork PR: health is still OK.
@@ -598,7 +685,7 @@ test('CLI handoff --next, handoff --show (text & --json), and health before/afte
     assert.equal(hCustom.maxPrs, 1);
 
     // Custom --max-tasks on CLI works after 1 task done since handoff.
-    assert.equal(cli(r.dir, 'task', 'done', '2', '--slice', '82').code, 0);
+    assert.equal(cli(r.dir, 'task', 'done', '2', '--slice', '82', '--commit', id).code, 0);
     const hMaxTasks = JSON.parse(cli(r.dir, 'health', '--slice', '82', '--max-prs', '5', '--max-tasks', '1', '--json').out);
     assert.equal(hMaxTasks.handoffRecommended, true);
     assert.equal(hMaxTasks.maxTasks, 1);

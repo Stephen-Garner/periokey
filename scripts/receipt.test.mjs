@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_GRACE_REVIEW_ROUND, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_TASK_REVIEW_ROUNDS, OPTIONAL_FIELDS, RECEIPT_DIR, REV6_WARN_ROUND, approvals, baseReceiptSlicesFromGit, branchSlice, buildReceipt, checkReceipts, checkWeakenings, countBranchReceipts, countSliceReceipts, countTaskReceipts, evaluateGraceRound, formatFingerprints, neededCommits, normalizeTaskId, parseSession, receiptMatches, receiptPath, roundKey, subjectSlice } from './receipt.mjs';
+import { DEFAULT_GRACE_REVIEW_ROUND, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_TASK_REVIEW_ROUNDS, OPTIONAL_FIELDS, RECEIPT_DIR, RECHECK_HEAD, REV6_WARN_ROUND, approvals, baseReceiptSlicesFromGit, branchSlice, buildReceipt, checkReceipts, checkWeakenings, countBranchReceipts, countSliceReceipts, countTaskReceipts, evaluateGraceRound, formatFingerprints, neededCommits, normalizeTaskId, parseSession, receiptMatches, receiptPath, recheckLinks, roundKey, subjectSlice } from './receipt.mjs';
 import { findingsFor } from './findings.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'receipt.mjs');
@@ -410,6 +410,15 @@ test('parseSession: the weakening ids come from the fingerprints output, and "al
   assert.equal('weakenings' in buildReceipt(claudeRecord(), '/s.jsonl'), false, 'so a receipt made before weakenings existed still matches its record');
 });
 
+test('parseSession: a ruling stays on one line, so a line above it that is not a ruling does not join its file name', () => {
+  const s = parseSession(codexRecord({ text: reply({ rulings: ['- R1.1: accepted. I checked the rule before and after the fix.', '- kit/sync.test.mjs: allowed. The version check still requires an exact match.'] }) }));
+  assert.deepEqual(s.protectedTests, [{ file: 'kit/sync.test.mjs', ruling: 'allowed' }]);
+  for (const end of ['\u2028', '\u2029']) {
+    const u = parseSession(codexRecord({ text: reply({ rulings: [`- R1.1: accepted. I checked it.${end}- kit/sync.test.mjs: allowed. Exact match.`] }) }));
+    assert.deepEqual(u.protectedTests, [{ file: 'kit/sync.test.mjs', ruling: 'allowed' }], 'a Unicode line end also ends a ruling');
+  }
+});
+
 // A branch with one code commit, and a receipt for each given review. Each review: { model, at, verdict, saw, rulings }.
 function ruledOn(reviews) {
   const r = repo();
@@ -720,7 +729,7 @@ test('parseSession: COUNT, LEVEL, SECURITY, and the CHECKLIST answers of the ver
   }
   const receipt = buildReceipt(codexRecord({ text: fullReply() }), '/tmp/reviewer.jsonl');
   assert.deepEqual(Object.keys(receipt), [...OLD_KEYS, 'counts', 'level', 'security', 'checklist'], 'the new fields come last, in a fixed order');
-  assert.deepEqual(OPTIONAL_FIELDS, ['weakenings', 'counts', 'level', 'security', 'checklist']);
+  assert.deepEqual(OPTIONAL_FIELDS, ['weakenings', 'counts', 'level', 'security', 'checklist', 'recheck']);
 });
 
 test('parseSession: the level may be copied with the words after it, and a reply with none of the newer lines gets none of the newer fields', () => {
@@ -1908,5 +1917,180 @@ test('Kit 5.3.1 receipt make: converging task earns 1 grace round (R5), hard-sto
     const blocked = make2(5, 0);
     assert.equal(blocked.status, 1, 'base graceReviewRound: false cannot be overridden locally');
     assert.match(blocked.stderr, /STOP: Review round 5 for task 084-ng exceeds maxTaskReviewRounds \(4\)/);
+  } finally { r.cleanup(); }
+});
+
+// ---------- Recheck links (slice 005) ----------
+
+const S1 = '1'.repeat(40);
+const S2 = '2'.repeat(40);
+const S3 = '3'.repeat(40);
+const S64 = 'c'.repeat(64);
+const F1 = 'f'.repeat(40);
+const F2 = 'e'.repeat(40);
+const at = (h) => `2026-12-01T${h}:00:00.000Z`;
+const rec = (path, task, when, fingerprints = []) => ({ path, receipt: { task, at: when, fingerprints } });
+// A Claude record with several tool calls in order, then the verdict, then more calls after it.
+function claudeCalls(calls, text = reply(), after = []) {
+  const rows = [];
+  const add = ({ command = RUN, output }, i) => rows.push(
+    { type: 'assistant', timestamp: TS, message: { id: `a${i}`, model: 'gpt-6.1-sol', content: [{ type: 'tool_use', id: `t${i}`, name: 'Bash', input: { command } }] } },
+    { type: 'user', timestamp: TS, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${i}`, content: output }] } },
+  );
+  calls.forEach(add);
+  rows.push({ type: 'assistant', timestamp: TS, message: { id: 'v', model: 'gpt-6.1-sol', content: [{ type: 'text', text }] } });
+  after.forEach((c, i) => add(c, i + 100));
+  return jsonl(rows);
+}
+
+test('recheckLinks picks the latest receipt for each task', () => {
+  const needed = [{ sha: S1, fingerprint: F1 }];
+  const links = recheckLinks([
+    rec('docs/receipts/005-recheck-link-r2-bbbbbbbb.json', '005-recheck-link-r2', at('11')),
+    rec('docs/receipts/005-recheck-link-aaaaaaaa.json', '005-recheck-link', at('10')),
+    rec('docs/receipts/006-other-dddddddd.json', '006-other', at('09')),
+    rec('docs/receipts/006-other-cccccccc.json', '006-other', null),
+    rec('docs/receipts/007-tie-bbbbbbbb.json', '007-tie', at('08')),
+    rec('docs/receipts/007-tie-aaaaaaaa.json', '007-tie', at('08')),
+    rec('docs/receipts/008-untimed-aaaaaaaa.json', '008-untimed', null),
+    rec('docs/receipts/008-untimed-bbbbbbbb.json', '008-untimed', undefined),
+  ], needed);
+  assert.deepEqual(links, [
+    { task: '005-recheck-link', receipt: 'docs/receipts/005-recheck-link-r2-bbbbbbbb.json', uncovered: [S1] },
+    { task: '006-other', receipt: 'docs/receipts/006-other-dddddddd.json', uncovered: [S1] },
+    { task: '007-tie', receipt: 'docs/receipts/007-tie-bbbbbbbb.json', uncovered: [S1] },
+    { task: '008-untimed', receipt: 'docs/receipts/008-untimed-bbbbbbbb.json', uncovered: [S1] },
+  ]);
+  assert.deepEqual(recheckLinks([], needed), [], 'round 1: no earlier receipt, no link');
+});
+
+test('recheckLinks lists only uncovered commits', () => {
+  const receipts = [rec('docs/receipts/005-aaaaaaaa.json', '005', at('10'), [{ fingerprint: F1, commit: S1 }])];
+  const needed = [{ sha: S1, fingerprint: F1 }, { sha: S2, fingerprint: F2 }, { sha: S3, fingerprint: '' }];
+  const some = recheckLinks(receipts, needed);
+  assert.deepEqual(some, [{ task: '005', receipt: 'docs/receipts/005-aaaaaaaa.json', uncovered: [S2, S3] }]);
+  assert.match(formatFingerprints([], undefined, { rechecks: some }), new RegExp(`^kit-recheck 005 docs/receipts/005-aaaaaaaa\\.json ${S2},${S3}$`, 'm'));
+  const all = recheckLinks(receipts, needed.slice(0, 1));
+  assert.deepEqual(all, [{ task: '005', receipt: 'docs/receipts/005-aaaaaaaa.json', uncovered: [] }]);
+  assert.match(formatFingerprints([], undefined, { rechecks: all }), /^kit-recheck 005 docs\/receipts\/005-aaaaaaaa\.json none$/m);
+  assert.doesNotMatch(formatFingerprints([], undefined, {}), /recheck/, 'no links, no line');
+});
+
+test('parseSession saves only its task link', () => {
+  const output = `${fpOutput([{ fingerprint: FP, commit: SHA }])}\n${RECHECK_HEAD}\nkit-recheck 084 docs/receipts/084-aaaaaaaa.json ${S1},${S64}\nkit-recheck 085 docs/receipts/085-bbbbbbbb.json none\n`;
+  const want084 = { receipt: 'docs/receipts/084-aaaaaaaa.json', uncovered: [S1, S64] };
+  const want085 = { receipt: 'docs/receipts/085-bbbbbbbb.json', uncovered: [] };
+  // Plain text, JSON-escaped text inside a Claude content list, and Codex's JSON-wrapped output.
+  const records = [
+    (text) => claudeRecord({ output, text }),
+    (text) => claudeRecord({ output: [{ type: 'text', text: output }], text }),
+    (text) => codexRecord({ output, text }),
+  ];
+  for (const make of records) {
+    assert.deepEqual(parseSession(make(reply({ task: '084-r2' }))).recheck, want084);
+    assert.deepEqual(parseSession(make(reply({ task: '085' }))).recheck, want085);
+    assert.equal('recheck' in parseSession(make(reply({ task: '086' }))), false, 'no link for this task: no field');
+  }
+  const short = `${fpOutput([])}\n${RECHECK_HEAD}\nkit-recheck 084 docs/receipts/084-aaaaaaaa.json ${'d'.repeat(39)}\n`;
+  assert.equal('recheck' in parseSession(claudeRecord({ output: short })), false, 'a 39 character id is not a commit');
+  const long = `${fpOutput([])}\n${RECHECK_HEAD}\nkit-recheck 084 docs/receipts/084-aaaaaaaa.json ${'d'.repeat(65)}\n`;
+  assert.equal('recheck' in parseSession(claudeRecord({ output: long })), false, 'a 65 character id is not a commit');
+});
+
+test('typed links are ignored', () => {
+  const link = `kit-recheck 084 docs/receipts/084-aaaaaaaa.json ${S1}`;
+  const plainOut = fpOutput([{ fingerprint: FP, commit: SHA }]);
+  assert.equal('recheck' in parseSession(claudeRecord({ text: `${reply()}\n${link}\n` })), false, 'in the reviewer\'s reply');
+  assert.equal('recheck' in parseSession(claudeCalls([{ output: plainOut }, { command: 'cat notes.txt', output: link }])), false, 'in another command\'s output');
+  const subject = formatFingerprints([{ sha: SHA, kind: 'commit', subject: link, fingerprint: FP, protected: [] }]);
+  assert.doesNotMatch(subject, /kit-recheck/);
+  assert.equal('recheck' in parseSession(claudeRecord({ output: subject })), false, 'in a commit subject');
+  // An older formatter printed subjects as they were: a rebuilt old receipt still gets no link.
+  const old = `${plainOut}\nkit-fingerprint ${FP} ${SHA} commit  docs: describe ${link}`;
+  assert.equal('recheck' in parseSession(claudeRecord({ output: old })), false, 'in an old output\'s commit subject');
+});
+
+test('the newest output before the verdict wins', () => {
+  const plainOut = fpOutput([{ fingerprint: FP, commit: SHA }]);
+  const linkA = `${plainOut}\n${RECHECK_HEAD}\nkit-recheck 084 docs/receipts/084-aaaaaaaa.json ${S1}`;
+  const linkB = `${plainOut}\n${RECHECK_HEAD}\nkit-recheck 084 docs/receipts/084-bbbbbbbb.json none`;
+  assert.equal('recheck' in parseSession(claudeCalls([{ output: linkA }, { output: plainOut }])), false, 'the newest output has no link');
+  assert.deepEqual(parseSession(claudeCalls([{ output: plainOut }, { output: linkA }])).recheck, { receipt: 'docs/receipts/084-aaaaaaaa.json', uncovered: [S1] });
+  assert.equal('recheck' in parseSession(claudeCalls([{ output: plainOut }], reply(), [{ output: linkA }])), false, 'output after the verdict adds nothing');
+  assert.deepEqual(parseSession(claudeCalls([{ output: linkA }], reply(), [{ output: linkB }])).recheck.receipt, 'docs/receipts/084-aaaaaaaa.json', 'output after the verdict changes nothing');
+});
+
+test('round 2 records only the fix', () => {
+  const r = repo();
+  try {
+    commitFile(r.work, 'src/app.js', 'export const one = 11;\n', 'Change app');
+    const first = cli(r.work, 'fingerprints');
+    assert.equal(first.status, 0, first.stderr);
+    assert.doesNotMatch(first.stdout, /kit-recheck/, 'round 1 has no link');
+    const s1 = join(r.dir, 'round1.jsonl');
+    writeFileSync(s1, codexRecord({ output: first.stdout, text: reply({ verdict: 'changes needed', rulings: [] }) }));
+    assert.equal(cli(r.work, 'make', s1).status, 0);
+    const [round1] = readdirSync(join(r.work, RECEIPT_DIR));
+    assert.equal('recheck' in JSON.parse(readFileSync(join(r.work, RECEIPT_DIR, round1), 'utf8')), false);
+    git(r.work, 'add', '-A');
+    git(r.work, 'commit', '-q', '-m', 'Receipt round 1');
+    const fix = commitFile(r.work, 'src/other.js', 'export const two = 22;\n', 'Fix');
+    // A receipt that is not committed is not a link, even when it is newer.
+    writeFileSync(join(r.work, RECEIPT_DIR, '084-zzzzzzzz.json'), JSON.stringify({ task: '084', at: at('23'), fingerprints: [] }));
+    const second = cli(r.work, 'fingerprints');
+    assert.equal(second.status, 0, second.stderr);
+    assert.deepEqual(second.stdout.match(/^kit-recheck .*$/gm), [`kit-recheck 084 ${RECEIPT_DIR}${round1} ${fix}`]);
+    rmSync(join(r.work, RECEIPT_DIR, '084-zzzzzzzz.json'));
+    const s2 = join(r.dir, 'round2.jsonl');
+    writeFileSync(s2, codexRecord({ output: second.stdout, text: reply({ task: '084-r2', rulings: [] }) }).replaceAll(TS, at('12')));
+    assert.equal(cli(r.work, 'make', s2).status, 0);
+    const round2 = readdirSync(join(r.work, RECEIPT_DIR)).find((f) => f !== round1);
+    const saved = readFileSync(join(r.work, RECEIPT_DIR, round2), 'utf8');
+    assert.deepEqual(JSON.parse(saved).recheck, { receipt: `${RECEIPT_DIR}${round1}`, uncovered: [fix] });
+    const again = cli(r.work, 'make', s2);
+    assert.equal(again.status, 0, again.stderr);
+    assert.deepEqual(readdirSync(join(r.work, RECEIPT_DIR)).sort(), [round1, round2].sort());
+    assert.equal(readFileSync(join(r.work, RECEIPT_DIR, round2), 'utf8'), saved, 'a second make leaves the same contents');
+  } finally { r.cleanup(); }
+});
+
+test('old and missing links still work', () => {
+  // A receipt from before the field matches its rebuilt record.
+  const before = buildReceipt(codexRecord(), '/tmp/reviewer.jsonl');
+  assert.deepEqual(Object.keys(before), OLD_KEYS);
+  assert.equal(receiptMatches(buildReceipt(codexRecord(), '/tmp/reviewer.jsonl'), JSON.parse(JSON.stringify(before))), true);
+  const r = repo();
+  try {
+    commitFile(r.work, 'src/app.js', 'export const one = 11;\n', 'Change app');
+    const s1 = join(r.dir, 'round1.jsonl');
+    writeFileSync(s1, codexRecord({ output: cli(r.work, 'fingerprints').stdout, text: reply({ verdict: 'changes needed', rulings: [] }) }));
+    assert.equal(cli(r.work, 'make', s1).status, 0);
+    git(r.work, 'add', '-A');
+    git(r.work, 'commit', '-q', '-m', 'Receipt round 1');
+    commitFile(r.work, 'src/other.js', 'export const two = 22;\n', 'Fix');
+    // A round 2 record with no link can still be made.
+    const s2 = join(r.dir, 'round2-nolink.jsonl');
+    writeFileSync(s2, codexRecord({ output: formatFingerprints(need(r, 'origin/main').list), text: reply({ rulings: [] }) }).replaceAll(TS, at('12')));
+    const made = cli(r.work, 'make', s2);
+    assert.equal(made.status, 0, made.stderr);
+    rmSync(join(r.work, RECEIPT_DIR), { recursive: true });
+    git(r.work, 'checkout', '-q', '--', RECEIPT_DIR);
+    // A new receipt with a link passes the full receipt check.
+    const shown = cli(r.work, 'fingerprints');
+    assert.match(shown.stdout, /^kit-recheck 084 /m);
+    const s3 = join(r.dir, 'round2.jsonl');
+    writeFileSync(s3, codexRecord({ output: shown.stdout, text: reply({ rulings: [] }) }).replaceAll(TS, at('13')));
+    const receipt = buildReceipt(readFileSync(s3, 'utf8'), s3);
+    assert.ok(receipt.recheck);
+    commitFile(r.work, receiptPath(receipt), `${JSON.stringify(receipt, null, 2)}\n`, 'Receipt round 2');
+    const out = checkReceipts({ baseRef: 'origin/main', tip: 'HEAD', git: r.run, models: MODELS, isPaperwork: PAPER, protectedTests: GUARDED });
+    assert.deepEqual([out.uncovered, out.covered, out.notes], [[], 2, []]);
+    // A receipt on the branch that is not valid JSON: a note, no links, and the command still works.
+    commitFile(r.work, `${RECEIPT_DIR}084-broken00.json`, '{ not json', 'Broken receipt');
+    const broken = cli(r.work, 'fingerprints');
+    assert.equal(broken.status, 0, broken.stderr);
+    assert.doesNotMatch(broken.stdout, /kit-recheck/);
+    assert.match(broken.stdout, /^kit-fingerprint /m);
+    assert.match(broken.stderr, /Note: .*084-broken00\.json is not valid JSON/);
   } finally { r.cleanup(); }
 });

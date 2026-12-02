@@ -12,11 +12,11 @@ import { fileURLToPath } from 'node:url';
 
 import {
   API_MARKER, CACHE_FILE, EXIT, MANIFEST_FILE, MAX_AGE_MS, MAX_TRIES, MERGE_CALL_SECONDS, MERGE_LOCK_MINUTES,
-  BLOCK_LOG_FILE, FEATURES, cacheKey, checkOnly, checkerApi, checkerArgs, exec, findDuplicateNumbers, formatComment, isCached, isLeadBranch, logStamp, mergePr, parseArgs, parseStatusZ,
-  pickTier, planChecks, protectedTestsChanged, pruneCache, readCache, recordPass, runPostMergeCleanup, mainCheckout, isOneShotShell, cleanupIgnorePids, settings, splitTests, writeCache,
+  FEATURES, cacheKey, checkOnly, checkerApi, checkerArgs, exec, findDuplicateNumbers, formatComment, isCached, isLeadBranch, logStamp, mergePr, parseArgs, parseStatusZ,
+  pickTier, planChecks, protectedTestsChanged, pruneCache, readCache, recordPass, runPostMergeCleanup, mainCheckout, isOneShotShell, cleanupIgnorePids, settings, splitTests, underPath, writeCache,
   RETRY_CAP, failStreak, parkedAsk, parseNameStatus, planIsDone, plansMovedToCompleted, riskOf,
   LEVEL_ORDER, MODES, VERIFIED_REASON_MIN, WATCHERS, defaultSliceHealth, guardScope, modeOf, reviewCapsFromBase, reviewScope, stricter, uncoveredBy, verifiedRule,
-  DEFAULT_MAX_PR_PRODUCT_LINES, checkPrSizeWarning, countPrProductAddedLines, parseNumstatZ,
+  runNodeTests, supportsTestConcurrency,
 } from './merge-pr.mjs';
 import { baseReceiptSlicesFromGit, countBranchReceipts, countSliceReceipts, countTaskReceipts, evaluateGraceRound, normalizeTaskId, receiptSliceOf, roundKey } from './receipt.mjs';
 import { checkAsk } from './ask.mjs';
@@ -89,11 +89,11 @@ test('parseArgs refuses anything unclear', () => {
 });
 
 const TEST_PATHS = ['.test.', '.spec.', '__tests__/', '__snapshots__/', 'tests/', 'test/'];
-const FLAGS_OFF = { protectedTests: false, reviewReceipts: false, mergeLock: false, duplicateNumbers: false, blockLog: false, claimCheck: false, events: false, testReasons: false, incomingCommits: false, verifiedStamp: false, changeChecklist: false, reviewLevels: false, securityReview: false, findingAnswers: false };
+const FLAGS_OFF = { protectedTests: false, reviewReceipts: false, mergeLock: false, duplicateNumbers: false, claimCheck: false, events: false, testReasons: false, incomingCommits: false, verifiedStamp: false, changeChecklist: false, reviewLevels: false, securityReview: false, findingAnswers: false };
 const MODES_OFF = Object.fromEntries(Object.keys(FLAGS_OFF).map((name) => [name, 'off']));
 
 test('settings fills defaults and fails loud on a bad checks list', () => {
-  assert.deepEqual(settings({}), { baseBranch: 'main', remote: 'origin', leadPrefixes: ['lead/'], paperworkPaths: ['docs/', 'AGENTS.md'], checks: [], features: FLAGS_OFF, numberedPaths: ['docs/plans/', 'docs/decisions/'], testPaths: TEST_PATHS, models: { headAgent: [], builder: '', reviewer: '' }, highRiskPaths: [], presets: [], checkSettingsPaths: [], snapshotPaths: [], plansDir: 'docs/plans', buildPrefix: 'build/', productPaths: [], maxPrProductLines: 700, modes: MODES_OFF });
+  assert.deepEqual(settings({}), { baseBranch: 'main', remote: 'origin', leadPrefixes: ['lead/'], paperworkPaths: ['docs/', 'AGENTS.md'], checks: [], features: FLAGS_OFF, numberedPaths: ['docs/plans/', 'docs/decisions/'], testPaths: TEST_PATHS, models: { headAgent: [], builder: '', reviewer: '' }, highRiskPaths: [], presets: [], checkSettingsPaths: [], snapshotPaths: [], plansDir: 'docs/plans', buildPrefix: 'build/', productPaths: [], modes: MODES_OFF });
   assert.throws(() => settings({ checks: [{ name: 'test' }] }), /"name" and a "run"/);
   for (const name of ['rules', 'kit tests', 'script tests']) assert.throws(() => settings({ checks: [{ name, run: 'x' }] }), /may not be named/);
   assert.throws(() => settings({ checks: [{ name: 'a', run: 'x' }, { name: 'a', run: 'y' }] }), /two checks/);
@@ -101,12 +101,24 @@ test('settings fills defaults and fails loud on a bad checks list', () => {
 });
 
 test('settings: feature flags are true or false, a missing one is false, anything else fails loud', () => {
-  assert.deepEqual(FEATURES, ['protectedTests', 'reviewReceipts', 'mergeLock', 'duplicateNumbers', 'blockLog', 'claimCheck', 'events', 'testReasons', 'incomingCommits', 'verifiedStamp', 'changeChecklist', 'reviewLevels', 'securityReview', 'findingAnswers']);
+  assert.deepEqual(FEATURES, ['protectedTests', 'reviewReceipts', 'mergeLock', 'duplicateNumbers', 'claimCheck', 'events', 'testReasons', 'incomingCommits', 'verifiedStamp', 'changeChecklist', 'reviewLevels', 'securityReview', 'findingAnswers']);
   assert.equal(settings({ features: { mergeLock: true } }).features.mergeLock, true);
-  assert.equal(settings({ features: { mergeLock: true } }).features.blockLog, false);
+  assert.equal(settings({ features: { mergeLock: true } }).features.events, false);
   for (const value of ['true', 1, null, 'yes']) assert.throws(() => settings({ features: { mergeLock: value } }), /"features\.mergeLock" must be true or false/, String(value));
   assert.throws(() => settings({ features: { mergelock: true } }), /unknown feature "mergelock"/, 'a misspelled flag is never silently off');
   for (const bad of [[], 'mergeLock', true]) assert.throws(() => settings({ features: bad }), /"features" must be an object/);
+});
+
+test('retired settings load and do nothing', () => {
+  for (const value of [true, false, null, 'observe', 700, -1, 'old', [], {}]) {
+    const s = settings({ maxPrProductLines: value, features: { blockLog: value, events: true } });
+    assert.equal('maxPrProductLines' in s, false, JSON.stringify(value));
+    assert.equal('blockLog' in s.features, false, JSON.stringify(value));
+    assert.equal('blockLog' in s.modes, false, JSON.stringify(value));
+    assert.equal(s.features.events, true);
+  }
+  assert.throws(() => settings({ features: { blockLogs: true } }), /unknown feature "blockLogs"/);
+  assert.throws(() => settings({ features: { sizeWarning: true } }), /unknown feature "sizeWarning"/);
 });
 
 test('settings: numberedPaths lists folders ending in "/"', () => {
@@ -344,7 +356,7 @@ function fakeMachine(over = {}) {
     if (a.startsWith('diff --name-status -z -M origin/main...HEAD') && s.nameStatus !== null) return s.nameStatus === false ? no('bad revision') : ok(s.nameStatus);
     if (a === 'ls-files -z --cached --others --exclude-standard' && s.tracked) return ok(s.tracked.join('\0'));
     if (a === 'diff --numstat origin/main...HEAD' && s.numstat !== null) return ok(s.numstat);
-    // The size warning reads the NUL-separated form; the fake turns each line into one record.
+    // The NUL-separated form, so a size warning that came back would be seen; the fake turns each line into one record.
     if (a === 'diff --numstat -z origin/main...HEAD' && s.numstat !== null) return ok(s.numstat.split('\n').filter(Boolean).map((l) => `${l}\0`).join(''));
     if (a.startsWith('show HEAD:') && s.shown[a.slice('show HEAD:'.length)] !== undefined) return ok(s.shown[a.slice('show HEAD:'.length)]);
     throw new Error(`fake git does not know: git ${a}`);
@@ -369,7 +381,8 @@ function fakeMachine(over = {}) {
     return { code: s.codes[options.name] ?? 0, tail: `last lines of ${options.name}` };
   };
   let clock = 1_800_000_000_000;
-  const ctx = { root, commonDir, config: settings({ checks: CHECKS, ...(over.config ?? {}) }), git, gh, run, print: (line) => calls.out.push(line), now: () => (clock += 100) };
+  // nodeVersion is fixed, so the expected test-runner flags do not depend on the Node running these tests.
+  const ctx = { root, commonDir, config: settings({ checks: CHECKS, ...(over.config ?? {}) }), git, gh, run, print: (line) => calls.out.push(line), now: () => (clock += 100), nodeVersion: '22.11.0' };
   return { ctx, calls, root, commonDir, state: s, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -397,7 +410,7 @@ test('flow: a code pull request runs every check in order, the full test run thr
     assert.equal(merge(m, { who: 'head 7' }), EXIT.ok);
     assert.deepEqual(ran(m), ['rules', 'script tests', 'typecheck', 'lint', 'test']);
     const scriptTests = m.calls.run[1];
-    assert.deepEqual(scriptTests.args, ['--test', 'scripts/a.test.mjs']);
+    assert.deepEqual(scriptTests.args, ['--test', '--test-concurrency=2', 'scripts/a.test.mjs']);
     assert.deepEqual(m.calls.run[2].args, ['-c', 'pnpm typecheck']);
     const slotRun = m.calls.run[4];
     assert.equal(slotRun.command, process.execPath);
@@ -873,137 +886,6 @@ test('receipts: covered merges; flag off never asks; a failing gate or a missing
   } finally { missing.cleanup(); }
 });
 
-// ---------- Block log ----------
-
-const BLOCKS = (extra = {}) => ({ config: { features: { blockLog: true, ...extra } } });
-const PRINTS = [{ sha: 'c0ffee1234567890', kind: 'commit', subject: 'Change app', fingerprint: 'f'.repeat(40), protected: [] }];
-const blockLines = (m) => (existsSync(join(m.commonDir, BLOCK_LOG_FILE)) ? readFileSync(join(m.commonDir, BLOCK_LOG_FILE), 'utf8').trimEnd().split('\n').map((l) => JSON.parse(l)) : []);
-const withPrints = (m) => {
-  m.asked = [];
-  m.ctx.neededCommits = (args) => { m.asked.push(args); return { list: PRINTS }; };
-  return m;
-};
-
-test('block log: a failed check writes one line with the time, pull request, branch, check, tip, tree, and fingerprints', () => {
-  const m = withPrints(fakeMachine({ ...BLOCKS(), files: ['apps/mobile/save.ts'], codes: { lint: 1 } }));
-  try {
-    assert.equal(merge(m), EXIT.failed);
-    assert.deepEqual(blockLines(m).filter((l) => l.outcome !== 'passed').map((l) => ({ ...l, at: 'x' })), [{
-      at: 'x', outcome: 'blocked', pr: 7, branch: 'lead/notes', base: 'main',
-      check: 'lint', tip: 'headsha', tree: 'tree1', fingerprints: [{ commit: 'c0ffee1234567890', fingerprint: 'f'.repeat(40) }],
-    }]);
-    assert.match(blockLines(m)[0].at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
-    assert.equal(m.asked[0].baseRef, 'origin/main');
-    assert.equal(m.asked[0].isPaperwork('docs/a.md'), true, 'the trusted paperwork rule');
-  } finally { m.cleanup(); }
-});
-
-test('block log: a number clash, an uncovered commit, and a GitHub refusal are refusals; each writes its check name', () => {
-  const n = withPrints(fakeMachine({ ...BLOCKS({ duplicateNumbers: true }), tracked: CLASH }));
-  try {
-    assert.equal(merge(n), EXIT.failed);
-    assert.deepEqual(blockLines(n).map((l) => [l.outcome, l.check]), [['blocked', 'numbers']]);
-  } finally { n.cleanup(); }
-  const r = withPrints(fakeMachine({ ...BLOCKS({ reviewReceipts: true }), files: ['src/app.ts'] }));
-  r.ctx.checkReceipts = () => ({ uncovered: UNCOVERED, covered: 0, notes: [] });
-  try {
-    assert.equal(merge(r), EXIT.failed);
-    assert.deepEqual(blockLines(r).map((l) => [l.outcome, l.check]), [['blocked', 'receipts']]);
-  } finally { r.cleanup(); }
-  const g = withPrints(fakeMachine({ ...BLOCKS(), ghFail: { merge: 1 } }));
-  try {
-    assert.equal(merge(g), EXIT.failed);
-    assert.match(g.calls.out.join('\n'), /GitHub refused the merge of pull request #7/);
-    assert.deepEqual(blockLines(g).at(-1).outcome, 'blocked');
-    assert.equal(blockLines(g).at(-1).check, 'github', 'a GitHub refusal is logged by the name "github"');
-  } finally { g.cleanup(); }
-});
-
-test('block log: a merge writes a "merged" line with the same fields, so a later pass can be matched to a block', () => {
-  const m = withPrints(fakeMachine({ ...BLOCKS(), files: ['src/app.ts'] }));
-  try {
-    assert.equal(merge(m), EXIT.ok);
-    const line = blockLines(m).at(-1);
-    assert.deepEqual({ ...line, at: 'x' }, { at: 'x', outcome: 'merged', pr: 7, branch: 'lead/notes', base: 'main', check: null, tip: 'headsha', tree: 'tree1', fingerprints: [{ commit: 'c0ffee1234567890', fingerprint: 'f'.repeat(40) }] });
-    assert.equal(blockLines(m).filter((l) => l.outcome === 'merged').length, 1);
-  } finally { m.cleanup(); }
-});
-
-test('block log: busy, a receipts setup failure, and a conflict write nothing; flag off writes nothing', () => {
-  const cases = [
-    [fakeMachine({ ...BLOCKS(), files: ['apps/mobile/save.ts'], codes: { test: 75 } }), EXIT.busy],
-    [fakeMachine({ ...BLOCKS({ reviewReceipts: true }) }), EXIT.failed, (m) => { m.ctx.checkReceipts = () => ({ fail: 'set "models.builder"', notes: [] }); }],
-    [fakeMachine({ ...BLOCKS(), mergeCode: 1, conflicted: 'a.ts' }), EXIT.failed],
-    [fakeMachine({ files: ['apps/mobile/save.ts'], codes: { lint: 1 } }), EXIT.failed, (m) => { m.ctx.neededCommits = () => { throw new Error('asked with the flag off'); }; }],
-  ];
-  for (const [m, code, setup] of cases) {
-    try {
-      if (!m.ctx.neededCommits) withPrints(m);
-      setup?.(m);
-      assert.equal(merge(m), code);
-      assert.deepEqual(blockLines(m).filter((l) => l.outcome !== 'passed'), [], m.calls.out.join('\n'));
-      if (!m.state.config?.features?.blockLog) assert.deepEqual(blockLines(m), [], 'flag off: nothing at all');
-    } finally { m.cleanup(); }
-  }
-});
-
-test('block log: without fingerprints (receipt.mjs missing or git failing) the line still lands, with null and a warning', () => {
-  const m = fakeMachine({ ...BLOCKS(), files: ['apps/mobile/save.ts'], codes: { lint: 1 } });
-  m.ctx.neededCommits = () => ({ fail: 'cannot list the commits' });
-  try {
-    assert.equal(merge(m), EXIT.failed);
-    assert.equal(blockLines(m)[0].fingerprints, null);
-    assert.match(m.calls.out.join('\n'), /Warning: block log: no fingerprints \(cannot list the commits\)/);
-  } finally { m.cleanup(); }
-});
-
-test('block log: when the log cannot be written, the refusal still stops the merge and says why', () => {
-  const m = withPrints(fakeMachine({ ...BLOCKS(), files: ['apps/mobile/save.ts'], codes: { lint: 1 } }));
-  mkdirSync(join(m.commonDir, BLOCK_LOG_FILE)); // a folder where the file should be: appending fails
-  try {
-    assert.equal(merge(m), EXIT.failed);
-    const out = m.calls.out.join('\n');
-    assert.match(out, /FAIL {2}lint/);
-    assert.match(out, /Warning: block log: could not write/);
-    assert.ok(!m.calls.gh.some((a) => a[1] === 'merge'), 'nothing merged');
-  } finally { m.cleanup(); }
-});
-
-test('block log: each check that passes writes a "passed" line, cached ones too, so a block is settled per check', () => {
-  const m = withPrints(fakeMachine({ ...BLOCKS(), files: ['apps/mobile/save.ts'], codes: { test: 1 } }));
-  try {
-    assert.equal(merge(m), EXIT.failed);
-    assert.deepEqual(blockLines(m).map((l) => [l.outcome, l.check]), [['passed', 'rules'], ['passed', 'script tests'], ['passed', 'typecheck'], ['passed', 'lint'], ['blocked', 'test']]);
-    assert.deepEqual(blockLines(m)[3].fingerprints, [{ commit: 'c0ffee1234567890', fingerprint: 'f'.repeat(40) }], 'a pass carries the fingerprints');
-    assert.equal(m.asked.length, 1, 'the fingerprints are worked out once per try, not once per line');
-    // The same files again: lint passes from the cache, and that pass is logged too.
-    m.state.codes = { test: 1 };
-    m.asked = [];
-    assert.equal(merge(m), EXIT.failed);
-    assert.deepEqual(blockLines(m).slice(5).map((l) => [l.outcome, l.check]), [['passed', 'rules'], ['passed', 'script tests'], ['passed', 'typecheck'], ['passed', 'lint'], ['blocked', 'test']]);
-  } finally { m.cleanup(); }
-  const off = fakeMachine({ files: ['apps/mobile/save.ts'] });
-  try {
-    assert.equal(merge(off), EXIT.ok);
-    assert.deepEqual(blockLines(off), [], 'flag off: no pass lines');
-  } finally { off.cleanup(); }
-});
-
-test('block log: the numbers and receipts checks write a "passed" line when they pass, so their blocks settle too', () => {
-  const m = withPrints(fakeMachine({ ...BLOCKS({ duplicateNumbers: true, reviewReceipts: true }), tracked: CLASH.slice(0, 1), files: ['src/app.ts'] }));
-  m.ctx.checkReceipts = () => ({ uncovered: [], covered: 1, notes: [] });
-  try {
-    assert.equal(merge(m), EXIT.ok, m.calls.out.join('\n'));
-    assert.deepEqual(blockLines(m).slice(0, 2).map((l) => [l.outcome, l.check]), [['passed', 'numbers'], ['passed', 'receipts']]);
-  } finally { m.cleanup(); }
-  const off = fakeMachine({ config: { features: { duplicateNumbers: true, reviewReceipts: true } }, tracked: CLASH.slice(0, 1), files: ['src/app.ts'] });
-  off.ctx.checkReceipts = () => ({ uncovered: [], covered: 1, notes: [] });
-  try {
-    assert.equal(merge(off), EXIT.ok);
-    assert.deepEqual(blockLines(off), [], 'flag off: no pass lines');
-  } finally { off.cleanup(); }
-});
-
 test('merge call: a hard time limit well inside the merge lock lease; when it runs out, the merge state is called unknown', () => {
   assert.ok(MERGE_CALL_SECONDS * 1000 <= (MERGE_LOCK_MINUTES * 60_000) / 2, 'at most half the lease, which is renewed right before the call');
   const m = fakeMachine(LOCK);
@@ -1011,14 +893,13 @@ test('merge call: a hard time limit well inside the merge lock lease; when it ru
     assert.equal(merge(m), EXIT.ok);
     assert.equal(m.calls.ghOptions[ghSubs(m).indexOf('merge')]?.timeoutMs, MERGE_CALL_SECONDS * 1000);
   } finally { m.cleanup(); }
-  const t = withPrints(fakeMachine({ ...BLOCKS({ mergeLock: true }), ghTimeout: { merge: true } }));
+  const t = fakeMachine({ ...LOCK, ghTimeout: { merge: true } });
   try {
     assert.equal(merge(t), EXIT.failed);
     const out = t.calls.out.join('\n');
     assert.match(out, /FAIL {2}merge: GitHub did not answer within 5 minutes, so the call was stopped\. The merge state is unknown/);
     assert.match(out, /gh pr view 7 --json state/);
     assert.doesNotMatch(out, /Merged pull request|GitHub refused/);
-    assert.deepEqual(blockLines(t).filter((l) => l.outcome !== 'passed'), [], 'neither a refusal nor a merge');
     assert.equal(ran(t).filter((n) => n === 'merge lock release').length, 1);
   } finally { t.cleanup(); }
 });
@@ -1222,8 +1103,8 @@ test('flow: with a manifest, a second docs-only pull request skips "kit tests" a
   try {
     assert.equal(merge(m), EXIT.ok);
     assert.deepEqual(ran(m), ['rules', 'kit tests', 'script tests'], 'the paperwork tier runs both');
-    assert.deepEqual(m.calls.run[1].args, ['--test', 'scripts/a.test.mjs']);
-    assert.deepEqual(m.calls.run[2].args, ['--test', 'scripts/home.test.mjs'], 'project test files run under "script tests"');
+    assert.deepEqual(m.calls.run[1].args, ['--test', '--test-concurrency=2', 'scripts/a.test.mjs']);
+    assert.deepEqual(m.calls.run[2].args, ['--test', '--test-concurrency=2', 'scripts/home.test.mjs'], 'project test files run under "script tests"');
 
     // A second pull request: other docs changed, so the whole tree is new, but scripts/ is the same.
     m.calls.run.length = 0;
@@ -1262,11 +1143,79 @@ test('flow: with no manifest, every scripts test runs as one "script tests" chec
   try {
     assert.equal(merge(m), EXIT.ok);
     assert.deepEqual(ran(m), ['rules', 'script tests']);
-    assert.deepEqual(m.calls.run[1].args, ['--test', 'scripts/a.test.mjs', 'scripts/home.test.mjs']);
+    assert.deepEqual(m.calls.run[1].args, ['--test', '--test-concurrency=2', 'scripts/a.test.mjs', 'scripts/home.test.mjs']);
     m.calls.run.length = 0;
     m.state.tree = 'tree2';
     assert.equal(merge(m), EXIT.ok);
     assert.deepEqual(ran(m), ['rules', 'script tests'], 'a new tree reruns it even though scripts/ did not change');
+  } finally { m.cleanup(); }
+});
+
+test('supportsTestConcurrency: true from Node 18.19, 20.10, and 21 on; false before', () => {
+  for (const v of ['18.19.0', '18.20.4', '20.10.0', '20.18.1', '21.0.0', '22.11.0', 'v24.1.0', '26.13.0']) assert.equal(supportsTestConcurrency(v), true, v);
+  for (const v of ['18.0.0', '18.18.2', '19.9.0', '20.9.0', '16.20.2', '', 'nonsense']) assert.equal(supportsTestConcurrency(v), false, v);
+  assert.equal(typeof supportsTestConcurrency(), 'boolean', 'defaults to this Node');
+});
+
+test('runNodeTests: one call with --test-concurrency=2 on a new Node; on an old Node one file at a time, stopping at the first failure', () => {
+  const files = ['scripts/a.test.mjs', 'scripts/b.test.mjs', 'scripts/c.test.mjs'];
+  const fake = (failing = null) => {
+    const calls = [];
+    const run = (command, args, options) => { calls.push({ command, args, options }); return { code: args.includes(failing) ? 1 : 0, tail: args.join(' ') }; };
+    return { calls, run };
+  };
+  const opts = { cwd: '/repo', logFile: '/logs/x.log', name: 'script tests' };
+  const now = fake();
+  assert.equal(runNodeTests(files, opts, now.run, '20.10.0').code, 0);
+  assert.deepEqual(now.calls.map((c) => c.args), [['--test', '--test-concurrency=2', ...files]]);
+  assert.equal(now.calls[0].command, process.execPath);
+  const old = fake();
+  assert.equal(runNodeTests(files, opts, old.run, '18.18.0').code, 0);
+  assert.deepEqual(old.calls.map((c) => c.args), files.map((f) => ['--test', f]), 'no unknown flag, one file at a time');
+  assert.deepEqual(old.calls.map((c) => c.options.logFile), ['/logs/x-1-scripts-a-test-mjs.log', '/logs/x-2-scripts-b-test-mjs.log', '/logs/x-3-scripts-c-test-mjs.log'], 'each file writes its own numbered log, so an earlier file\'s output is never overwritten');
+  const colliding = fake();
+  assert.equal(runNodeTests(['cache-key.test.mjs', 'cache_key.test.mjs'], opts, colliding.run, '18.18.0').code, 0);
+  assert.notEqual(colliding.calls[0].options.logFile, colliding.calls[1].options.logFile, 'similarly slugged filenames still get distinct logs');
+  assert.ok(old.calls.every((c) => c.options.cwd === opts.cwd && c.options.name === opts.name));
+  assert.equal(opts.logFile, '/logs/x.log', 'the caller\'s options are left as they were');
+  const broken = fake('scripts/b.test.mjs');
+  const outcome = runNodeTests(files, opts, broken.run, '20.9.0');
+  assert.equal(outcome.code, 1);
+  assert.equal(outcome.tail, '--test scripts/b.test.mjs', 'the failing file\'s output is the one shown');
+  assert.equal(outcome.logFile, '/logs/x-2-scripts-b-test-mjs.log', 'and its log is the one named');
+  assert.deepEqual(broken.calls.map((c) => c.args[1]), ['scripts/a.test.mjs', 'scripts/b.test.mjs'], 'c is never run');
+});
+
+test('flow: on a Node without --test-concurrency, "script tests" runs each file alone', () => {
+  const m = fakeMachine({ projectTests: ['scripts/home.test.mjs'] });
+  try {
+    m.ctx.nodeVersion = '18.18.0';
+    assert.equal(merge(m), EXIT.ok);
+    const runs = m.calls.run.filter((r) => r.name === 'script tests');
+    assert.deepEqual(runs.map((r) => r.args), [['--test', 'scripts/a.test.mjs'], ['--test', 'scripts/home.test.mjs']]);
+    assert.match(runs[0].logFile, /-script-tests-1-scripts-a-test-mjs\.log$/);
+    assert.match(runs[1].logFile, /-script-tests-2-scripts-home-test-mjs\.log$/);
+  } finally { m.cleanup(); }
+});
+
+test('flow: on an old Node, a failing file\'s own log is named, and the earlier file\'s log is kept', () => {
+  const m = fakeMachine({ projectTests: ['scripts/home.test.mjs'] });
+  try {
+    m.ctx.nodeVersion = '18.18.0';
+    const realRun = m.ctx.run;
+    m.ctx.run = (command, args, options) => {
+      realRun(command, args, options);
+      if (options.name !== 'script tests') return { code: 0, tail: '' };
+      mkdirSync(dirname(options.logFile), { recursive: true });
+      writeFileSync(options.logFile, `output of ${args[1]}\n`);
+      return { code: args[1] === 'scripts/home.test.mjs' ? 1 : 0, tail: '' };
+    };
+    assert.equal(merge(m), EXIT.failed);
+    const [first, second] = m.calls.run.filter((r) => r.name === 'script tests').map((r) => r.logFile);
+    assert.notEqual(first, second);
+    assert.equal(readFileSync(first, 'utf8'), 'output of scripts/a.test.mjs\n', 'the first file\'s output is not overwritten');
+    assert.equal(readFileSync(second, 'utf8'), 'output of scripts/home.test.mjs\n');
+    assert.ok(m.calls.out.includes(`Full output: ${second}`), 'the failing file\'s log is the one printed');
   } finally { m.cleanup(); }
 });
 
@@ -1578,6 +1527,15 @@ test('events: a failed check writes check-run with ok false and one merge-blocke
   } finally { m.cleanup(); }
 });
 
+test('a stopped merge still writes its event', () => {
+  const m = withEvents(fakeMachine({ ...EVENTS({ blockLog: true }), files: ['apps/mobile/save.ts'], codes: { lint: 1 } }));
+  try {
+    assert.equal(merge(m), EXIT.failed);
+    assert.deepEqual(m.events.filter((e) => e.type === 'merge-blocked').map((e) => e.data), [{ pr: 7, reason: 'The check "lint" failed.', check: 'lint' }]);
+    assert.equal(existsSync(join(m.commonDir, 'kit-block-log.jsonl')), false, 'no block log file');
+  } finally { m.cleanup(); }
+});
+
 test('events: a conflict and a GitHub refusal are merge-blocked; a busy slot, wrong usage, and an unknown merge state are not', () => {
   const conflict = withEvents(fakeMachine({ ...EVENTS(), mergeCode: 1, conflicted: 'docs/roadmap.md\n' }));
   try {
@@ -1654,23 +1612,49 @@ test('events: a write that fails, or a missing scripts/events.mjs, prints one li
 const PLAN = (status) => `---\nid: 082\nstatus: ${status}\n---\n\n# 082: Sync\n\n## Tasks\n\n1. Build the queue\n2. Send the queue\n3. Show a banner\n4. Old idea\n`;
 const CLOSING = { numstat: '1\t1\tdocs/plans/completed/082-sync.md\n', files: ['docs/plans/completed/082-sync.md'] };
 
-test('events: a merge that moves a plan into completed/ as done writes slice-closed, and task-done for each task nobody logged', () => {
+// A merge that closes slice 082, with task 1 done, task 2 started, task 4 dropped, and task 3 never logged.
+function closingMerge() {
   const m = withEvents(fakeMachine({ ...EVENTS(), ...CLOSING, nameStatus: z('R090', 'docs/plans/active/082-sync.md', 'docs/plans/completed/082-sync.md'), shown: { 'docs/plans/completed/082-sync.md': PLAN('done') } }));
   const logged = (type, task) => m.events.push({ id: `t${task}`, at: '2026-11-18T10:00:00.000Z', type, branch: 'build/082-sync', slice: 82, data: { task, title: 'x' } });
   logged('task-done', 1);
   logged('task-started', 2);
   logged('task-dropped', 4);
   m.events.push({ id: 'other', at: '2026-11-18T10:00:00.000Z', type: 'task-done', branch: 'build/081-x', slice: 81, data: { task: 3, title: 'another slice' } });
+  return m;
+}
+
+test('a merge lists unrecorded tasks and writes no task-done', () => {
+  const m = closingMerge();
   try {
     assert.equal(merge(m), EXIT.ok);
     const written = m.events.slice(4).filter((e) => e.type !== 'check-run');
     assert.deepEqual(written.map((e) => [e.type, e.slice, e.data]), [
       ['merged', null, { pr: 7, tier: 'paperwork', files: 1, added: 1, removed: 1, risk: 'normal', riskPaths: [], testsAdded: 0, testReasons: false }],
       ['slice-closed', 82, { pr: 7 }],
-      ['task-done', 82, { task: 2, title: 'Send the queue', note: null, auto: true }],
-      ['task-done', 82, { task: 3, title: 'Show a banner', note: null, auto: true }],
-    ], 'task 1 was logged done and task 4 dropped, so neither is written again');
+    ], 'the merge writes no task-done of its own');
+    assert.ok(m.calls.out.includes('Slice 082 has unrecorded tasks: 2 (Send the queue), 3 (Show a banner). The merge did not mark them done.'), m.calls.out.join('\n'));
   } finally { m.cleanup(); }
+});
+
+test('missing slice helpers do not change the event', () => {
+  const m = closingMerge();
+  delete m.ctx.taskStates;
+  try {
+    assert.equal(merge(m), EXIT.ok);
+    assert.deepEqual(m.events.slice(4).filter((e) => e.type !== 'check-run').map((e) => e.type), ['merged', 'slice-closed']);
+    const out = m.calls.out.join('\n');
+    assert.match(out, /Warning: event log: scripts\/slice\.mjs cannot be loaded, so unrecorded tasks could not be listed\. The merge is done\./);
+    assert.doesNotMatch(out, /marked done/);
+  } finally { m.cleanup(); }
+});
+
+test('the odometer still counts old and hand-made task-done events', () => {
+  const events = [
+    { type: 'task-done', slice: 82, at: '2026-11-25T01:00:00Z', data: { task: 1, title: 'a', note: null, auto: true } },
+    { type: 'task-done', slice: 82, at: '2026-11-25T02:00:00Z', data: { task: 2, title: 'b', note: null, commit: 'a'.repeat(40) } },
+  ];
+  assert.equal(sliceHealth(82, events).tasksDoneSinceHandoff, 2);
+  assert.equal(defaultSliceHealth(82, events).tasksDoneSinceHandoff, 2);
 });
 
 test('events: a plan that is not done, or that was already in completed/, closes no slice', () => {
@@ -1919,19 +1903,6 @@ test('test protection: a lead branch that turns the switch off in its own settin
     assert.equal(m.sorted.length, 1, 'the base branch still has the switch on');
     assert.match(m.calls.out.join('\n'), /check-removed {10}scripts\/kit\.config\.json: the switch testReasons went from enforce to off: it no longer runs/);
   } finally { m.cleanup(); }
-});
-
-test('test protection with the block log: a refusal is a "blocked" line for check "weakenings", and a pass a "passed" line', () => {
-  const stopped = withPrints(withWeakenings(fakeMachine({ ...REASONS({ blockLog: true }), files: ['apps/web/save.test.ts'] }), [noReason(WEAK_TEST)]));
-  try {
-    assert.equal(merge(stopped), EXIT.failed);
-    assert.deepEqual(blockLines(stopped).map((l) => [l.outcome, l.check]), [['blocked', 'weakenings']]);
-  } finally { stopped.cleanup(); }
-  const passed = withPrints(withWeakenings(fakeMachine({ ...REASONS({ blockLog: true }) }), [WEAK_TEST]));
-  try {
-    assert.equal(merge(passed), EXIT.ok);
-    assert.deepEqual(blockLines(passed).filter((l) => l.check === 'weakenings').map((l) => l.outcome), ['passed']);
-  } finally { passed.cleanup(); }
 });
 
 test('formatComment: the risk line sits under the title; the weakenings list comes last', () => {
@@ -2451,14 +2422,14 @@ test('end to end: a build branch that weakened its own checker still fails by th
   } finally { r.cleanup(); }
 });
 
-test('end to end: with reviewReceipts on, a code commit with no receipt is refused by name, nothing merges, and the block log holds its fingerprint', () => {
+test('end to end: with reviewReceipts on, a code commit with no receipt is refused by name and nothing merges', () => {
   const r = realRepos();
   try {
     copyFileSync(join(dirname(SCRIPT), 'receipt.mjs'), join(r.work, 'scripts', 'receipt.mjs'));
     // receipt.mjs needs modelOf from the checker; the stub gets a copy of the real rule.
     writeFileSync(join(r.work, 'scripts', 'check-plans.mjs'), `${STUB_CHECKER}export const modelOf = (f) => (String(f).match(/^[a-z0-9-]+\\/([A-Za-z0-9._-]+)$/) || [])[1] ?? null;\n`);
     const models = { builder: 'claude/claude-opus-5-5', headAgent: ['claude/claude-opus-5-5'], reviewer: 'codex/gpt-6.1-sol' };
-    writeFileSync(join(r.work, 'scripts', 'kit.config.json'), JSON.stringify({ checks: [], features: { reviewReceipts: true, blockLog: true }, models }));
+    writeFileSync(join(r.work, 'scripts', 'kit.config.json'), JSON.stringify({ checks: [], features: { reviewReceipts: true }, models }));
     git(r.work, 'add', '-A');
     git(r.work, 'commit', '-q', '-m', 'Turn receipts on');
     git(r.work, 'push', '-q', 'origin', 'main');
@@ -2472,11 +2443,32 @@ test('end to end: with reviewReceipts on, a code commit with no receipt is refus
     assert.equal(out.status, 1, out.stdout + out.stderr);
     assert.match(out.stdout, new RegExp(`FAIL {2}receipts: 1 commit has no approving review receipt[^\\n]*\\n {2}${git(r.work, 'rev-parse', '--short=7', 'HEAD')} Unreviewed change: `));
     assert.deepEqual(r.ghCalls().map((c) => c[1]), ['view'], 'no comment, no merge');
-    const logFile = join(git(r.work, 'rev-parse', '--path-format=absolute', '--git-common-dir'), BLOCK_LOG_FILE);
-    const [line] = readFileSync(logFile, 'utf8').trimEnd().split('\n').map((l) => JSON.parse(l));
-    assert.deepEqual([line.outcome, line.check, line.pr, line.branch], ['blocked', 'receipts', 14, 'build/002-receipts']);
-    assert.deepEqual(line.fingerprints.map((f) => f.commit), [git(r.work, 'rev-parse', 'HEAD')]);
-    assert.match(line.fingerprints[0].fingerprint, /^[0-9a-f]{40}$/);
+  } finally { r.cleanup(); }
+});
+
+test('end to end: a lead branch that first adds the receipt rule needs a receipt itself', () => {
+  const r = realRepos();
+  try {
+    copyFileSync(join(dirname(SCRIPT), 'receipt.mjs'), join(r.work, 'scripts', 'receipt.mjs'));
+    writeFileSync(join(r.work, 'scripts', 'check-plans.mjs'), `${STUB_CHECKER}export const modelOf = (f) => (String(f).match(/^[a-z0-9-]+\\/([A-Za-z0-9._-]+)$/) || [])[1] ?? null;\n`);
+    // Base has no settings file at all.
+    rmSync(join(r.work, 'scripts', 'kit.config.json'));
+    git(r.work, 'add', '-A');
+    git(r.work, 'commit', '-q', '-m', 'No settings on base');
+    git(r.work, 'push', '-q', 'origin', 'main');
+    git(r.work, 'switch', '-q', '-c', 'lead/001-cover-the-kit');
+    const models = { headAgent: ['claude/claude-opus-5-5'], builder: 'claude/claude-opus-5-5', reviewer: 'codex/gpt-6.2-astra' };
+    writeFileSync(join(r.work, 'scripts', 'kit.config.json'), JSON.stringify({ checks: [], features: { events: true, reviewReceipts: true }, models }));
+    writeFileSync(join(r.work, 'src', 'app.js'), 'export const one = 111;\n');
+    git(r.work, 'add', '-A');
+    git(r.work, 'commit', '-q', '-m', 'Require receipts');
+    git(r.work, 'push', '-q', 'origin', 'lead/001-cover-the-kit');
+
+    const pr = { number: 16, state: 'OPEN', isDraft: false, headRefName: 'lead/001-cover-the-kit', baseRefName: 'main' };
+    const out = r.runScript(['16'], pr);
+    assert.equal(out.status, 1, out.stdout + out.stderr);
+    assert.match(out.stdout, /FAIL {2}receipts:/);
+    assert.deepEqual(r.ghCalls().map((c) => c[1]), ['view'], 'no comment, no merge');
   } finally { r.cleanup(); }
 });
 
@@ -2833,15 +2825,15 @@ test('modes: a features value is true, false, or a mode word; settings keeps a r
   assert.deepEqual(MODES, ['off', 'observe', 'enforce']);
   assert.deepEqual([true, false, undefined, 'off', 'observe', 'enforce'].map(modeOf), ['enforce', 'off', 'off', 'off', 'observe', 'enforce']);
   for (const bad of ['on', 'Observe', 1, null, 'true']) assert.equal(modeOf(bad), null, String(bad));
-  const s = settings({ features: { reviewReceipts: 'observe', testReasons: 'enforce', events: true, blockLog: 'off', protectedTests: false } });
-  assert.deepEqual([s.modes.reviewReceipts, s.modes.testReasons, s.modes.events, s.modes.blockLog, s.modes.protectedTests, s.modes.findingAnswers], ['observe', 'enforce', 'enforce', 'off', 'off', 'off']);
-  assert.deepEqual([s.features.reviewReceipts, s.features.testReasons, s.features.events, s.features.blockLog, s.features.protectedTests, s.features.findingAnswers], [true, true, true, false, false, false], 'a gate on observe runs, so its flag is true');
+  const s = settings({ features: { reviewReceipts: 'observe', testReasons: 'enforce', events: true, protectedTests: false } });
+  assert.deepEqual([s.modes.reviewReceipts, s.modes.testReasons, s.modes.events, s.modes.protectedTests, s.modes.findingAnswers], ['observe', 'enforce', 'enforce', 'off', 'off']);
+  assert.deepEqual([s.features.reviewReceipts, s.features.testReasons, s.features.events, s.features.protectedTests, s.features.findingAnswers], [true, true, true, false, false], 'a gate on observe runs, so its flag is true');
   assert.deepEqual(Object.keys(s.modes), FEATURES);
   assert.throws(() => settings({ features: { reviewReceipts: 'watch' } }), /"features\.reviewReceipts" must be true or false, or one of the words "off", "observe", "enforce"/);
 });
 
-test('modes: "observe" is refused, with a plain reason, for the four switches that cannot watch', () => {
-  const cannot = ['events', 'mergeLock', 'blockLog', 'claimCheck'];
+test('modes: "observe" is refused, with a plain reason, for the three switches that cannot watch', () => {
+  const cannot = ['events', 'mergeLock', 'claimCheck'];
   assert.deepEqual(FEATURES.filter((name) => !WATCHERS.includes(name)).sort(), [...cannot].sort());
   for (const name of cannot) {
     assert.throws(() => settings({ features: { [name]: 'observe' } }), new RegExp(`"features\\.${name}" cannot be "observe": ${name} does not stop a merge`), name);
@@ -5010,109 +5002,47 @@ test('review cap at merge time (Astra #3): extraReviewRoundSlices waives only th
   } finally { blockedBranch.cleanup(); }
 });
 
-// ---------- Kit 5.3.2: pull request product-size warning (maxPrProductLines) ----------
-
-// `git diff --numstat -z` output: each record ends in NUL; a rename is "<a>\t<d>\t", NUL, old, NUL, new, NUL.
-const SIZE_NUMSTAT = [
-  '400\t10\tapps/mobile/app/save.tsx',
-  '200\t0\tpackages/core/src/words.ts',
-  '900\t0\tapps/mobile/app/save.test.tsx',
-  '300\t0\tapps/mobile/__tests__/flow.tsx',
-  '250\t0\tpackages/core/src/words.spec.ts',
-  '500\t0\tdocs/plans/active/009-save.md',
-  '80\t0\tAGENTS.md',
-  '-\t-\tapps/mobile/assets/logo.png',
-  '60\t5\t', 'apps/mobile/old/rename.tsx', 'apps/mobile/app/rename.tsx',
-  '7\t1\tscripts/tool.mjs',
-].map((r) => `${r}\0`).join('');
-
-test('5.3.2 countPrProductAddedLines counts added product lines only: no tests, docs, paperwork, or binary files', () => {
-  const all = countPrProductAddedLines(SIZE_NUMSTAT);
-  assert.equal(all.lines, 400 + 200 + 60 + 7, 'with no productPaths every other file is product code');
-  assert.deepEqual(all.files, ['apps/mobile/app/save.tsx', 'packages/core/src/words.ts', 'apps/mobile/app/rename.tsx', 'scripts/tool.mjs']);
-  const scoped = countPrProductAddedLines(SIZE_NUMSTAT, { productPaths: ['apps/mobile/', 'packages/core'] });
-  assert.equal(scoped.lines, 400 + 200 + 60, 'scripts/ is outside productPaths');
-  // A folder named in paperworkPaths is left out, and docs/ always is (AGENTS.md counts once it is not paperwork).
-  assert.equal(countPrProductAddedLines(SIZE_NUMSTAT, { paperworkPaths: ['scripts/'] }).lines, 400 + 200 + 60 + 80);
-  assert.equal(countPrProductAddedLines('', {}).lines, 0);
-  assert.equal(countPrProductAddedLines('garbage line\0', {}).lines, 0);
-});
-
-test('5.3.2 parseNumstatZ reads raw paths: non-ASCII names, a literal " => " in a name, tabs, and renames', () => {
-  const z = (...records) => records.map((r) => `${r}\0`).join('');
-  const text = z('3\t0\tcafé/a.ts', '4\t1\tsrc/a => b.ts', '2\t0\tsrc/tab\there.ts', '5\t2\t', 'old/x.ts', 'new/café x.ts', '-\t-\timg/logo.png', '1\t0\tlast.ts');
-  assert.deepEqual(parseNumstatZ(text), [
-    { added: '3', deleted: '0', file: 'café/a.ts' },
-    { added: '4', deleted: '1', file: 'src/a => b.ts' },
-    { added: '2', deleted: '0', file: 'src/tab\there.ts' },
-    { added: '5', deleted: '2', file: 'new/café x.ts' },
-    { added: '-', deleted: '-', file: 'img/logo.png' },
-    { added: '1', deleted: '0', file: 'last.ts' },
-  ]);
-  const counted = countPrProductAddedLines(text, { productPaths: ['café/', 'src/', 'new/'] });
-  assert.deepEqual(counted.files, ['café/a.ts', 'src/a => b.ts', 'src/tab\there.ts', 'new/café x.ts']);
-  assert.equal(counted.lines, 3 + 4 + 2 + 5);
-});
-
-test('5.3.2 countPrProductAddedLines leaves out every testPaths file: tests/, test/, __snapshots__/, and a custom list', () => {
-  const z = (...records) => records.map((r) => `${r}\0`).join('');
-  const text = z('10\t0\tapps/web/tests/flow.ts', '20\t0\tapps/web/test/unit.ts', '30\t0\tapps/web/__snapshots__/a.snap', '40\t0\tapps/web/save.ts', '50\t0\tapps/web/checks/save.check.ts');
-  assert.deepEqual(countPrProductAddedLines(text).files, ['apps/web/save.ts', 'apps/web/checks/save.check.ts'], 'the default testPaths');
-  assert.deepEqual(countPrProductAddedLines(text, { testPaths: ['.check.'] }).files, ['apps/web/tests/flow.ts', 'apps/web/test/unit.ts', 'apps/web/__snapshots__/a.snap', 'apps/web/save.ts'], 'a custom list replaces the default');
-});
-
-test('5.3.2 the size warning uses the settings\' testPaths: a custom test folder does not count as product code', () => {
-  const numstat = '701\t0\tapps/mobile/save.ts\n900\t0\tapps/mobile/checks/save.ts\n';
-  const custom = { checks: CHECKS, testPaths: ['.test.', 'checks/'] };
-  const quiet = fakeMachine({ branch: 'build/003-save-word', files: ['apps/mobile/save.ts'], numstat: '600\t0\tapps/mobile/save.ts\n900\t0\tapps/mobile/checks/save.ts\n', config: custom, baseConfig: custom });
-  const loud = fakeMachine({ branch: 'build/003-save-word', files: ['apps/mobile/save.ts'], numstat, config: custom, baseConfig: custom });
-  try {
-    assert.equal(checkOnly(parseArgs(['--check']), quiet.ctx), EXIT.ok);
-    assert.ok(!quiet.calls.out.some((l) => l.startsWith('WARNING:')), quiet.calls.out.join('\n'));
-    assert.equal(checkOnly(parseArgs(['--check']), loud.ctx), EXIT.ok);
-    assert.equal(loud.calls.out.filter((l) => l.startsWith('WARNING: this pull request adds 701 lines')).length, 1, loud.calls.out.join('\n'));
-  } finally { quiet.cleanup(); loud.cleanup(); }
-});
-
-test('5.3.2 checkPrSizeWarning warns above the limit, is silent at or below it, and is off for null or 0', () => {
-  assert.equal(DEFAULT_MAX_PR_PRODUCT_LINES, 700);
-  assert.equal(settings({}).maxPrProductLines, 700);
-  assert.equal(settings({ maxPrProductLines: null }).maxPrProductLines, null);
-  assert.equal(settings({ maxPrProductLines: 0 }).maxPrProductLines, 0);
-  for (const bad of [-1, 1.5, '700', true]) assert.throws(() => settings({ maxPrProductLines: bad }), /"maxPrProductLines" must be/, String(bad));
-  const warning = checkPrSizeWarning({ lines: 701, max: 700 });
-  assert.match(warning, /^WARNING: this pull request adds 701 lines of product code \(maxPrProductLines is 700\)\. Split the task/);
-  assert.equal(checkPrSizeWarning({ lines: 700, max: 700 }), null);
-  assert.equal(checkPrSizeWarning({ lines: 10, max: 700 }), null);
-  assert.equal(checkPrSizeWarning({ lines: 5000, max: null }), null);
-  assert.equal(checkPrSizeWarning({ lines: 5000, max: 0 }), null);
-});
-
-test('5.3.2 --check, --check --fast, and the merge print the size warning and still pass', () => {
-  const big = '701\t0\tapps/mobile/save.ts\n900\t0\tapps/mobile/save.test.ts\n';
-  for (const args of [['--check'], ['--check', '--fast']]) {
-    const m = fakeMachine({ branch: 'build/003-save-word', files: ['apps/mobile/save.ts'], numstat: big });
-    try {
-      assert.equal(checkOnly(parseArgs(args), m.ctx), EXIT.ok);
-      assert.equal(m.calls.out.filter((l) => l.startsWith('WARNING: this pull request adds 701 lines')).length, 1, m.calls.out.join('\n'));
-    } finally { m.cleanup(); }
+test('productPaths written as "./src", "src", or "src/" all mean the folder src/; "." means every file; a named file counts as itself', () => {
+  for (const entry of ['./src', 'src', 'src/', './src/']) {
+    const scope = guardScope(settings({ productPaths: [entry] }), settings({ productPaths: [entry] }));
+    assert.equal(scope.isProduct('src/lib.rs'), true, entry);
+    assert.equal(scope.isProduct('srcs/other.rs'), false, `${entry}: a folder whose name only starts the same is outside`);
   }
-  const merged = fakeMachine({ files: ['apps/mobile/save.ts'], numstat: big });
+  assert.equal(guardScope(settings({ productPaths: ['.'] }), settings({ productPaths: ['./'] })).isProduct('tools/x.rs'), true);
+  assert.equal(guardScope(settings({ productPaths: ['build.rs'] }), settings({ productPaths: ['build.rs'] })).isProduct('build.rs'), true);
+  assert.equal(guardScope(settings({ productPaths: ['./build.rs'] })).isProduct('build.rs'), true);
+});
+
+test('underPath: a folder in any spelling, "." for everything, or one exact file such as build.rs', () => {
+  for (const dirs of [['src'], ['./src'], ['src/'], ['./src/']]) {
+    assert.equal(underPath('src/lib.rs', dirs), true, dirs[0]);
+    assert.equal(underPath('srcs/lib.rs', dirs), false, dirs[0]);
+  }
+  for (const dirs of [['.'], ['./']]) assert.equal(underPath('deep/a/b.rs', dirs), true, dirs[0]);
+  for (const dirs of [['build.rs'], ['./build.rs']]) {
+    assert.equal(underPath('build.rs', dirs), true, dirs[0]);
+    assert.equal(underPath('build.rs.orig', dirs), false, dirs[0]);
+    assert.equal(underPath('src/build.rs', dirs), false, dirs[0]);
+  }
+  assert.equal(underPath('src/lib.rs', []), false);
+});
+
+// ---------- Kit 5.5.0: the size warning is gone ----------
+
+test('a large pull request prints no size warning', () => {
+  const sized = { productPaths: ['apps/'], highRiskPaths: ['apps/server/auth/'], maxPrProductLines: 1 };
+  const numstat = '5000\t0\tapps/server/auth/login.ts\n';
+  const at = { files: ['apps/server/auth/login.ts'], numstat, config: sized, baseConfig: { checks: CHECKS, ...sized } };
+  const checked = fakeMachine({ ...at, branch: 'build/003-save-word' });
+  try {
+    assert.equal(checkOnly(parseArgs(['--check']), checked.ctx), EXIT.ok);
+    assert.ok(!checked.calls.out.some((l) => l.startsWith('WARNING:')), checked.calls.out.join('\n'));
+    assert.ok(checked.calls.out.includes('note  risk: high (touches apps/server/auth/)'));
+  } finally { checked.cleanup(); }
+  const merged = fakeMachine(at);
   try {
     assert.equal(merge(merged), EXIT.ok);
-    assert.equal(merged.calls.out.filter((l) => l.startsWith('WARNING: this pull request adds 701 lines')).length, 1, merged.calls.out.join('\n'));
+    assert.ok(!merged.calls.out.some((l) => l.startsWith('WARNING:')), merged.calls.out.join('\n'));
+    assert.match(merged.calls.gh.find((c) => c[1] === 'comment')[4], /\nRisk: high \(touches `apps\/server\/auth\/`\)\.\n/);
   } finally { merged.cleanup(); }
-});
-
-test('5.3.2 the size warning stays silent at the limit, when turned off, or when git cannot count', () => {
-  const atLimit = fakeMachine({ branch: 'build/003-save-word', files: ['apps/mobile/save.ts'], numstat: '700\t0\tapps/mobile/save.ts\n' });
-  const off = fakeMachine({ branch: 'build/003-save-word', files: ['apps/mobile/save.ts'], numstat: '5000\t0\tapps/mobile/save.ts\n', baseConfig: { checks: CHECKS, maxPrProductLines: 0 } });
-  const nulled = fakeMachine({ branch: 'build/003-save-word', files: ['apps/mobile/save.ts'], numstat: '5000\t0\tapps/mobile/save.ts\n', baseConfig: { checks: CHECKS, maxPrProductLines: null } });
-  const noGit = fakeMachine({ branch: 'build/003-save-word', files: ['apps/mobile/save.ts'] }); // fake git throws on numstat
-  for (const m of [atLimit, off, nulled, noGit]) {
-    try {
-      assert.equal(checkOnly(parseArgs(['--check']), m.ctx), EXIT.ok);
-      assert.ok(!m.calls.out.some((l) => l.startsWith('WARNING:')), m.calls.out.join('\n'));
-    } finally { m.cleanup(); }
-  }
 });

@@ -5,7 +5,6 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  blockStats,
   buildReport,
   classifyRole,
   defaultAntigravityDirs,
@@ -397,32 +396,37 @@ test('reviewRounds: receipts per task, inside the run and for its slices only', 
   assert.deepEqual(reviewRounds([r('012', 10), r('013', 11), r('012', 12), r('012', 8), r('014', 18), r('099', 12)], RUN), [['012', 2], ['013', 1]]);
 });
 
-test('blockStats: a pass on new fingerprints is a real catch; on the same ones, a mistaken block', () => {
-  const fp = (...f) => f.map((x) => ({ commit: `c${x}`, fingerprint: `f${x}` }));
-  const line = (outcome, pr, h, fingerprints) => ({ at: at(h), outcome, pr, branch: `b${pr}`, fingerprints });
-  const lines = [
-    line('blocked', 1, 10, fp(1, 2)), line('merged', 1, 11, fp(1, 3)), // fixed: a real catch
-    line('blocked', 2, 10, fp(4)), line('blocked', 2, 11, fp(4)), line('merged', 2, 12, fp(4)), // passed unchanged, twice
-    line('blocked', 3, 12, fp(5)), // never passed
-    line('blocked', 4, 12, null), line('merged', 4, 13, fp(6)), // no fingerprints: cannot say
-    line('blocked', 5, 7, fp(7)), line('merged', 5, 13, fp(8)), // the block came before the run
-    line('merged', 6, 12, fp(1, 2)), // a pass of another pull request never settles pull request 1
-  ];
-  assert.deepEqual(blockStats(lines, RUN), { catches: 1, mistaken: 2, open: 1, unknown: 1 });
-});
-
-test('blockStats: a block is settled by the next pass of the same check; a merge passes every check', () => {
-  const fp = (...f) => f.map((x) => ({ commit: `c${x}`, fingerprint: `f${x}` }));
-  const line = (outcome, pr, h, check, fingerprints) => ({ at: at(h), outcome, pr, branch: `b${pr}`, check, fingerprints });
-  const lines = [
-    // lint blocks, then passes unchanged while tests block; the tests fix changes the code before the merge
-    line('blocked', 1, 10, 'lint', fp(1)), line('passed', 1, 11, 'lint', fp(1)), line('blocked', 1, 11, 'tests', fp(1)),
-    line('passed', 1, 12, 'lint', fp(2)), line('passed', 1, 12, 'tests', fp(2)), line('merged', 1, 12, null, fp(2)),
-    line('blocked', 2, 10, 'tests', fp(3)), line('passed', 2, 11, 'lint', fp(3)), // another check's pass settles nothing
-    line('passed', 3, 10, 'tests', fp(3)), // another pull request's pass settles nothing
-    line('blocked', 4, 10, 'github', fp(4)), line('merged', 4, 11, null, fp(4)), // no "passed" line for github: the merge
-  ];
-  assert.deepEqual(blockStats(lines, RUN), { catches: 1, mistaken: 2, open: 1, unknown: 0 });
+test('the run report has no blocks section', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ledger-run-'));
+  const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: gitEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    git('init', '-q', '-b', 'main');
+    const put = (file, text) => {
+      mkdirSync(join(dir, file, '..'), { recursive: true });
+      writeFileSync(join(dir, file), text);
+    };
+    put('docs/runs/wave-1.json', JSON.stringify({ ...RUN, start: '2026-11-16T09:00:00Z', end: '2026-11-16T17:00:00Z' }));
+    put('docs/receipts/r1.json', JSON.stringify({ task: '012', verdict: 'approve', at: at(10) }));
+    put('docs/plans/active/012-x.md', '---\nid: 12\nstatus: parked\n---\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'init');
+    // An old block log left in git's folder is not read.
+    writeFileSync(join(dir, '.git', 'kit-block-log.jsonl'), `${JSON.stringify({ at: at(10), outcome: 'blocked', pr: 1, check: 'lint', fingerprints: null })}\n`);
+    const empty = join(dir, '.git', 'none');
+    const out = execFileSync(process.execPath, [join(process.cwd(), 'scripts', 'token-ledger.mjs'), '--run', 'docs/runs/wave-1.json', '--days', '1', '--no-cache'], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: { ...process.env, LEDGER_CLAUDE_DIR: empty, LEDGER_CODEX_DIR: empty, LEDGER_ANTIGRAVITY_DIR: empty },
+    });
+    assert.match(out, /^Run wave-1 /);
+    assert.match(out, /Review rounds per task: 012 1\./);
+    assert.match(out, /Parked slices: 1\./);
+    assert.match(out, /^Rework: /m);
+    assert.doesNotMatch(out, /Blocks:/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('parkedCount: parked plans whose number is one of the run slices', () => {
@@ -520,7 +524,6 @@ test('renderRun: one short block; rework only when it can be shown', () => {
       total: 7e6,
     },
     rounds: [['012', 2]],
-    blocks: { catches: 1, mistaken: 2, open: 1, unknown: 0 },
     parked: 1,
     rework: null,
   };
@@ -530,7 +533,6 @@ test('renderRun: one short block; rework only when it can be shown', () => {
   assert.match(text, /build\/012-x +2 +4\.0 +2 +150k/);
   assert.match(text, /unassigned +1 +0\.5 /);
   assert.match(text, /Review rounds per task: 012 2\./);
-  assert.match(text, /Blocks: 1 real catches, 2 mistaken, 1 not passed yet, 0 without fingerprints\./);
   assert.match(text, /Parked slices: 1\./);
   assert.match(text, /Rework: not shown until 14 days after the run ends\./);
   assert.doesNotMatch(text, /no time/);

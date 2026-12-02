@@ -18,7 +18,7 @@ A branch cannot lower its own level: high-risk paths from the base branch and th
 | standard | The whole round 1 list in `docs/agents/reviewer.md`. For a screen change, compare the builder's screenshots with the design, and take your own of anything doubtful (a device needs its slot: `docs/agents/ram-rules.md`). |
 | deep | All of standard, plus three things: the security pass (`docs/agents/procedures/security-pass.md`); run the `docs/verify.md` section for the change yourself; and for each invariant the plan lists, check that the rule still holds and its check still guards it. |
 
-At deep, the reply has `SECURITY: clear` or `SECURITY: open`. An open security finding is always Important.
+At deep, the reply has `SECURITY: clear` or `SECURITY: open`. Important blocks the merge; what counts: `docs/agents/reviewer.md` ("Round 1: check the whole branch, in this order"). An open security finding is Important and must be fixed first.
 
 ## Rules
 
