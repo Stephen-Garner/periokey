@@ -51,3 +51,10 @@ Handoff:
 - Files: `src/config.ts` (R1.1), `src/server.ts` (R1.1 note and log), `src/stt.ts` (R1.6), `src/chart.ts` and `public/app.js` (R1.2 comments), `src/config.test.ts`, `src/stt.test.ts`, `src/keymap.test.ts`, `src/audio.test.ts` (tests), `docs/findings/build-001-core-engine.md` (answers), `docs/weakenings/build-001-core-engine.md` (the `src/stt.test.ts` reason now also covers the new 5 ms waits, which `test-changes.mjs` flags as `wait-added`).
 - Left: Task 2 (engine extraction). The engine should keep `providerInvalid` as a refusal reason next to `keyMissing`.
 - Traps: this worktree had no `node_modules`; run `pnpm install --frozen-lockfile` first, or `src/stt.test.ts` fails to import `ws`. A `fix` commit needs its `Fixes:` line as the very last line, after any `Co-Authored-By` line.
+
+## 2026-12-04 head agent: parked Task 2 per REV-6 and split into Slice 002
+
+- Task 1 (`src/config.ts`, `src/stt.ts`, `src/ai-filter.ts`, `src/parser.ts`, `src/keymap.ts`, `src/load-profiles.ts`, `src/focus.ts`, `src/chart.ts`, `src/audio.ts`, `profiles/`, `public/app.js`, `README.md`) is already merged on `main` via PR #13 and PR #14.
+- Task 2 (`origin/build/001-core-engine-2`, PR #17) ran 4 dual blind review rounds (Astra + Neon High) that caught and fixed post-close races, queued AI-filter config-block leak, Live PHI emission, stale `focusTimer` replies, post-close hotkey reentry, invalid-hotkey clearing (`H\t0`), and late `"H"` IPC framing (`routeHelperLine`).
+- On Round 4 (`312dca0`, grace round 5/4 because Task 2 reused `TASK: 1` from Task 1), Gemini 4 Neon High approved 0/0 (`LEVEL: deep`, `SECURITY: clear`) and Codex Astra requested 1 test proving `watchHotkey` returns `false` when the Windows helper is dead (`1-44f7f6a5.json`).
+- Per REV-6 and `docs/agents/loop.md`, we did not override `maxTaskReviewRounds` or edit `extraReviewRoundSlices`: recorded `1-44f7f6a5.json` on `origin/build/001-core-engine-2`, closed PR #17 keeping the branch intact on GitHub, parked Slice 001, filed an ask, and split the clean remaining work into Slice 002 (using per-task `Task: 002-1` IDs).
