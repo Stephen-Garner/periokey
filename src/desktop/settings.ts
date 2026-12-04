@@ -9,7 +9,6 @@ import {
   loadSettings,
   profilesSafe,
   saveSettings,
-  settingsFrom,
   tauri,
   type KeyStatus,
   type Settings,
@@ -20,6 +19,12 @@ import {
   showKeyStatus,
   type SettingsForm,
 } from "./save-form.ts";
+import {
+  SETTINGS_READ_ERROR,
+  SETTINGS_RELOADED,
+  createSettingsState,
+  saveMode,
+} from "./settings-state.ts";
 
 type View = {
   status: string;
@@ -42,7 +47,8 @@ const el = <T extends HTMLElement = HTMLInputElement>(id: string): T => {
   return found as T;
 };
 
-let settings: Settings = await loadSettings().catch(() => settingsFrom(""));
+const settingsState = await createSettingsState(() => loadSettings());
+let settings: Settings = settingsState.current();
 let saved: KeyStatus = await loadKeyStatus().catch(() => UNKNOWN);
 let view: View | null = null;
 let log: Heard[] = [];
@@ -89,9 +95,16 @@ async function allowMic(): Promise<void> {
   for (const track of stream.getTracks()) track.stop();
 }
 
+// why: Settings starts hidden; asking for the mic then would pop an OS prompt nobody asked for.
+let micsHidden = false;
+
 async function listMics(): Promise<void> {
   let devices = await navigator.mediaDevices.enumerateDevices();
-  if (devices.some((d) => d.kind === "audioinput" && !d.deviceId)) {
+  const namesHidden = devices.some(
+    (d) => d.kind === "audioinput" && !d.deviceId,
+  );
+  micsHidden = namesHidden && document.hidden;
+  if (namesHidden && !micsHidden) {
     await allowMic().catch(() => {
       el("saved").textContent = "Allow the microphone to choose one.";
     });
@@ -108,7 +121,23 @@ async function listMics(): Promise<void> {
   select.value = settings.mic;
 }
 
+function reloaded(): void {
+  settings = settingsState.current();
+  fillForm();
+  el<HTMLSelectElement>("mic").value = settings.mic;
+}
+
 async function save(): Promise<void> {
+  const base = await settingsState.beforeWrite();
+  if (!base) {
+    el("saved").textContent = SETTINGS_READ_ERROR;
+    return;
+  }
+  if (base.reloaded) {
+    reloaded();
+    el("saved").textContent = SETTINGS_RELOADED;
+    return;
+  }
   el("saved").textContent = await saveForm({
     form,
     settings,
@@ -117,6 +146,7 @@ async function save(): Promise<void> {
     },
     refill: (next) => {
       settings = next;
+      settingsState.set(next);
       fillForm();
     },
     announce: () => tauri.event.emit("settings-changed"),
@@ -204,7 +234,7 @@ function renderLog(): void {
   );
 }
 
-void tauri.event.listen<Record<string, unknown>>(
+await tauri.event.listen<Record<string, unknown>>(
   "engine-out",
   ({ payload }) => {
     if (payload.type === "state") {
@@ -232,10 +262,14 @@ for (const button of document.querySelectorAll<HTMLElement>("[data-mode]"))
   button.addEventListener("click", () => {
     const mode = button.dataset.mode ?? "practice";
     send({ type: "mode", mode });
-    settings = { ...settings, env: { ...settings.env, PERIOKEY_MODE: mode } };
-    void saveSettings(settings).catch(() => {
-      el("saved").textContent = "Could not save the mode. Try again.";
-    });
+    const wasUnread = settingsState.unread();
+    void saveMode(settingsState, mode, (next) => saveSettings(next)).then(
+      (note) => {
+        if (wasUnread && !settingsState.unread()) reloaded();
+        settings = settingsState.current();
+        el("saved").textContent = note;
+      },
+    );
   });
 el<HTMLSelectElement>("profile").addEventListener("change", (event) => {
   const name = (event.target as HTMLSelectElement).value;
@@ -295,8 +329,14 @@ el("copyLog").addEventListener("click", () => {
 navigator.mediaDevices.addEventListener("devicechange", () => {
   void listMics();
 });
+const listMicsIfHidden = (): void => {
+  if (micsHidden && !document.hidden) void listMics();
+};
+document.addEventListener("visibilitychange", listMicsIfHidden);
+window.addEventListener("focus", listMicsIfHidden);
 
 fillForm();
+if (settingsState.unread()) el("saved").textContent = SETTINGS_READ_ERROR;
 void listMics();
 renderChart();
 renderLog();

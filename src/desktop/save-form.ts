@@ -21,13 +21,19 @@ export type SettingsForm = {
 
 export const UNKNOWN_KEYS: KeyStatus = { openai: false, deepgram: false };
 
-export function showKeyStatus(form: SettingsForm, saved: KeyStatus): void {
+type KeyFieldId = "openaiKey" | "deepgramKey";
+
+export function showKeyStatus(
+  form: SettingsForm,
+  saved: KeyStatus,
+  keep: KeyFieldId[] = [],
+): void {
   for (const [id, isSaved] of [
     ["openaiKey", saved.openai],
     ["deepgramKey", saved.deepgram],
   ] as const) {
     const field = form.field(id);
-    field.value = "";
+    if (!keep.includes(id)) field.value = "";
     field.placeholder = isSaved ? "saved (hidden)" : "not set";
   }
 }
@@ -56,7 +62,7 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
   const { form, settings, invoke } = deps;
   const env = { ...settings.env };
   env.STT_PROVIDER = form.field("provider").value;
-  const typedKeys: [KeyName, string][] = [];
+  const typedKeys: [KeyFieldId, KeyName, string][] = [];
   for (const [id, name] of [
     ["openaiKey", "OPENAI_API_KEY"],
     ["deepgramKey", "DEEPGRAM_API_KEY"],
@@ -66,7 +72,7 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
     const key = cleanKey(typed);
     if (!key)
       return "That key has spaces or symbols a key cannot have. Paste it again.";
-    typedKeys.push([name, key]);
+    typedKeys.push([id, name, key]);
   }
   env.PERIOKEY_HOTKEY = form.field("hotkey").value.trim() || "F9";
   const profile = form.field("profile").value;
@@ -81,10 +87,31 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
   } catch (error) {
     return error instanceof Error ? error.message : "";
   }
+  let keysDone = 0;
   try {
-    for (const [name, key] of typedKeys) await saveKey(name, key, invoke);
+    for (const [, name, key] of typedKeys) {
+      await saveKey(name, key, invoke);
+      keysDone += 1;
+    }
   } catch {
-    return "Could not save the key in the computer's password store. Try again.";
+    const note =
+      "Could not save the key in the computer's password store. Try again.";
+    if (!keysDone) return note;
+    // why: an earlier key did save, so the pill must hear of it; only the failed key stays typed for the retry.
+    const saved = await loadKeyStatus(invoke).catch(() => UNKNOWN_KEYS);
+    deps.keysSaved(saved);
+    showKeyStatus(
+      form,
+      saved,
+      typedKeys.slice(keysDone).map(([id]) => id),
+    );
+    await deps.announce();
+    return `Saved ${typedKeys
+      .slice(0, keysDone)
+      .map(([, name]) => name)
+      .join(
+        ", ",
+      )}, but could not save ${typedKeys[keysDone]?.[1]} or the other settings. Try again.`;
   }
   try {
     await saveSettings(next, invoke);

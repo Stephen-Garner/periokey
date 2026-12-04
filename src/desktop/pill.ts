@@ -10,7 +10,7 @@ import {
 } from "../audio.ts";
 import {
   configOf,
-  desktopInjector,
+  desktopInjectorFor,
   loadKeys,
   profilesSafe,
   readSettings,
@@ -71,7 +71,7 @@ const mic = createMicSync({
 const engine = createEngine({
   config: configOf(settings, keys),
   profiles: profilesSafe(settings.profileEdits),
-  makeInjector: desktopInjector,
+  makeInjector: desktopInjectorFor(navigator.platform || navigator.userAgent),
   emit,
   openAiConnect: browserConnect,
   micBlockedNote:
@@ -202,7 +202,10 @@ async function applyHotkey(): Promise<void> {
     await tauri.core.invoke("set_hotkey", {
       hotkey: configOf(settings).hotkey,
     });
-    if (sideNote.startsWith("Hotkey")) sideNote = "";
+    if (sideNote.startsWith("Hotkey")) {
+      sideNote = "";
+      render();
+    }
   } catch {
     sideNote = `Hotkey ${configOf(settings).hotkey} is taken; pick another in Settings.`;
     render();

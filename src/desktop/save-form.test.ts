@@ -90,3 +90,55 @@ test("a partial save failure keeps the edited form, and Save again writes the ed
   assert.equal(env.PMS_PROFILE, "generic");
   assert.equal(announced, 2);
 });
+
+// why: the first key reached the password store, so the pill must reload it even though the second failed.
+test("when the second key fails after the first saved, the pill is told and only the failed key stays typed", async () => {
+  const { form, fields } = fakeForm({
+    provider: "openai",
+    openaiKey: "sk-new",
+    deepgramKey: "dg-new",
+    hotkey: "F9",
+    profile: "eaglesoft",
+    mic: "",
+  });
+  const commands: string[] = [];
+  const invoke = async <T>(
+    command: string,
+    args?: Record<string, unknown>,
+  ): Promise<T> => {
+    commands.push(command);
+    if (command === "set_api_key" && args?.name === "DEEPGRAM_API_KEY")
+      throw new Error("store locked");
+    return (
+      command === "api_key_status" ? { openai: true, deepgram: false } : null
+    ) as T;
+  };
+  let saved: KeyStatus = { openai: false, deepgram: false };
+  let announced = 0;
+  let refilled = 0;
+  const note = await saveForm({
+    form,
+    settings: settingsFrom(""),
+    invoke,
+    keysSaved: (status) => {
+      saved = status;
+    },
+    refill: () => {
+      refilled += 1;
+    },
+    announce: async () => {
+      announced += 1;
+    },
+  });
+  assert.match(
+    note,
+    /Saved OPENAI_API_KEY, but could not save DEEPGRAM_API_KEY/,
+  );
+  assert.equal(announced, 1);
+  assert.equal(refilled, 0);
+  assert.deepEqual(saved, { openai: true, deepgram: false });
+  assert.equal(fields.openaiKey.value, "");
+  assert.equal(fields.openaiKey.placeholder, "saved (hidden)");
+  assert.equal(fields.deepgramKey.value, "dg-new");
+  assert.equal(commands.includes("save_settings"), false);
+});

@@ -7,6 +7,7 @@ import {
   cleanKey,
   configOf,
   desktopInjector,
+  desktopInjectorFor,
   focusFrom,
   loadKeyStatus,
   loadKeys,
@@ -214,6 +215,10 @@ test("the chosen service in Settings is the one the pill uses, never the other o
   assert.equal(deepgramOnlyOpenAiKey.aiFilter, false);
 });
 
+// why: one turn of the event loop runs every queued promise job, so async work started by the last call has had its chance.
+const settled = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(resolve));
+
 const failing = async <T>(): Promise<T> => {
   throw new Error("disk busy");
 };
@@ -252,7 +257,7 @@ test("unreadable settings block Start with both keys saved until a clean read", 
     assert.equal(engine.isListening(), false);
     assert.match(lastNote(), /could not read saved settings/);
     engine.handle({ type: "simulate", text: "to" });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settled();
     assert.deepEqual(connections, []);
     assert.deepEqual(asked, []);
 
@@ -281,7 +286,7 @@ test("unreadable settings block Start with both keys saved until a clean read", 
     engine.setConfigBlock(again.block);
     engine.toggle();
     engine.handle({ type: "simulate", text: "to" });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settled();
     assert.equal(engine.isListening(), false);
     assert.match(lastNote(), /could not read saved settings/);
     assert.equal(connections.length, 1);
@@ -339,4 +344,51 @@ test("desktop: a blocked mic shows the Settings hint; the web page keeps its tab
     startFailure(env, {}, blocked),
     /Click Start listening once in this tab/,
   );
+});
+
+// why: only the Windows helper types keys; on macOS Live must refuse before any speech connection opens.
+test("desktop: Live on macOS with a saved program name and key makes no speech connection", async () => {
+  for (const platform of ["MacIntel", "darwin"]) {
+    const sent: EngineMessage[] = [];
+    const connections: string[] = [];
+    const fake = fakeInvoke({});
+    const settings = settingsFrom(
+      JSON.stringify({
+        env: { PERIOKEY_MODE: "live", STT_PROVIDER: "openai" },
+        profileEdits: { eaglesoft: { program_match: "Eaglesoft.exe" } },
+      }),
+    );
+    const engine = createEngine({
+      config: configOf(settings, { OPENAI_API_KEY: "sk-dummy" }),
+      profiles: profilesSafe(settings.profileEdits),
+      emit: (m) => sent.push(m),
+      makeInjector: desktopInjectorFor(platform, fake.invoke),
+      openAiConnect: (url) => {
+        connections.push(url);
+        throw new Error("no socket in tests");
+      },
+      noProgramNote: "Set the program file name.",
+    });
+    try {
+      engine.toggle();
+      await settled();
+      assert.equal(engine.isListening(), false, platform);
+      assert.deepEqual(connections, [], platform);
+      assert.deepEqual(fake.calls, [], platform);
+      assert.match(
+        String(sent.filter((m) => m.type === "state").at(-1)?.note),
+        /Live mode needs Windows/,
+      );
+    } finally {
+      engine.close();
+    }
+  }
+});
+
+test("desktop: on Windows the Live typing helper is made", () => {
+  for (const platform of ["Win32", "Mozilla/5.0 (Windows NT 10.0; Win64)"])
+    assert.equal(
+      desktopInjectorFor(platform, fakeInvoke({}).invoke)()?.name,
+      "desktop",
+    );
 });

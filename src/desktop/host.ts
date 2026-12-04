@@ -206,3 +206,13 @@ export function desktopInjector(invoke: Invoke = hostInvoke): Injector {
     close: () => {},
   };
 }
+
+// why: keys go out only through the Windows helper; macOS reports "MacIntel" or "darwin" (which holds "win"), so Live stays refused there.
+export function desktopInjectorFor(
+  platform: string,
+  invoke: Invoke = hostInvoke,
+): () => Injector | null {
+  return /^win|windows/i.test(platform)
+    ? () => desktopInjector(invoke)
+    : () => null;
+}
