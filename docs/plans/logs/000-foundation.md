@@ -200,3 +200,11 @@ Handoff:
 - `docs/weakenings/build-000-tauri-desktop.md`: one line for the changed `config.test.ts` assertion.
 - Left: R1.2 README note (head agent, `lead/000-close`). On-site: the Windows empty-credential path is untested.
 - Trap: the read-only test sets its temp folder to mode 500 and back before unwrapping; run as root it would fail.
+
+## 2026-12-04: kit 5.5.1 verification review round 2 of the Tauri app (Astra + Neon High)
+
+Astra verdict: changes needed on 7b0e37b (2 important, 0 nit, level deep, security open; all 7 weakenings allowed).
+Neon High verdict: approve on 7b0e37b (0 important, 2 nit, level deep, security clear; all 7 weakenings allowed).
+
+- R2.1 Important (Astra), `src/desktop/pill.ts:45` (and `:226` Neon Nit 1): a `loadSettings()` failure falls back to `settingsFrom("")`, which looks identical to first launch and can silently select Deepgram when OpenAI was configured. Keep a failed settings read distinct from a first launch: block Start (keep the mic off, open no speech connection, show a clear error) until settings load cleanly. Guard both startup (`pill.ts:45`) and `"settings-changed"` reload (`pill.ts:226`). Add a unit test confirming Start opens no speech connection after a failed read.
+- R2.2 Important (Astra & Neon High), `src/desktop/settings.ts:165`: on partial save failure (`saveKey` succeeds, `saveSettings(next)` throws), `keysChanged()` called `fillForm()` and overwrote the user's unsaved `#provider`, `#hotkey`, `#profile`, and key fields with the old settings, so clicking Save again saved the old service and said "Saved." Refresh only the saved-key placeholders and clear the key inputs while preserving the user's edited form values. Add a unit test proving a retry Save writes the user's original edited choice.
