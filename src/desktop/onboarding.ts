@@ -8,7 +8,12 @@ import {
 } from "../keymap.ts";
 import type { Action } from "../parser.ts";
 import { profilesWith, type Invoke, type Settings } from "./host.ts";
-import { keptFromEdit } from "./save-form.ts";
+import {
+  formEdits as editsOnForm,
+  keptFromEdit,
+  onFormFields,
+  type SettingsForm,
+} from "./save-form.ts";
 
 export { updateBaaAckEnv } from "../config.ts";
 
@@ -45,11 +50,12 @@ const oneOf = <T extends string>(
 // why: a name with a slash or backslash is a path, which can show a user or patient folder; a control character can hide one.
 function safeProgramName(value: unknown): string | null {
   if (typeof value !== "string") return null;
+  // why: trimming first would strip a newline or tab before it is seen, so the raw text is checked.
+  if ([...value].some((ch) => ch.charCodeAt(0) <= 0x1f || ch === "\u007f"))
+    return null;
   const name = value.trim();
   if (!name || name.length > 260) return null;
   if (/[/\\]/.test(name)) return null;
-  if ([...name].some((ch) => ch.charCodeAt(0) <= 0x1f || ch === "\u007f"))
-    return null;
   return name;
 }
 
@@ -166,11 +172,17 @@ export function keyTestStep(stepId: KeyTestStepId): KeyTestStep {
   return step;
 }
 
+export const CUSTOM_TEN_TO_FIFTEEN_NOTE =
+  "A custom 10 to 15 list has six separate keys, one each for 10 to 15. One 12 mm test cannot check them all, so they stay unverified here.";
+
 export function buildKeyTestPlan(
   stepId: KeyTestStepId,
   profile: Profile,
 ): KeyTestPlan {
   const step = keyTestStep(stepId);
+  // why: a passing 12 test says nothing about the other five custom keys, so it must never unlock them.
+  if (step.field === "ten_to_fifteen" && profile.ten_to_fifteen === "custom")
+    return { ok: false, error: CUSTOM_TEN_TO_FIFTEEN_NOTE };
   const keys = encodeActions(step.actions, profile);
   if (!keys || keys.length === 0)
     return {
@@ -218,19 +230,30 @@ function testReplyNote(reply: string, total: number, label: string): string {
   return `The test did not type (${reply.replace(/^ERR /, "")}).`;
 }
 
+// why: Settings asks this before its countdown, so a test that cannot run refuses at once instead of after 3 seconds.
+export function keyTestRefusal(
+  stepId: KeyTestStepId,
+  profile: Profile,
+): string | null {
+  if (
+    !profile.window_match.trim() ||
+    parseProgramMatch(profile.program_match).length === 0
+  )
+    return "Set the window title and the program file name first, so the test types only into the dental software.";
+  const plan = buildKeyTestPlan(stepId, profile);
+  return plan.ok ? null : plan.error;
+}
+
 // why: a test types into whatever is in front, so it must name the dental window and program first, like Live mode (INV-4).
 export async function runKeyTest(
   stepId: KeyTestStepId,
   profile: Profile,
   invoke: Invoke,
 ): Promise<KeyTestResult> {
+  const refusal = keyTestRefusal(stepId, profile);
+  if (refusal) return { ok: false, note: refusal };
   const windowMatch = profile.window_match.trim();
   const programs = parseProgramMatch(profile.program_match);
-  if (!windowMatch || programs.length === 0)
-    return {
-      ok: false,
-      note: "Set the window title and the program file name first, so the test types only into the dental software.",
-    };
   const plan = buildKeyTestPlan(stepId, profile);
   if (!plan.ok) return { ok: false, note: plan.error };
   let reply: string;
@@ -293,6 +316,32 @@ export function formProfile(
   }
 }
 
+// why: Save fills a blank field from the shipped profile, but a test must never type with a window or program filter the person cleared.
+export function testerProfile(
+  settings: Settings,
+  profileName: string,
+  form: SettingsForm,
+): Profile | string {
+  const profile = formProfile(
+    settings,
+    profileName,
+    editsOnForm(form),
+    onFormFields(form),
+  );
+  if (typeof profile === "string") return profile;
+  const blank = new Set(
+    form
+      .keyFields()
+      .filter((field) => field.value.trim() === "")
+      .map((field) => field.dataset.key),
+  );
+  return {
+    ...profile,
+    ...(blank.has("window_match") ? { window_match: "" } : {}),
+    ...(blank.has("program_match") ? { program_match: "" } : {}),
+  };
+}
+
 // why: marking saves the checked values with their check, keeping hidden fields and other checks just as Save does.
 export function withVerifiedFlag(
   settings: Settings,
@@ -308,8 +357,8 @@ export function withVerifiedFlag(
     typeof old === "object" && old !== null && !Array.isArray(old)
       ? { ...(old as Record<string, unknown>) }
       : {};
-  for (const name of Array.isArray(field) ? field : [field])
-    checks[name] = verified;
+  const fields = Array.isArray(field) ? field : [field];
+  for (const name of fields) checks[name] = verified;
   const next: Settings = {
     ...settings,
     profileEdits: {
@@ -318,7 +367,13 @@ export function withVerifiedFlag(
     },
   };
   try {
-    profilesWith(next.profileEdits);
+    const marked = profilesWith(next.profileEdits).get(profileName);
+    if (
+      verified &&
+      fields.includes("ten_to_fifteen") &&
+      marked?.ten_to_fifteen === "custom"
+    )
+      return CUSTOM_TEN_TO_FIFTEEN_NOTE;
   } catch (error) {
     return errorText(error);
   }

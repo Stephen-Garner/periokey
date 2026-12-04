@@ -33,9 +33,10 @@ import {
   countdown,
   describeForeground,
   detectForeground,
-  formProfile,
+  keyTestRefusal,
   keyTestSignature,
   runKeyTest,
+  testerProfile,
   targetSignature,
   withVerifiedFlag,
   type ForegroundReport,
@@ -84,6 +85,7 @@ let detectRun = 0;
 let detectCancelled = false;
 let testing = false;
 let testCancelled = false;
+let testRun = 0;
 
 const send = (message: Record<string, unknown>): void => {
   void tauri.event.emit("engine-in", message);
@@ -369,6 +371,14 @@ for (const button of document.querySelectorAll<HTMLElement>("[data-mode]"))
 el<HTMLSelectElement>("profile").addEventListener("change", (event) => {
   const name = (event.target as HTMLSelectElement).value;
   send({ type: "profile", name });
+  // why: a countdown or reply started for the old profile must not type, mark, or show anything for the new one.
+  testCancelled = true;
+  testRun += 1;
+  detectCancelled = true;
+  detectRun += 1;
+  el("detectCancel").hidden = true;
+  el("detectStatus").textContent = "";
+  el("detectStatus").dataset.tone = "";
   tested.clear();
   detected = null;
   fillKeys(profilesSafe(settings.profileEdits).get(name));
@@ -440,12 +450,7 @@ function profileName(): string {
 }
 
 function currentProfile(): Profile | string {
-  return formProfile(
-    settings,
-    profileName(),
-    formEdits(form),
-    onFormFields(form),
-  );
+  return testerProfile(settings, profileName(), form);
 }
 
 function keyInput(name: string): HTMLInputElement {
@@ -526,6 +531,12 @@ async function sendTest(step: KeyTestStep): Promise<void> {
     status.textContent = profile;
     return;
   }
+  const refusal = keyTestRefusal(step.id, profile);
+  if (refusal) {
+    status.textContent = refusal;
+    return;
+  }
+  const run = testRun;
   testing = true;
   testCancelled = false;
   renderTester();
@@ -543,6 +554,7 @@ async function sendTest(step: KeyTestStep): Promise<void> {
     }
     const signature = keyTestSignature(step.id, profile);
     const result = await runKeyTest(step.id, profile, invoke);
+    if (run !== testRun) return;
     if (result.ok && signature) tested.set(step.id, signature);
     else tested.delete(step.id);
     status.textContent = result.note;
@@ -551,6 +563,8 @@ async function sendTest(step: KeyTestStep): Promise<void> {
     renderTester();
   }
 }
+
+const MARKED = "Marked verified.";
 
 // why: a check, like Save, writes from the file as it is now and keeps hidden fields; the pill hears of it at once.
 async function saveCheck(
@@ -586,7 +600,7 @@ async function saveCheck(
   settingsState.set(next);
   fillKeys(profilesSafe(settings.profileEdits).get(profileName()));
   await tauri.event.emit("settings-changed");
-  return verified ? "Marked verified." : "Unmarked.";
+  return verified ? MARKED : "Unmarked.";
 }
 
 async function markStep(step: KeyTestStep, verified: boolean): Promise<void> {
@@ -606,6 +620,7 @@ async function detect(): Promise<void> {
   const run = detectRun;
   detectCancelled = false;
   const status = el("detectStatus");
+  status.dataset.tone = "";
   el("detectCancel").hidden = false;
   el("useProgram").hidden = true;
   detected = null;
@@ -632,12 +647,12 @@ async function detect(): Promise<void> {
     try {
       report = await detectForeground(windowMatch, programMatch, invoke);
     } catch {
-      if (run === detectRun)
+      if (!stale())
         status.textContent = "Could not check the window. Try again.";
       return;
     }
-    // why: only the newest press may show its answer; an older reply arriving late is dropped.
-    if (run !== detectRun) return;
+    // why: only the newest press may show its answer; an older or cancelled reply arriving late is dropped.
+    if (stale()) return;
     const label =
       typeof profile === "string" ? "dental software" : profile.label;
     status.textContent = describeForeground(report, label);
@@ -660,12 +675,14 @@ async function detect(): Promise<void> {
 el("detect").addEventListener("click", () => void detect());
 el("detectCancel").addEventListener("click", () => {
   detectCancelled = true;
+  el("detectStatus").dataset.tone = "";
 });
 el("useProgram").addEventListener("click", () => {
   const name = detected?.report.programName;
   if (!name) return;
   keyInput("program_match").value = name;
   el("useProgram").hidden = true;
+  el("detectStatus").dataset.tone = "";
   el("detectStatus").textContent =
     `Program set to ${name}. Detect again, then press Save or mark it verified.`;
   renderTester();
@@ -678,7 +695,9 @@ el("markTarget").addEventListener("click", () => {
       (profile) => detected?.target === targetSignature(profile),
     ),
   ).then(() => {
-    el("detectStatus").textContent = el("saved").textContent;
+    const note = el("saved").textContent;
+    el("detectStatus").textContent = note;
+    if (note === MARKED) el("detectStatus").dataset.tone = "";
     renderTester();
   });
 });

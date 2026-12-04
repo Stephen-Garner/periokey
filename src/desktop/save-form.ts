@@ -54,6 +54,8 @@ export function formEdits(form: SettingsForm): Partial<Profile> {
   return out as Partial<Profile>;
 }
 
+const TARGET_KEYS: readonly string[] = ["window_match", "program_match"];
+
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -95,12 +97,19 @@ export function keptFromEdit(
   if (!isPlainObject(verified) || !base) return kept as Partial<Profile>;
   const before = { ...base, ...old };
   const after = { ...base, ...kept, ...fresh };
+  // why: a key check says the key typed right into one program and window; a new target needs every key tested again.
+  const targetMoved =
+    !sameChecked(before, after, "program_match") ||
+    !sameChecked(before, after, "window_match");
   kept.verified = Object.fromEntries(
     VERIFIABLE_KEYS.filter(
       (field) =>
         typeof verified[field] === "boolean" &&
         sameChecked(before, after, field),
-    ).map((field) => [field, verified[field]]),
+    ).map((field) => [
+      field,
+      targetMoved && !TARGET_KEYS.includes(field) ? false : verified[field],
+    ]),
   );
   return kept as Partial<Profile>;
 }

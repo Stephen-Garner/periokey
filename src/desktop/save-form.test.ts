@@ -258,6 +258,8 @@ test("Save from the real Settings page keeps saved values and checks it has no f
     JSON.stringify({
       profileEdits: {
         generic: {
+          window_match: "Perio Exam",
+          program_match: "Eaglesoft.exe",
           after_each_depth: "tab",
           bleeding_steps_back_first: true,
           verified: { after_each_depth: true, bleeding: true },
@@ -323,6 +325,8 @@ for (const [field, bad, check] of [
       JSON.stringify({
         profileEdits: {
           eaglesoft: {
+            window_match: "Perio Exam",
+            program_match: "Eaglesoft.exe",
             ten_to_fifteen: "two_digits",
             after_each_depth: "tab",
             bleeding_steps_back_first: true,
@@ -458,3 +462,32 @@ test("INV-7: Save writes the BAA checkbox for the chosen service only", async ()
   assert.equal(await run("openai", () => false), "deepgram");
   assert.equal(await run("openai"), "deepgram");
 });
+
+for (const [what, move] of [
+  ["program", { program_match: "b.exe" }],
+  ["window", { window_match: "Other Exam" }],
+] as const) {
+  test(`Save drops saved key checks when the ${what} filter changes`, async () => {
+    const onA = {
+      window_match: "Perio Exam",
+      program_match: "a.exe",
+      bleeding: "b",
+      undo: "backspace",
+    };
+    const settings = settingsFrom(
+      JSON.stringify({
+        profileEdits: {
+          eaglesoft: { ...onA, verified: { bleeding: true, undo: true } },
+        },
+      }),
+    );
+    const same = await saveEdit(settings, onA);
+    const kept = profilesWith(same.next?.profileEdits ?? {}).get("eaglesoft");
+    assert.equal(kept?.verified?.bleeding, true);
+    const { note, next } = await saveEdit(settings, { ...onA, ...move });
+    assert.equal(note, "Saved.");
+    const profile = profilesWith(next?.profileEdits ?? {}).get("eaglesoft");
+    assert.equal(profile?.verified?.bleeding, false);
+    assert.equal(profile?.verified?.undo, false);
+  });
+}
