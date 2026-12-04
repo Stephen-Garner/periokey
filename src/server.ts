@@ -10,7 +10,8 @@ import {
   type Surface,
 } from "./parser.ts";
 import { filterWithNano, needsAiFilter } from "./ai-filter.ts";
-import { describeKey, encodeActions, loadProfiles } from "./keymap.ts";
+import { describeKey, encodeActions } from "./keymap.ts";
+import { loadProfiles } from "./load-profiles.ts";
 import {
   createOsInjector,
   focusProblem,
@@ -25,7 +26,7 @@ import {
   type SttProvider,
   type SttSession,
 } from "./stt.ts";
-import { keyStatus, readConfig, type Mode } from "./config.ts";
+import { keyStatus, missingKeyNote, readConfig, type Mode } from "./config.ts";
 import { createSerialQueue } from "./serial.ts";
 
 try {
@@ -44,9 +45,11 @@ if (!profiles.has(config.profile)) {
 }
 
 let provider: SttProvider | null = null;
-if (config.provider === "deepgram")
+// why: a chosen service with no key stays off; it never falls back to the other service.
+if (config.keyMissing) console.log(`[config] ${missingKeyNote(config)}`);
+else if (config.provider === "deepgram")
   provider = deepgramProvider(config.deepgramKey);
-if (config.provider === "openai")
+else if (config.provider === "openai")
   provider = openAiProvider(
     config.openAiKey,
     config.openAiModel,
@@ -186,7 +189,13 @@ function label(action: Action): string {
     return `T${action.tooth}${side(action.surface)}:${action.depths.join(",")}`;
   if (action.type === "goto_tooth")
     return `→T${action.tooth}${side(action.surface)}`;
-  return { bleeding: "B", back: "⌫", skip: "→", pause: "pause" }[action.type];
+  return {
+    bleeding: "B",
+    back: "⌫",
+    skip: "→",
+    pause: "pause",
+    prev_tooth: "↶tooth",
+  }[action.type];
 }
 
 function practiceSummary(action: Action): string | null {
@@ -280,6 +289,13 @@ function decide(
   if (toothJump && mode === "live") {
     flashRepeat(
       "Click that tooth in Eaglesoft — voice tooth jumps are Practice-only for now.",
+    );
+    return null;
+  }
+  // why: no profile's prev_tooth key is checked in the real software yet (README step 5).
+  if (mode === "live" && result.actions.some((a) => a.type === "prev_tooth")) {
+    flashRepeat(
+      "Redo a tooth by voice is Practice-only until its key is checked.",
     );
     return null;
   }
