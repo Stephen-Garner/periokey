@@ -224,10 +224,15 @@ void tauri.event.listen("hotkey", () => {
 void tauri.event.listen("engine-in", ({ payload }) => {
   engine.handle(payload);
 });
+let reloadSeq = 0;
+// why: only the newest reload may apply; a slow older read finishing late is dropped.
 async function reloadSettings(): Promise<void> {
+  const seq = ++reloadSeq;
   const read = await readSettings(settings);
+  const nextKeys = await readKeys();
+  if (seq !== reloadSeq) return;
   settings = read.settings;
-  keys = await readKeys();
+  keys = nextKeys;
   mic.stop();
   engine.reconfigure(
     configOf(settings, keys),

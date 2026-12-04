@@ -59,7 +59,10 @@ fn write_settings(path: &std::path::Path, json: &str) -> Result<(), String> {
 // why: an older build saved keys in settings.json; each moves to the credential store first,
 // and the file is rewritten without keys only once every move worked, so no key is lost.
 fn load_settings_at(path: &std::path::Path, store: &dyn secrets::Store) -> Result<String, String> {
-    let raw = fs::read_to_string(path).unwrap_or_default();
+    let raw = read_existing(path)?;
+    if raw.trim().is_empty() {
+        return Ok(String::new());
+    }
     match secrets::strip_keys(&raw) {
         Ok((cleaned, true)) => {
             // why: a failed move leaves the old file as it was; the next launch tries again.
@@ -71,7 +74,7 @@ fn load_settings_at(path: &std::path::Path, store: &dyn secrets::Store) -> Resul
             Ok(cleaned)
         }
         Ok((cleaned, false)) => Ok(cleaned),
-        Err(_) => Ok(String::new()),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -446,6 +449,40 @@ mod tests {
         set_mode(&path, 0o600);
         assert!(!err.contains("sk-old") && !err.contains("m1"));
         assert_eq!(fs::read_to_string(&path).unwrap(), OLD);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_missing_settings_file_loads_as_a_first_launch() {
+        let path = temp_settings("missing-load");
+        fs::remove_file(&path).unwrap();
+        assert_eq!(load_settings_at(&path, &Memory::default()).unwrap(), "");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_settings_file_fails_to_load_instead_of_looking_like_a_first_launch() {
+        let path = temp_settings("unreadable-load");
+        set_mode(&path, 0o000);
+        let loaded = load_settings_at(&path, &Memory::default());
+        set_mode(&path, 0o600);
+        let err = loaded.unwrap_err();
+        assert!(!err.contains("sk-old") && !err.contains("m1"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), OLD);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_settings_file_fails_to_load_without_quoting_it() {
+        let path = temp_settings("damaged-load");
+        fs::write(&path, r#"{bad json "sk-secret""#).unwrap();
+        let err = load_settings_at(&path, &Memory::default()).unwrap_err();
+        assert!(!err.contains("bad json") && !err.contains("sk-secret"));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            r#"{bad json "sk-secret""#
+        );
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
