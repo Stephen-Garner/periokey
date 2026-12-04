@@ -37,3 +37,17 @@ Fix builder instructions:
 - Not run: `docs/verify.md` practice page recipe; no TypeScript or page code changed.
 
 Handoff: only `src-tauri/src/lib.rs`, `docs/findings/build-003-tauri-desktop.md`, the plan Decision log, and this note changed. Nothing left for this round.
+
+## 2026-12-04: Task 1 Round 2 review findings (Astra + Neon High)
+
+- Codex Astra verdict: changes needed on `3a0e495` (1 important, 0 nit, `LEVEL: standard`; official receipt `docs/receipts/003-1-43a54d09.json`; R1.1 accepted; `eslint.config.mjs` weakening allowed).
+- Gemini 4 Neon High verdict: approve on `4381b55` (0 important, 0 nit, `LEVEL: standard`; R1.1 and N1.1 accepted; `eslint.config.mjs` weakening allowed).
+
+Finding to fix on `build/003-tauri-desktop`:
+
+- **R2.1 Important** (Astra), `src-tauri/src/lib.rs:191`: add a unit test covering the shortcut-recovery fix in `set_hotkey` (clearing `*current = None` when both registering the new shortcut and restoring the old one fail). Extract the hotkey state transition from `set_hotkey` into a small pure helper function (taking `&mut Option<String>`, the requested hotkey `&str`, and `register`/`unregister` closures or a tiny trait) called by `set_hotkey`, and write a Rust unit test that forces both attempts to fail, then requests the old shortcut again and verifies that registration is attempted a third time. Prove CORE-9: temporarily removing `*current = None` makes the new test fail, then restore it and verify all tests pass.
+
+Fix builder instructions:
+- Create branch `build/003-tauri-desktop-fix2` from `origin/build/003-tauri-desktop` and push to `origin/build/003-tauri-desktop` (`git push origin HEAD:build/003-tauri-desktop`) so PR #26 updates in place.
+- Answer R2.1 in `docs/findings/build-003-tauri-desktop.md` (`- R2.1 Important: fixed: <10 to 300 char note>`).
+- Run `cargo fmt --check`, `cargo check`, `cargo clippy`, `cargo test` in `src-tauri/`, `pnpm test`, and `node scripts/merge-pr.mjs --check --fast`, and stamp the product-code commit `Verified: tests, checks`.
