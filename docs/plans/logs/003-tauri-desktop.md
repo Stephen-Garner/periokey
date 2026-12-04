@@ -27,3 +27,13 @@ Fix builder instructions:
 - Work directly on branch `build/003-tauri-desktop` (starting from `origin/build/003-tauri-desktop`) and push to `origin/build/003-tauri-desktop` so PR #26 updates in place.
 - Answer R1.1 in `docs/findings/build-003-tauri-desktop.md` (`- R1.1 Important: fixed: <10 to 300 char note>`) and check `node scripts/findings.mjs` reports 0 unanswered findings.
 - Run `cargo fmt --check`, `cargo check`, `cargo test` in `src-tauri/`, `pnpm test`, and `node scripts/merge-pr.mjs --check --fast`, and stamp the product-code commit `Verified: tests, checks`.
+
+## 2026-12-04 builder: Task 1 fix round 1 (R1.1, N1.1)
+
+- Done: R1.1. `save_settings_at` (`src-tauri/src/lib.rs`) now propagates `secrets::strip_keys(&old)?` for an existing nonblank file, so damaged JSON fails with the fixed "settings are not valid JSON" error before any write. A blank existing file is still replaced.
+- Done: N1.1. `set_hotkey` sets the remembered hotkey to `None` when re-registering the old one fails.
+- Proof: new tests `saving_over_a_damaged_settings_file_fails_and_keeps_it` (error does not quote the key; bytes on disk unchanged) and `saving_over_a_blank_settings_file_replaces_it`. With the old `matches!(...)` line put back, the damaged-file test fails (28 passed, 1 failed); restored, 29 passed. N1.1 has no unit test: `set_hotkey` needs a live Tauri `AppHandle` and the OS shortcut service.
+- Run: `cargo fmt --check` clean; `cargo check` clean; `cargo clippy` no warnings; `cargo test` 29 passed. `pnpm test` and `merge-pr.mjs --check --fast` results below in the builder report.
+- Not run: `docs/verify.md` practice page recipe; no TypeScript or page code changed.
+
+Handoff: only `src-tauri/src/lib.rs`, `docs/findings/build-003-tauri-desktop.md`, the plan Decision log, and this note changed. Nothing left for this round.
