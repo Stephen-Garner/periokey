@@ -81,6 +81,7 @@ Ship unverified starting profiles for 9 dental PMS apps alongside Eaglesoft and 
 - Task 2 builder: `settingsFrom` drops custom entries with a shipped or bad name or that fail validation; `profilesSafe` skips a broken one.
 - Task 2 builder: a custom edit sits in `profileEdits` while the form works; Save and Mark verified fold it into `customProfiles` (`foldCustomEdits`). Its own checks clear on a window or program change.
 - Task 2 builder: new profiles copy `generic`; delete needs a second press (no `confirm()` in Tauri); the pill holds a pick for a not-yet-loaded profile until its next reload. Details: plan log, Task 2 note.
+- Task 2 R1 fix: blank custom target saves as `""`; pick helper in `reload.ts`.
 
 ## Review
 
