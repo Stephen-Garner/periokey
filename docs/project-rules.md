@@ -4,13 +4,18 @@ Rules, traps, and procedures only this project has. Anything this project does d
 
 ## Known traps
 
-- None yet.
+- 2026-12-04: **Codex archives delegated session records on completion.** Finished Codex Astra review sessions move from `~/.codex/sessions/...` to `~/.codex/archived_sessions/rollout-*.jsonl`. Always pass the `~/.codex/archived_sessions/` path to `node scripts/receipt.mjs make` so the path still exists when `scripts/merge-pr.mjs` re-verifies receipts.
+- 2026-12-04: **Prettier formatting on review receipts.** After `node scripts/receipt.mjs make`, run `pnpm exec prettier --write docs/receipts/<file>.json` if the pre-commit format hook reports style differences.
+- 2026-12-04: **Single `receipt.mjs fingerprints` call per reviewer session.** Tell Codex Astra reviewers to run `git fetch -q origin && node scripts/receipt.mjs fingerprints origin/<branch>` once cleanly and never run `receipt.mjs fingerprints` on a different ref afterwards, so the receipt captures every code commit and weakening on the PR branch.
+- 2026-12-04: **Keep slices and PRs small and single-purpose.** Split large multi-subsystem features into separate slices (1 to 2 tasks, about 5 to 20 files per PR) so reviews converge within `maxTaskReviewRounds` (4) without patch-on-patch spirals (REV-6).
 
 ## Differences from the standard guides
 
 - 2026-11-24: **The head agent never fixes review findings itself.** Every fix, however small, goes to a fresh builder. Why: the head agent's model must never review or write code its own reviewer checks (CORE-5).
-- 2026-11-24: **No real dental software for agents.** Agents test in practice mode and with unit tests only. Real Eaglesoft typing is checked by a person on-site (README, "At the dental office").
+- 2026-12-04: **Builder and dual-reviewer models (per Stephen).** Builders run on `claudeAgent` / `claude-opus-5-5` with `options: { fastMode: true }`. Every code PR receives parallel blind reviews from BOTH `codex` / `gpt-6.2-astra` (official kit receipt and plan header `reviewer: "codex/gpt-6.2-astra"`) AND `antigravity` / `gemini-4-neon` with `options: { thought_level: "high" }`. Because the head agent never edits code on build branches, neither reviewer model ever writes code on the branch (CORE-5).
+- 2026-11-24: **No real dental software for agents.** Agents test in practice mode, with unit/Rust tests, and on Windows CI (`windows-latest`). Real Eaglesoft typing is checked by a person on-site (README, "At the dental office").
+- 2026-12-04: **Scheduled loop monitor (per Stephen).** An automated T3 Code scheduled task monitors the loop every 25 minutes under the strict stop and recovery caps in `docs/decisions/003-loop-monitoring.md`.
 
 ## Project procedures
 
-- **Changing a profile key.** Change the JSON in `profiles/`, add or update the matching test in `src/keymap.test.ts`, and note in the plan log who checked the key in the real software and when.
+- **Changing a profile key.** Change the JSON in `profiles/`, add or update the matching test in `src/keymap.test.ts`, keep unverified keys marked unverified, and note in the plan log who checked any verified key in the real software and when.
