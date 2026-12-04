@@ -66,3 +66,6 @@ Keep voice charting running across transient OpenAI or Deepgram drops, USB mic h
 - Task 1 (builder): the pill keeps the mic swap note in its own `micNote`, so clearing it never wipes a hotkey or update note.
 
 ## Review
+
+Task 1 (`008-1`, PR #99):
+- R1: 9d3745b, changes needed, 4 imp (Astra `008-1-305028c6.json`); Neon High 3 imp, 2 nit.
