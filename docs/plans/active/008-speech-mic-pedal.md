@@ -70,6 +70,9 @@ Keep voice charting running across transient OpenAI or Deepgram drops, USB mic h
 - Task 2 (builder): drill scores the sites behind the cursor; a site is right only if depth and bleed both match.
 - Task 2 (builder): Save refuses a bad hotkey before any key or setting is written; a form without a mode control keeps the saved mode.
 - Task 2 (builder): with mic ids hidden, a saved mic shows "Saved microphone" and no unplugged hint.
+- Task 2 (builder, R1 fix): the drill line asks only for the sites still empty in its group.
+- Task 2 (builder, R1 fix): the page's mic switch lives in `mic-sync.ts` (`createMicSwitch`, served as `/mic-sync.js`); a failed switch keeps the working mic.
+- Task 2 (builder, R1 fix): Settings' mic list (`createMicList`) shows the saved mic before the list loads and refreshes after Save.
 
 ## Review
 
