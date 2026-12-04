@@ -1,6 +1,6 @@
 ---
 id: 3
-status: in_review
+status: in_progress
 depends_on: [2]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -22,8 +22,8 @@ Package PerioKey as a Tauri v2 desktop app with a no-focus floating pill, Settin
 
 ## Done when
 
-- [ ] `src-tauri/` holds the Tauri v2 crate (`Cargo.toml`, `Cargo.lock`, `build.rs`, `tauri.conf.json`, `capabilities/default.json`, `icons/`, `src/main.rs`, `src/lib.rs`, `src/keys.rs`, `src/secrets.rs`) and `assets/periokey-logo.svg`, with `cargo test`, `cargo fmt --check`, and `cargo check` all passing cleanly on macOS.
-- [ ] R4.1 is fixed in `src-tauri/src/lib.rs`: `read_existing` distinguishes a missing `settings.json` (`NotFound` -> `Ok(None)`, first launch returns `Ok("")`) from an existing zero-byte or whitespace-only `settings.json` (`Ok(Some(...))` -> fails `load_settings_at` without overwriting or quoting file contents), pinned by Rust unit tests for both missing and existing empty/whitespace files.
+- [x] `src-tauri/` holds the Tauri v2 crate (`Cargo.toml`, `Cargo.lock`, `build.rs`, `tauri.conf.json`, `capabilities/default.json`, `icons/`, `src/main.rs`, `src/lib.rs`, `src/keys.rs`, `src/secrets.rs`) and `assets/periokey-logo.svg`, with `cargo test`, `cargo fmt --check`, and `cargo check` all passing cleanly on macOS.
+- [x] R4.1 is fixed in `src-tauri/src/lib.rs`: `read_existing` distinguishes a missing `settings.json` (`NotFound` -> `Ok(None)`, first launch returns `Ok("")`) from an existing zero-byte or whitespace-only `settings.json` (`Ok(Some(...))` -> fails `load_settings_at` without overwriting or quoting file contents), pinned by Rust unit tests for both missing and existing empty/whitespace files.
 - [ ] `src/desktop/` (`host.ts`, `mic-sync.ts`, `save-form.ts`, `pill.ts`, `settings.ts`, and their `*.test.ts` suites) and `desktop/` (`pill.html`, `settings.html`, `style.css`) implement the no-focus pill, Settings window (API keys saved in OS credential store, never written to `settings.json` and never readable by the Settings window), and Practice chart window wired to `src/engine.ts`.
 - [ ] R4.2 is fixed with a regression unit test covering the `reloadSeq` overlapping-read guard used by `src/desktop/pill.ts`, proving a slow earlier settings/keys reload finishing after a newer reload is dropped and never overwrites newer state.
 - [ ] `pnpm run build:desktop` bundles `src/desktop/pill.ts` and `src/desktop/settings.ts` cleanly into `desktop/js/` (gitignored), `pnpm test` passes all unit tests, and `node scripts/merge-pr.mjs --check` passes with zero errors.
@@ -51,3 +51,8 @@ Reference code for this slice lives on `origin/build/000-tauri-desktop` (previou
 - Task 1 fix round 2 (builder): R2.1: the hotkey state change moved out of `set_hotkey` into `change_hotkey(current, hotkey, unregister_all, register)`, which takes two closures instead of a trait (the simplest shape that lets a test fake the OS shortcut service). `set_hotkey` only locks the state and passes the real `global_shortcut()` calls in.
 
 ## Review
+
+Task 1 (`003-1`, PR #26):
+Round 1 (2026-12-04): reviewed 2732696, changes needed, 1 important (Astra receipt 003-1-21d99172.json) and 0 important, 1 nit (Neon High).
+Round 2 (2026-12-04): reviewed 3a0e495 / 4381b55, changes needed, 1 important (Astra receipt 003-1-43a54d09.json); Neon High approve (0/0).
+Round 3 (2026-12-04): reviewed 9503b34, approve, 0 findings (Astra receipt 003-1-d3a268f9.json + Neon High, LEVEL standard). Merged PR #26 at a732c73.
