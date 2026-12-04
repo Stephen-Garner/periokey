@@ -91,3 +91,4 @@ Round 2 (2026-12-04): reviewed 4426d01, approve, 0 findings (Astra receipt 007-1
 
 Task 2 (`007-2`, PR #87):
 Round 1 (2026-12-04): reviewed ffd2251, changes needed, 2 important (Astra receipt 007-2-d710a45b.json; 3 weakenings allowed) and 1 important, 4 nit (Neon High changes needed; 3 weakenings allowed).
+Round 2 (2026-12-04): reviewed eb27c9e, changes needed, 1 important (Astra receipt 007-2-5346a121.json: R1.1, R1.2, R1.3, R1.6 and all 4 weakenings accepted; add tests proving R1.4 and R1.5) and 0 important, 0 nit (Neon High approve).
