@@ -69,3 +69,6 @@ Upgrade the keymap, focus, and OS typing layers for modifier combos, function ke
 - Task 1 builder: `README.md` is head-agent only (`scripts/check-plans.mjs` `leadOnlyPaths`), so the builder could not edit it. The full proposed README patch is in the plan log for the head agent to apply.
 
 ## Review
+
+Task 1 (`005-1`, PR #45):
+Round 1 (2026-12-04): reviewed 5e59144, changes needed, 2 important (Astra receipt 005-1-192a2c76.json) and 0 important, 1 nit (Neon High approve).
