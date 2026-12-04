@@ -1,0 +1,50 @@
+{
+  "task": "1",
+  "verdict": "approve",
+  "model": "gpt-6.2-astra",
+  "tool": "codex",
+  "at": "2026-12-04T10:22:11.534Z",
+  "session": "/Users/stephengarner/.codex/sessions/2026/12/04/rollout-2026-12-04T03-21-24-01a24092-aedb-7e62-ac61-780028f25c98.jsonl",
+  "fingerprints": [],
+  "protectedTests": [
+    {
+      "file": "src/ai-filter.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/config.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/injector.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/keymap.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/stt.test.ts",
+      "ruling": "allowed"
+    }
+  ],
+  "weakenings": ["3558d77b1502", "b8c847755f53", "d9aaf2195919"],
+  "counts": {
+    "important": 0,
+    "nit": 0,
+    "preExisting": 0
+  },
+  "level": "deep",
+  "security": "clear",
+  "checklist": [
+    {
+      "id": "CL-1",
+      "answer": "ok"
+    }
+  ],
+  "recheck": {
+    "receipt": "docs/receipts/1-ec6b033b.json",
+    "uncovered": ["4c026539a81e4add6e1728a200700155ad63c2da"]
+  },
+  "slice": 1
+}
