@@ -79,6 +79,63 @@ test('product paths are read the same with or without a leading ./ or a trailing
   assert.equal(isProductFile('deep/a.ts', { ...CONFIG, productPaths: ['./'] }, BY_ENDING), true, '"./" is the whole repo');
 });
 
+test('productPaths may name one exact file: "build.rs" or "./build.rs" matches build.rs only', () => {
+  for (const productPaths of [['build.rs'], ['./build.rs']]) {
+    assert.equal(isProductFile('build.rs', { ...CONFIG, productPaths, notYetClean: [] }, BY_ENDING), true, productPaths[0]);
+    assert.equal(isProductFile('build.rs.bak/x.rs', { ...CONFIG, productPaths, notYetClean: [] }, BY_ENDING), false, productPaths[0]);
+    assert.equal(isProductFile('src/build.rs', { ...CONFIG, productPaths, notYetClean: [] }, BY_ENDING), false, productPaths[0]);
+  }
+  assert.equal(isProductFile('build.rs', { ...CONFIG, productPaths: ['build.rs'], notYetClean: ['build.rs'] }, BY_ENDING), false, 'notYetClean may name one file too');
+});
+
+test('Rust: an attribute inside a line of code counts; one in a comment or a string does not; line numbers stay exact', () => {
+  const rs = [
+    'fn f(#[allow(unused)] x: i32) {}', // 1: caught
+    '/// #[allow(dead_code)]', // 2
+    '// #[allow(dead_code)]', // 3
+    '#[cfg_attr(doc, doc = "allow(foo)")]', // 4
+    '/* a block comment', // 5
+    '   #[allow(dead_code)] */', // 6
+    'let s = "multi', // 7
+    '#[allow(x)] still a string";', // 8
+    'let r = r#"#[rustfmt::skip]"#; let c = \'"\';', // 9: a raw string, then a char literal holding a quote
+    '#[rustfmt::skip] fn g() {} // gitleaks:allow', // 10: caught twice: the format switch-off, and the secrets one in the comment
+    '    #[expect(clippy::unwrap_used)]', // 11: caught
+  ].join('\n');
+  const found = scanFiles(['src/lib.rs'], () => rs, BY_ENDING);
+  assert.deepEqual(found.map((f) => `${f.line} ${f.kind}`), ['1 lint', '10 format', '10 secrets', '11 lint']);
+  assert.deepEqual(findSwitchOffs('/// #[allow(dead_code)]\n', BY_ENDING.get('.rs'), 'src/lib.rs'), []);
+  assert.deepEqual(findSwitchOffs('/// #[allow(dead_code)]\n', BY_ENDING.get('.ts'), 'src/a.ts'), [], 'not a TypeScript switch-off');
+});
+
+test('a Rust attribute spread over lines is read whole and counted once, on its first line', () => {
+  const rs = [
+    'fn a() {}', // 1
+    '#[cfg_attr(', // 2: caught here
+    '  test,', // 3
+    '  allow(dead_code)', // 4
+    ')]', // 5
+    'struct S;', // 6
+    '#[allow(', // 7: caught on its own line, so not again for the whole attribute
+    '  unused,', // 8
+    ')]', // 9
+    '#![cfg_attr(', // 10: caught here
+    '  feature = "x", /* ] a comment */', // 11
+    '  rustfmt::skip', // 12
+    ')]', // 13
+    '#[cfg_attr(', // 14: a comment or a string inside is not read
+    '  test, // allow(dead_code)', // 15
+    '  doc = "allow(x)"', // 16
+    ')]', // 17
+  ].join('\n');
+  const found = findSwitchOffs(rs, BY_ENDING.get('.rs'), 'src/lib.rs');
+  assert.deepEqual(found.map((f) => `${f.line} ${f.kind}`), ['2 lint', '7 lint', '10 format']);
+  assert.deepEqual(findSwitchOffs('#[cfg_attr(\n  test,\n  allow(dead_code)\n)]\n', BY_ENDING.get('.ts'), 'src/a.ts'), [], 'only a .rs file is read this way');
+  assert.deepEqual(findSwitchOffs('#[cfg_attr(\n  test,\n  allow(dead_code)\n', BY_ENDING.get('.rs'), 'src/lib.rs'), [], 'an attribute never closed is not one');
+  const sharedLine = '#[cfg_attr(\n  test,\n  allow(dead_code)\n)] #[expect(unused)]\nfn f() {}\n';
+  assert.deepEqual(findSwitchOffs(sharedLine, BY_ENDING.get('.rs'), 'src/lib.rs').map((f) => `${f.line} ${f.kind}`), ['1 lint', '4 lint'], 'a separate attribute on the closing line does not hide the multiline one');
+});
+
 test('an extra code ending is read with its preset patterns; a binary file is skipped', () => {
   const texts = { 'src/App.vue': '<!-- prettier-ignore -->\n<script>\n// @ts-ignore\n# noqa\n</script>\n', 'src/logo.ts': 'PNG\0\0// eslint-disable\n' };
   const found = scanFiles(Object.keys(texts), (f) => texts[f], BY_ENDING);

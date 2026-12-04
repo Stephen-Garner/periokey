@@ -36,7 +36,7 @@ Exit code 0 means the slot is yours. Exit code 75 means busy: you are in line; d
 4. **RAM-4. Leave nothing running when you finish.** Stop your dev servers, fixture servers, test watchers, and any browser your tests opened. Run full test runs and builds in the foreground.
 5. **RAM-5. Each worktree gets its own ports.** Default ports collide. Use a port from the project's range in `AGENTS.md`, and stop the server when you finish.
 6. **RAM-6. Look, don't kill.** Never stop another thread's test run, dev server, or device. Never close T3 Code, Claude, or Codex. The one exception: a device that is on while nobody holds the device slot is a leftover; the slot script tells you so, and you shut it down before you take the slot. If anything else looks stuck or wasteful, report it.
-7. **RAM-7. Clean up when your branch merges.** `scripts/merge-pr.mjs` runs `scripts/clean-worktrees.mjs` after each merge; never use `rm`. It removes finished worktrees quiet for 15 minutes (0 for `--merged-branch`), keeping unmerged ones and its own folder (removed by a later merge or slice close). Lock a folder to keep it: `git worktree lock --reason "why" <path>`. Leftover worktrees waste disk and watchman memory.
+7. **RAM-7. Clean up when your branch merges.** `scripts/merge-pr.mjs` runs `scripts/clean-worktrees.mjs` after each merge; never use `rm`. It removes finished worktrees quiet for 15 minutes (0 for `--merged-branch`), keeping unmerged ones. It runs from the main checkout, so a merge run inside the merged worktree removes that worktree too, unless another program (an open terminal, an editor) still uses it. Lock a folder to keep it: `git worktree lock --reason "why" <path>`. Leftover worktrees waste disk and watchman memory.
 8. **RAM-8. A timing test can fail under load.** Before you call it a real failure, rerun that file alone. Report both results. Never hide the first failure.
 9. **RAM-9. Report memory flags; do not act on them.** Each grant prints the machine's memory flags. Outside the loop, tell Stephen once. In the loop, file an ask if a flag is new (`docs/agents/procedures/inbox.md`). `node scripts/ram-health.mjs` prints the full report.
 
@@ -77,6 +77,8 @@ module.exports = {
 The restart limit is checked between test files, so one worker can still pass 1 GB during a single big file. That is why the flag is 2 GB.
 
 **Other runners,** not measured yet; check your version's docs. Vitest: `maxWorkers: 2`, and set `RAM_TEST_WORKER_PATTERN` to match its workers. Playwright: `workers: 2`; a full browser test run counts as a full test run. pytest with pytest-xdist: `-n 2`. Gradle: `org.gradle.workers.max=2`, and run `./gradlew --stop` when you finish. xcodebuild: `-parallel-testing-worker-count 2`.
+
+**Cargo** (Rust's build tool): the Rust preset runs `cargo test -j 2 --workspace -- --test-threads=2`, at most 2 build jobs and 2 test workers (`--test-threads=2`). To cap every cargo command, put `build.jobs = 2` in `.cargo/config.toml` (the `jobs = 2` line under its `[build]` heading). Set `RAM_TEST_WORKER_PATTERN` to `target/(debug|release)/deps/` to match its test programs. Each worktree keeps its own `target/` folder; never share one through `CARGO_TARGET_DIR`. `scripts/clean-worktrees.mjs` counts a `target/` folder as rebuildable only when it holds Cargo's `CACHEDIR.TAG` file, so it frees that space with the worktree.
 
 ## By kind of project
 

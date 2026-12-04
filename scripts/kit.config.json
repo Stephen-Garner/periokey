@@ -120,6 +120,6 @@
   ],
   "quickReviewPaths": [],
   "quickReviewMaxLines": 50,
-  "maxReviewRounds": 10,
+  "maxReviewRounds": 12,
   "extraReviewRoundSlices": []
 }
