@@ -1,0 +1,2 @@
+- src/chart.test.ts: Expands imports and adds a spoken helper for new 32-tooth chart and full-mouth drill tests without altering any existing test.
+- src/desktop/save-form.test.ts: Imports BAD_HOTKEY and micOptions for new hotkey validation, hold mode, and unplugged-mic tests without altering any existing test.
