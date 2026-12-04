@@ -20,7 +20,8 @@
 //   - a tracked file in it is marked assume-unchanged or skip-worktree (git would not see an edit)
 //   - it holds ignored files outside the rebuildable output folders in REBUILDABLE (node_modules,
 //     dist, build, caches; each must be a folder), or Cargo's target/ folder (only when it holds
-//     Cargo's CACHEDIR.TAG): such a file, like private/notes.txt or .env, may
+//     Cargo's CACHEDIR.TAG), or a gen/ beside tauri.conf.json that holds only Tauri's known schema
+//     files in gen/schemas/: such a file, like private/notes.txt or .env, may
 //     be the only copy. The limit: ignored build and package folders are treated as rebuildable, so a
 //     hand edit inside node_modules or dist is lost. The script cannot tell such an edit apart.
 //   - its HEAD history (reflog), on either side of any entry, names a commit that no branch, tag,
@@ -91,6 +92,9 @@ export function isCargoTargetTag(text) {
 }
 // Ignored single files that hold nothing of value regardless of contents.
 export const REBUILDABLE_FILES = new Set(['.DS_Store']);
+
+// The schema files Tauri writes in gen/schemas/. Any subset may be present.
+const TAURI_SCHEMAS = new Set(['acl-manifests.json', 'capabilities.json', 'desktop-schema.json', 'macOS-schema.json', 'windows-schema.json']);
 const USAGE = 'Usage: node scripts/clean-worktrees.mjs [--delete] [--fetch|--no-fetch] [--in-use <path> ...] [--merged-branch <name> ...] [--merged-commit <sha>] [--ignore-pid <pid> ...] [--base origin/main] [--idle-hours 0.25]';
 
 // Parses `git worktree list --porcelain`. The first entry is the main checkout (the project root).
@@ -173,10 +177,24 @@ export function isGeneratedExpoEnv(text) {
 // `readIgnored(relPath)` returns a file's text, or null when it is not a plain file. When it is given,
 // an ignored expo-env.d.ts is rebuildable only if its contents match Expo's generated stub, and a
 // folder named target only if it holds Cargo's CACHEDIR.TAG. Without it, both count as precious.
-export function preciousIgnored(text, readIgnored = null) {
+// `listIgnored(relPath)` lists a folder's entries, folders ending in "/"; a listed gen/ or
+// gen/schemas/ is rebuildable only if `tauriGen` confirms it. Any error counts as precious.
+export function preciousIgnored(text, readIgnored = null, listIgnored = null) {
   const read = (relPath) => {
     if (typeof readIgnored !== 'function') return null;
     try { return readIgnored(relPath); } catch { return null; } // unreadable counts as precious
+  };
+  const list = (relPath) => {
+    if (typeof listIgnored !== 'function') return null;
+    try { return listIgnored(relPath); } catch { return null; }
+  };
+  // Tauri's gen/: tauri.conf.json beside it, only schemas/ in it, and only known readable files in that.
+  const tauriGen = (folders) => {
+    const g = folders.at(-1) === 'schemas' ? folders.length - 2 : folders.length - 1;
+    if (folders[g] !== 'gen' || read([...folders.slice(0, g), 'tauri.conf.json'].join('/')) === null) return false;
+    const gen = folders.slice(0, g + 1).join('/');
+    if (!list(gen)?.every((e) => e === 'schemas/')) return false;
+    return list(`${gen}/schemas`)?.every((e) => TAURI_SCHEMAS.has(e) && read(`${gen}/schemas/${e}`) !== null) ?? false;
   };
   const cargoTarget = (folders, i) => folders[i] === CARGO_TARGET && isCargoTargetTag(read(`${folders.slice(0, i + 1).join('/')}/CACHEDIR.TAG`));
   for (const path of text.split('\0').filter(Boolean)) {
@@ -187,6 +205,7 @@ export function preciousIgnored(text, readIgnored = null) {
       const content = read(path);
       if (content !== null && isGeneratedExpoEnv(content)) continue;
     }
+    if (name === '' && tauriGen(folders)) continue;
     if (!folders.some((part, i) => REBUILDABLE.has(part) || cargoTarget(folders, i))) return path;
   }
   return null;
@@ -472,9 +491,14 @@ function deepFacts(dir, facts, sinceMs) {
       if (!lstatSync(full).isFile()) return null;
       return readFileSync(full, 'utf8');
     };
+    const listIgnored = (relPath) => readdirSync(join(dir, relPath), { withFileTypes: true }).map((e) => {
+      if (e.isDirectory()) return `${e.name}/`;
+      if (e.isFile()) return e.name;
+      throw new Error(`not a plain file or folder: ${e.name}`);
+    });
     const deep = {
       hiddenTracked: flaggedFile(git(['ls-files', '-v', '-z'], dir)),
-      preciousIgnored: preciousIgnored(git(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '--no-empty-directory', '-z'], dir), readIgnored),
+      preciousIgnored: preciousIgnored(git(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '--no-empty-directory', '-z'], dir), readIgnored, listIgnored),
       lostCommit: null,
     };
     const headLog = existsSync(join(facts.gitDir, 'logs', 'HEAD')) ? readFileSync(join(facts.gitDir, 'logs', 'HEAD'), 'utf8') : '';
