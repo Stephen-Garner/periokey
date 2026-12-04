@@ -450,6 +450,38 @@ test("a pubkey with a damaged key line is rejected", (t) => {
   );
 });
 
+test("a pubkey with a blank line before, between, or after its two lines is rejected", (t) => {
+  const [header, keyLine] = Buffer.from(
+    readConf(repoRoot).plugins.updater.pubkey,
+    "base64",
+  )
+    .toString("utf8")
+    .split("\n");
+  assert.ok(header !== undefined && keyLine !== undefined);
+  const layouts = [
+    `${header}\n\n${keyLine}\n`,
+    `${header}\r\n\r\n${keyLine}`,
+    `\n${header}\n${keyLine}\n`,
+    `${header}\n${keyLine}\n\n`,
+  ];
+  for (const text of layouts) {
+    expectInstallerError(
+      t,
+      (conf) => {
+        conf.plugins.updater.pubkey = Buffer.from(text).toString("base64");
+      },
+      /not a minisign public key/,
+    );
+  }
+  for (const text of [`${header}\n${keyLine}`, `${header}\r\n${keyLine}\r\n`]) {
+    const dir = makeRepo(t);
+    editConf(dir, (conf) => {
+      conf.plugins.updater.pubkey = Buffer.from(text).toString("base64");
+    });
+    assert.deepEqual(checkInstallerMetadata(dir), []);
+  }
+});
+
 test("a Cargo.toml [package] version in single quotes is read like double quotes", (t) => {
   const dir = makeRepo(t);
   writeFileSync(
@@ -516,7 +548,7 @@ test("an in-tree file whose name starts with .. is not treated as outside", (t) 
 test("the CLI runs when started through a symlinked folder", (t) => {
   const dir = makeRepo(t);
   const link = join(dir, "linked-src");
-  symlinkSync(join(repoRoot, "src"), link, "dir");
+  symlinkSync(join(repoRoot, "src"), link, "junction");
   const result = spawnSync(
     process.execPath,
     [join(link, "version-sync.ts"), "--tag", "v9.9.9"],

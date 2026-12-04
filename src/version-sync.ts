@@ -185,7 +185,8 @@ function checkPubkey(pubkey: unknown): string | undefined {
   const outer = decodeStrictBase64(pubkey);
   if (outer === undefined) return bad;
   const text = outer.toString("utf8");
-  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+  // why: minisign-verify reads line 1 and line 2 as written, so no blank lines are skipped.
+  const lines = text.replace(/\r?\n$/, "").split(/\r?\n/);
   const header = lines[0];
   const keyLine = lines[1]?.trim();
   if (
