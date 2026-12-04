@@ -1,0 +1,43 @@
+{
+  "task": "007-1",
+  "verdict": "approve",
+  "model": "gpt-6.2-astra",
+  "tool": "codex",
+  "at": "2026-12-04T20:24:18.428Z",
+  "session": "/Users/stephengarner/.codex/archived_sessions/rollout-2026-12-04T13-23-34-01a242b9-fa3a-7841-bc86-562133b6bd7a.jsonl",
+  "fingerprints": [
+    {
+      "fingerprint": "36c32ef5f3bea44b684783ade397914b298e83f6",
+      "commit": "779cbddd7e63f02d6ee0a72a7359898edd1bedd6"
+    },
+    {
+      "fingerprint": "9760595ef08c65c3d234d0bef663f7c250ed28e3",
+      "commit": "9c792e30db30130805340b3c57be157e98fcce3e"
+    }
+  ],
+  "protectedTests": [
+    {
+      "file": "src/desktop/host.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/keymap.test.ts",
+      "ruling": "allowed"
+    }
+  ],
+  "weakenings": ["6cd3c4507df9", "723c02acb2b6"],
+  "counts": {
+    "important": 0,
+    "nit": 0,
+    "preExisting": 0
+  },
+  "level": "deep",
+  "security": "clear",
+  "checklist": [
+    {
+      "id": "CL-1",
+      "answer": "ok"
+    }
+  ],
+  "slice": 7
+}
