@@ -39,9 +39,98 @@ function keysFor(text: string, name: string): string[] {
   return keys.map(describeKey);
 }
 
-test("only the Eaglesoft and generic profiles ship, and both pass validation", () => {
-  assert.deepEqual([...profiles.keys()].toSorted(), ["eaglesoft", "generic"]);
+const NEW_PMS_PROFILES = [
+  "open_dental",
+  "dentrix",
+  "dentrix_ascend",
+  "curve_hero",
+  "denticon",
+  "softdent",
+  "practiceworks",
+  "patterson_fuse",
+  "tab32",
+];
+
+test("Eaglesoft, generic, and the 9 other dental programs ship, and all pass validation", () => {
+  assert.deepEqual(
+    [...profiles.keys()].toSorted(),
+    ["eaglesoft", "generic", ...NEW_PMS_PROFILES].toSorted(),
+  );
   for (const p of profiles.values()) assert.equal(p.inter_key_delay_ms, 40);
+});
+
+test("profiles load in file-name order, so the list is the same on every computer", () => {
+  // why: macOS lists files already sorted, so feed an unsorted list to prove loadProfiles sorts.
+  const dir = fileURLToPath(new URL("../profiles", import.meta.url));
+  const loaded = loadProfiles(dir, () => [
+    "tab32.json",
+    "curve_hero.json",
+    "eaglesoft.json",
+  ]);
+  assert.deepEqual([...loaded.keys()], ["curve_hero", "eaglesoft", "tab32"]);
+});
+
+test("every new dental program profile starts unchecked, with no program name and no 10 to 15 keys", () => {
+  for (const name of NEW_PMS_PROFILES) {
+    const p = profile(name);
+    assert.equal(p.program_match, undefined, name);
+    assert.equal(p.ten_to_fifteen, "not_set", name);
+    assert.equal(p.after_each_depth, "none", name);
+    assert.equal(p.bleeding, "b", name);
+    assert.equal(p.undo, "backspace", name);
+    assert.equal(p.skip, "right", name);
+    assert.equal(p.prev_tooth, "left", name);
+    assert.equal(p.bleeding_steps_back_first, false, name);
+    assert.ok(p.label.trim().length > 0, name);
+    assert.ok(p.window_match.trim().length > 0, name);
+    assert.deepEqual(
+      p.verified,
+      Object.fromEntries(VERIFIABLE_KEYS.map((k) => [k, false])),
+      name,
+    );
+    for (const field of VERIFIABLE_KEYS)
+      assert.equal(isKeyVerified(p, field), false, `${name} ${field}`);
+    // why: with ten_to_fifteen not set, a 10 to 15 depth must refuse the whole phrase.
+    assert.equal(encodeActions([{ type: "depth", value: 12 }], p), null, name);
+  }
+});
+
+test("profile names may hold digits after a first letter, but not reserved words or odd characters", () => {
+  const base = profile("generic");
+  for (const name of ["tab32", "custom_2", "a", "x".repeat(64)])
+    assert.equal(validateProfile({ ...base, name }).name, name);
+  for (const name of [
+    "constructor",
+    "prototype",
+    "toString",
+    "valueOf",
+    "__proto__",
+    "32tab",
+    "_hidden",
+    "Tab32",
+    "tab-32",
+    "tab 32",
+    "",
+    "x".repeat(65),
+    7,
+    undefined,
+  ])
+    assert.throws(
+      () => validateProfile({ ...base, name }),
+      /name must start with a lowercase letter/,
+      String(name),
+    );
+});
+
+test("a profile label must hold visible text", () => {
+  const base = profile("generic");
+  for (const label of ["", "   ", undefined, 5])
+    assert.throws(
+      () => validateProfile({ ...base, label }),
+      /label must be non-empty text/,
+      String(label),
+    );
+  assert.equal(validateProfile({ ...base, label: " Mine " }).label, " Mine ");
 });
 
 test("single digits are the same key in every profile", () => {

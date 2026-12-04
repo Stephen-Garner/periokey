@@ -1,0 +1,1 @@
+- R1.1 Important: fixed: merged origin/main (PR #82), which lists all 9 new PMS profiles as unverified in README.md (CL-1).

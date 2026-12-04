@@ -121,7 +121,22 @@ Still to check by hand, once, in a **practice patient's** perio chart (about 30 
 3. **Bleeding.** Eaglesoft's button reads `Bleedin_g_`, with the `g` underlined. An underlined letter is a keyboard shortcut. After typing a depth, try `b`, then `g`, then `Alt+g`. Use the one that marks the site. For `g`, set `bleeding` to `g`. For `Alt+g`, set it to `alt+g`. Then set `verified.bleeding` to `true`. If it marks the next site instead of the one just typed, set `bleeding_steps_back_first` to `true`.
 4. **Undo and skip.** Check that Backspace clears the last site and Right arrow skips one. If they do, set `verified.undo` and `verified.skip` to `true`.
 5. **Redo a tooth.** `prev_tooth` is `left`, a guess: it should jump back one group of 3 sites. It is **not checked yet**, so "redo that tooth" works only in Practice. Press Left once after a full tooth and see where the cursor lands. If it lands at the start of that tooth's 3 sites, set `verified.prev_tooth` to `true`.
-The only other profile is `generic` (any notepad or grid, for testing). It types 10 to 15 as two digits.
+
+### Other shipped dental software profiles (all unverified)
+
+PerioKey also ships 9 starting profiles for other dental software, plus `generic` (any notepad or grid, for testing, where 10 to 15 types as two digits). None of the 9 dental software profiles below has been checked in the real software yet: every one omits `program_match`, sets `ten_to_fifteen` to `not_set`, and marks all 8 keys in `verified` (`window_match`, `program_match`, `ten_to_fifteen`, `after_each_depth`, `bleeding`, `undo`, `skip`, `prev_tooth`) as `false` (unverified). Live mode refuses to start until an office checks the executable name (`program_match`) and verifies keys in a practice patient.
+
+| Profile | Software | Starting `window_match` (unverified) | `program_match` | Verified keys |
+|---|---|---|---|---|
+| `profiles/open_dental.json` | Open Dental | `Open Dental` | not set (unverified) | none (all 8 `false`) |
+| `profiles/dentrix.json` | Dentrix | `Perio` | not set (unverified) | none (all 8 `false`) |
+| `profiles/dentrix_ascend.json` | Dentrix Ascend | `Dentrix Ascend` | not set (unverified; browser PMS, check e.g. `chrome.exe, msedge.exe`) | none (all 8 `false`) |
+| `profiles/curve_hero.json` | Curve Hero | `Curve` | not set (unverified; browser PMS, check e.g. `chrome.exe, msedge.exe`) | none (all 8 `false`) |
+| `profiles/denticon.json` | Denticon | `Denticon` | not set (unverified; browser PMS, check e.g. `chrome.exe, msedge.exe`) | none (all 8 `false`) |
+| `profiles/softdent.json` | CS SoftDent | `SoftDent` | not set (unverified) | none (all 8 `false`) |
+| `profiles/practiceworks.json` | Carestream PracticeWorks | `PracticeWorks` | not set (unverified) | none (all 8 `false`) |
+| `profiles/patterson_fuse.json` | Patterson Fuse | `Fuse` | not set (unverified; browser PMS, check e.g. `chrome.exe, msedge.exe`) | none (all 8 `false`) |
+| `profiles/tab32.json` | tab32 | `tab32` | not set (unverified; browser PMS, check e.g. `chrome.exe, msedge.exe`) | none (all 8 `false`) |
 
 ## Live mode on Windows
 

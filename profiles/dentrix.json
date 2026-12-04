@@ -1,0 +1,23 @@
+{
+  "name": "dentrix",
+  "label": "Dentrix",
+  "window_match": "Perio",
+  "ten_to_fifteen": "not_set",
+  "after_each_depth": "none",
+  "bleeding": "b",
+  "undo": "backspace",
+  "skip": "right",
+  "prev_tooth": "left",
+  "inter_key_delay_ms": 40,
+  "bleeding_steps_back_first": false,
+  "verified": {
+    "window_match": false,
+    "program_match": false,
+    "ten_to_fifteen": false,
+    "after_each_depth": false,
+    "bleeding": false,
+    "undo": false,
+    "skip": false,
+    "prev_tooth": false
+  }
+}

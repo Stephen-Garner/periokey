@@ -7,7 +7,12 @@ import {
   type VerifiableKey,
 } from "../keymap.ts";
 import type { Action } from "../parser.ts";
-import { profilesWith, type Invoke, type Settings } from "./host.ts";
+import {
+  foldCustomEdits,
+  profilesWith,
+  type Invoke,
+  type Settings,
+} from "./host.ts";
 import {
   formEdits as editsOnForm,
   keptFromEdit,
@@ -291,6 +296,7 @@ function mergedEdit(
       settings.profileEdits[profileName],
       formEdits,
       onForm,
+      settings.customProfiles,
     ),
   };
 }
@@ -306,10 +312,13 @@ export function formProfile(
   onForm: Set<string>,
 ): Profile | string {
   try {
-    const profile = profilesWith({
-      ...settings.profileEdits,
-      [profileName]: mergedEdit(settings, profileName, formEdits, onForm),
-    }).get(profileName);
+    const profile = profilesWith(
+      {
+        ...settings.profileEdits,
+        [profileName]: mergedEdit(settings, profileName, formEdits, onForm),
+      },
+      settings.customProfiles,
+    ).get(profileName);
     return profile ?? `No profile named ${profileName}.`;
   } catch (error) {
     return errorText(error);
@@ -367,17 +376,19 @@ export function withVerifiedFlag(
     },
   };
   try {
-    const marked = profilesWith(next.profileEdits).get(profileName);
+    const marked = profilesWith(next.profileEdits, next.customProfiles).get(
+      profileName,
+    );
     if (
       verified &&
       fields.includes("ten_to_fifteen") &&
       marked?.ten_to_fifteen === "custom"
     )
       return CUSTOM_TEN_TO_FIFTEEN_NOTE;
+    return foldCustomEdits(next);
   } catch (error) {
     return errorText(error);
   }
-  return next;
 }
 
 export type Wait = (ms: number) => Promise<void>;

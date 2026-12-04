@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createReloadRunner } from "./reload.ts";
+import { createPendingProfile, createReloadRunner } from "./reload.ts";
 
 type Read = { settings: string; keys: string; block: string };
 
@@ -73,4 +73,38 @@ test("an earlier reload finishing first is dropped once a newer one has started"
   await two;
 
   assert.deepEqual(applied, ["new"]);
+});
+
+test("a newer pick of a known profile beats an older pick that waits on a reload", async () => {
+  const read = deferred<Set<string>>();
+  const pending = createPendingProfile();
+  const switched: string[] = [];
+  let known = new Set(["eaglesoft"]);
+  const reload = createReloadRunner(reads(read.promise), (next) => {
+    known = next;
+    const picked = pending.take(next);
+    if (picked) switched.push(picked);
+  });
+  const running = reload();
+  pending.note({ type: "profile", name: "clinic" }, known);
+  pending.note({ type: "profile", name: "eaglesoft" }, known);
+  read.resolve(new Set(["eaglesoft", "clinic"]));
+  await running;
+  assert.deepEqual(switched, []);
+});
+
+test("a pick of a not-yet-known profile is applied once the reload knows it", async () => {
+  const read = deferred<Set<string>>();
+  const pending = createPendingProfile();
+  const switched: string[] = [];
+  const reload = createReloadRunner(reads(read.promise), (next) => {
+    const picked = pending.take(next);
+    if (picked) switched.push(picked);
+  });
+  const running = reload();
+  pending.note({ type: "profile", name: "clinic" }, new Set(["eaglesoft"]));
+  pending.note({ type: "mode" }, new Set(["eaglesoft"]));
+  read.resolve(new Set(["eaglesoft", "clinic"]));
+  await running;
+  assert.deepEqual(switched, ["clinic"]);
 });

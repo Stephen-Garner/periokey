@@ -87,6 +87,23 @@ export type Profile = {
   verified?: VerifiedMap;
 };
 
+// why: profile names become object keys, so built-in JS property names are refused.
+const RESERVED_PROFILE_NAMES = new Set([
+  "constructor",
+  "prototype",
+  "toString",
+  "valueOf",
+  "__proto__",
+]);
+
+export function isProfileName(name: unknown): name is string {
+  return (
+    typeof name === "string" &&
+    /^[a-z][a-z0-9_]{0,63}$/.test(name) &&
+    !RESERVED_PROFILE_NAMES.has(name)
+  );
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -198,9 +215,12 @@ export function validateProfile(raw: unknown): Profile {
     throw new Error("profile must be a JSON object");
   const p = raw as Record<string, unknown>;
   const problems: string[] = [];
-  if (typeof p.name !== "string" || !/^[a-z_]+$/.test(p.name))
-    problems.push("name must be lowercase letters and _");
-  if (typeof p.label !== "string") problems.push("label must be text");
+  if (!isProfileName(p.name))
+    problems.push(
+      "name must start with a lowercase letter, use only lowercase letters, digits, and _, be at most 64 characters, and not be a reserved word",
+    );
+  if (typeof p.label !== "string" || p.label.trim().length === 0)
+    problems.push("label must be non-empty text");
   if (typeof p.window_match !== "string")
     problems.push("window_match must be text");
   problems.push(...programMatchProblems(p.program_match));

@@ -1,9 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pickProvider } from "../config.ts";
+import { fileURLToPath } from "node:url";
 import { unverifiedKeysForActions } from "../keymap.ts";
+import { loadProfiles } from "../load-profiles.ts";
 import { createEngine, type EngineMessage } from "../engine.ts";
 import {
+  BASE_PROFILE_NAMES,
+  BASE_PROFILES,
   clearKeys,
   cleanKey,
   configOf,
@@ -21,7 +25,37 @@ import {
   readSettings,
   settingsFrom,
   tenToFifteenChoices,
+  activeProfile,
+  foldCustomEdits,
+  isShippedProfile,
 } from "./host.ts";
+
+test("the desktop app ships exactly the profiles in profiles/, in the same order and with the same values", () => {
+  const fromDisk = loadProfiles(
+    fileURLToPath(new URL("../../profiles", import.meta.url)),
+  );
+  const shipped = profilesWith({});
+  assert.deepEqual([...shipped.keys()].toSorted(), [...fromDisk.keys()]);
+  for (const [name, profile] of fromDisk)
+    assert.deepEqual(shipped.get(name), profile, name);
+  assert.deepEqual(
+    (BASE_PROFILES as { name: string }[]).map((p) => p.name),
+    [
+      "eaglesoft",
+      "open_dental",
+      "dentrix",
+      "dentrix_ascend",
+      "curve_hero",
+      "denticon",
+      "softdent",
+      "practiceworks",
+      "patterson_fuse",
+      "tab32",
+      "generic",
+    ],
+  );
+  assert.deepEqual([...BASE_PROFILE_NAMES].toSorted(), [...fromDisk.keys()]);
+});
 
 test("profile edits override the shipped keys but never the name", () => {
   const profiles = profilesWith({
@@ -566,4 +600,119 @@ test("INV-7 desktop: the saved BAA choice reaches the engine config for the chos
     ["openai"],
   );
   assert.deepEqual(saved({ PERIOKEY_BAA_ACK: "true" }).baaAcknowledged, []);
+});
+
+const SECRET = "sk-live-SECRETVALUE123";
+
+const customRaw = {
+  name: "clinic",
+  label: "Clinic",
+  window_match: "Chart",
+  ten_to_fifteen: "two_digits",
+  after_each_depth: "none",
+  bleeding: "b",
+  undo: "backspace",
+  skip: "right",
+  inter_key_delay_ms: 40,
+  bleeding_steps_back_first: false,
+  verified: { bleeding: true },
+};
+
+test("custom profiles load sanitized: no secrets, no shipped or bad names, no broken entries", () => {
+  const settings = settingsFrom(
+    JSON.stringify({
+      env: {},
+      profileEdits: {},
+      customProfiles: {
+        clinic: { ...customRaw, name: "other", OPENAI_API_KEY: SECRET },
+        eaglesoft: { ...customRaw, label: "Fake Eaglesoft" },
+        Bad_Name: customRaw,
+        constructor: customRaw,
+        broken: { ...customRaw, bleeding: "" },
+        texty: "not a profile",
+      },
+    }),
+  );
+  assert.deepEqual(Object.keys(settings.customProfiles ?? {}), ["clinic"]);
+  assert.equal(settings.customProfiles?.clinic?.name, "clinic");
+  assert.equal(JSON.stringify(settings).includes(SECRET), false);
+  assert.equal(
+    profilesSafe(settings.profileEdits, settings.customProfiles).get(
+      "eaglesoft",
+    )?.label,
+    "Patterson Eaglesoft",
+  );
+  assert.deepEqual(
+    settingsFrom(JSON.stringify({ customProfiles: { eaglesoft: customRaw } })),
+    { env: {}, mic: "", profileEdits: {} },
+  );
+});
+
+test("INV-5: saving writes custom profiles with profile fields only, and leaves the field out when empty", async () => {
+  let json = "";
+  const invoke = async <T>(
+    _command: string,
+    args?: Record<string, unknown>,
+  ): Promise<T> => {
+    json = String(args?.json);
+    return null as T;
+  };
+  await saveSettings(
+    {
+      env: { OPENAI_API_KEY: SECRET },
+      mic: "",
+      profileEdits: {},
+      customProfiles: {
+        clinic: { ...customRaw, apiKey: SECRET } as never,
+        eaglesoft: { ...customRaw, name: "eaglesoft" } as never,
+      },
+    },
+    invoke,
+  );
+  assert.equal(json.includes(SECRET), false);
+  const saved = JSON.parse(json) as Record<string, Record<string, unknown>>;
+  assert.deepEqual(Object.keys(saved.customProfiles ?? {}), ["clinic"]);
+  await saveSettings({ env: {}, mic: "", profileEdits: {} }, invoke);
+  assert.equal("customProfiles" in JSON.parse(json), false);
+});
+
+test("a broken custom profile is skipped; shipped edits and other custom profiles stay", () => {
+  const profiles = profilesSafe({ eaglesoft: { bleeding: "x" } }, {
+    clinic: customRaw,
+    broken: { ...customRaw, name: "broken", undo: "" },
+  } as never);
+  assert.equal(profiles.get("eaglesoft")?.bleeding, "x");
+  assert.equal(profiles.get("clinic")?.label, "Clinic");
+  assert.equal(profiles.has("broken"), false);
+  const badEdit = profilesSafe({ clinic: { undo: "" } }, {
+    clinic: customRaw,
+  } as never);
+  assert.equal(badEdit.get("clinic")?.undo, "backspace");
+});
+
+test("a custom profile can never replace a shipped one", () => {
+  const profiles = profilesWith({}, {
+    eaglesoft: { ...customRaw, name: "eaglesoft", label: "Fake" },
+  } as never);
+  assert.equal(profiles.get("eaglesoft")?.label, "Patterson Eaglesoft");
+  assert.equal(isShippedProfile("eaglesoft"), true);
+  assert.equal(isShippedProfile("clinic"), false);
+});
+
+test("a missing profile name falls back to eaglesoft", () => {
+  const profiles = profilesWith({}, { clinic: customRaw } as never);
+  assert.equal(activeProfile("clinic", profiles), "clinic");
+  assert.equal(activeProfile("deleted_one", profiles), "eaglesoft");
+});
+
+test("folding moves a custom profile's edit into the profile and clears the edit", () => {
+  const folded = foldCustomEdits({
+    env: {},
+    mic: "",
+    profileEdits: { clinic: { bleeding: "x" }, eaglesoft: { undo: "delete" } },
+    customProfiles: { clinic: customRaw } as never,
+  });
+  assert.deepEqual(Object.keys(folded.profileEdits), ["eaglesoft"]);
+  assert.equal(folded.customProfiles?.clinic?.bleeding, "x");
+  assert.equal(folded.customProfiles?.clinic?.verified?.bleeding, false);
 });
