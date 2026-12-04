@@ -68,8 +68,8 @@ One sentence a user would understand.
 <!-- A numbered list: each task starts a line as "N. text", numbered 1, 2, 3 with no gaps or repeats (the checker requires it on a new plan). A sentence before the list is fine.
 Each task small enough for one fresh builder; split big ones into chunks of one screen or one focus. Name the branch for each: build/NNN-short-name, then -2, -3.
 The plan says what the tasks are; the event log says what happened to them. A builder never edits this list. It runs, from its own branch:
-  node scripts/slice.mjs task start N     when it begins task N
-  node scripts/slice.mjs task done N      when all of task N is done -->
+  node scripts/slice.mjs task start N                when it begins task N
+  node scripts/slice.mjs task done N --commit <id>   after committing task N, before merge -->
 
 1. Task small enough for one fresh worker
 
