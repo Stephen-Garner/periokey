@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { INVALID_PROVIDER_NOTE, readConfig } from "./config.ts";
 import { createEngine, type EngineMessage } from "./engine.ts";
+import { createOsInjector } from "./injector.ts";
 import type { Injector } from "./focus.ts";
 import type { Keystroke } from "./keymap.ts";
 import { loadProfiles } from "./load-profiles.ts";
@@ -1213,3 +1214,44 @@ for (const [how, message, note] of [
     }
   });
 }
+
+test("macOS: Live mode is refused before any speech connects, and Practice still works", async () => {
+  const speech = fakeSpeech();
+  const sent: EngineMessage[] = [];
+  let connections = 0;
+  const engine = createEngine({
+    config: readConfig(LIVE),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => createOsInjector("darwin"),
+    openAiConnect: (...args) => {
+      connections += 1;
+      return speech.connect(...args);
+    },
+  });
+  try {
+    engine.toggle();
+    assert.equal(engine.isListening(), false);
+    assert.equal(lastState(sent)?.listening, false);
+    assert.equal(
+      lastState(sent)?.note,
+      "Live mode needs Windows (use Practice mode on macOS until native macOS key delivery lands).",
+    );
+    assert.equal(connections, 0);
+    assert.equal(sent.filter((m) => m.type === "entry").length, 0);
+
+    engine.handle({ type: "mode", mode: "practice" });
+    engine.toggle();
+    await until(() => engine.isListening());
+    speech.say("three two bleeding");
+    await until(() => sent.some((m) => m.type === "entry"));
+    assert.deepEqual(sent.find((m) => m.type === "entry")?.keys, [
+      "3",
+      "2",
+      "B",
+    ]);
+    assert.equal(connections, 1);
+  } finally {
+    engine.close();
+  }
+});

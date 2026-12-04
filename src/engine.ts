@@ -203,7 +203,9 @@ export function createEngine(deps: EngineDeps): Engine {
     // why: a late hotkey or page message after close must not reopen speech or the helper.
     if (closed) return;
     if (state.mode === "live" && !injector)
-      return stopListening("Live mode needs Windows or macOS.");
+      return stopListening(
+        "Live mode needs Windows (use Practice mode on macOS until native macOS key delivery lands).",
+      );
     if (state.mode === "live" && !targetWindow()) {
       return stopListening(
         "Set TARGET_WINDOW in .env (for example Notepad) to use live mode with this profile.",
