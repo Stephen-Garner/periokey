@@ -1,0 +1,1 @@
+- src/engine.test.ts: Short 5 ms polling and 20 ms async drain waits verify mid-phrase Stop, focus-loss, and delayed socket races in this new test file; typed arrays are per-test locals, and the globalThis.WebSocket stub is restored in finally.
