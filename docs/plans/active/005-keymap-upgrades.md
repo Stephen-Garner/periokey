@@ -1,6 +1,6 @@
 ---
 id: 5
-status: in_review
+status: in_progress
 depends_on: [4]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -74,3 +74,6 @@ Upgrade the keymap, focus, and OS typing layers for modifier combos, function ke
 Task 1 (`005-1`, PR #45):
 Round 1 (2026-12-04): reviewed 5e59144, changes needed, 2 important (Astra receipt 005-1-192a2c76.json) and 0 important, 1 nit (Neon High approve).
 Round 2 (2026-12-04): reviewed 2cf6dcc, approve, 0 findings (Astra receipt 005-1-bdb8e300.json + Neon High, LEVEL deep, CL-1 ok, weakening allowed). Merged PR #45 at 6991bc0.
+
+Task 2 (`005-2`, PR #50):
+Round 1 (2026-12-04): reviewed 16869ad, changes needed, 3 important (Astra receipt 005-2-6d726b5b.json, SECURITY open) and 2 important, 1 nit (Neon High).
