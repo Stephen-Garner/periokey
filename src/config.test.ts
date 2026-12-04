@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readConfig, keyStatus } from "./config.ts";
+import {
+  INVALID_PROVIDER_NOTE,
+  keyStatus,
+  missingKeyNote,
+  pickProvider,
+  readConfig,
+} from "./config.ts";
 
 test("with no settings, PerioKey starts in practice mode on the Eaglesoft profile with no provider", () => {
   const config = readConfig({});
@@ -21,19 +27,43 @@ test("Deepgram is chosen first when its key is set", () => {
   assert.equal(readConfig({ OPENAI_API_KEY: "oa" }).provider, "openai");
 });
 
-test("STT_PROVIDER picks a provider only when that provider's key is set", () => {
-  assert.equal(
-    readConfig({
-      STT_PROVIDER: "openai",
-      DEEPGRAM_API_KEY: "dg",
-      OPENAI_API_KEY: "oa",
-    }).provider,
-    "openai",
-  );
-  assert.equal(
-    readConfig({ STT_PROVIDER: "openai", DEEPGRAM_API_KEY: "dg" }).provider,
-    "deepgram",
-  );
+test("STT_PROVIDER picks that provider when both keys are set", () => {
+  const config = readConfig({
+    STT_PROVIDER: "openai",
+    DEEPGRAM_API_KEY: "dg",
+    OPENAI_API_KEY: "oa",
+  });
+  assert.equal(config.provider, "openai");
+  assert.equal(config.keyMissing, false);
+});
+
+test("OpenAI chosen with only a Deepgram key stays on OpenAI, marked missing, never falls back", () => {
+  const config = readConfig({ STT_PROVIDER: "openai", DEEPGRAM_API_KEY: "dg" });
+  assert.equal(config.provider, "openai");
+  assert.equal(config.keyMissing, true);
+  assert.equal(config.aiFilter, false);
+  assert.match(keyStatus(config), /no OpenAI key is saved/);
+  assert.match(missingKeyNote(config), /^OpenAI is the chosen speech service/);
+});
+
+test("Deepgram chosen with only an OpenAI key stays on Deepgram, with no AI filter", () => {
+  const config = readConfig({ STT_PROVIDER: "Deepgram", OPENAI_API_KEY: "oa" });
+  assert.equal(config.provider, "deepgram");
+  assert.equal(config.keyMissing, true);
+  assert.equal(config.aiFilter, false);
+  assert.match(missingKeyNote(config), /no Deepgram key is saved/);
+});
+
+test("with no choice, the service with a saved key is used, Deepgram first", () => {
+  for (const [wanted, saved, expected] of [
+    [undefined, { deepgram: true, openai: true }, "deepgram"],
+    [undefined, { deepgram: false, openai: true }, "openai"],
+    ["", { deepgram: false, openai: false }, null],
+    ["deepgram", { deepgram: false, openai: true }, "deepgram"],
+    ["openai", { deepgram: true, openai: false }, "openai"],
+  ] as const)
+    assert.equal(pickProvider(wanted, saved), expected);
+  assert.equal(readConfig({ OPENAI_API_KEY: "oa" }).keyMissing, false);
 });
 
 test("the key status never shows the key itself", () => {
@@ -73,4 +103,34 @@ test("the gpt-5-nano filter is on only with an OpenAI key, and AI_FILTER=off tur
       .openAiFilterModel,
     "m",
   );
+});
+
+test("a misspelled STT_PROVIDER picks no service, even with keys saved, and keeps the mic off", () => {
+  for (const wanted of ["opneai", "deepgarm", "whisper", " none "]) {
+    assert.equal(
+      pickProvider(wanted, { deepgram: true, openai: true }),
+      null,
+      wanted,
+    );
+    const config = readConfig({
+      STT_PROVIDER: wanted,
+      DEEPGRAM_API_KEY: "dg-secret-1",
+      OPENAI_API_KEY: "oa-secret-2",
+    });
+    assert.equal(config.provider, null, wanted);
+    assert.equal(config.providerInvalid, true, wanted);
+    assert.equal(config.aiFilter, false, wanted);
+    assert.equal(keyStatus(config), INVALID_PROVIDER_NOTE, wanted);
+    assert.equal(missingKeyNote(config), INVALID_PROVIDER_NOTE, wanted);
+    assert.ok(!keyStatus(config).includes("secret"), wanted);
+  }
+});
+
+test("a blank STT_PROVIDER is not an error, so a saved key still decides", () => {
+  for (const wanted of [undefined, "", "   "]) {
+    const config = readConfig({ STT_PROVIDER: wanted, DEEPGRAM_API_KEY: "dg" });
+    assert.equal(config.provider, "deepgram");
+    assert.equal(config.providerInvalid, false);
+    assert.equal(missingKeyNote(config), "");
+  }
 });

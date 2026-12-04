@@ -1,0 +1,57 @@
+{
+  "task": "1",
+  "verdict": "changes needed",
+  "model": "gpt-6.2-astra",
+  "tool": "codex",
+  "at": "2026-12-04T10:03:05.413Z",
+  "session": "/Users/stephengarner/.codex/archived_sessions/rollout-2026-12-04T03-01-47-01a24080-b78f-7322-b430-12fc9a5f1207.jsonl",
+  "fingerprints": [
+    {
+      "fingerprint": "506f028814602a29fd7a6d5a53000875dbab61ae",
+      "commit": "fdbb4808edcc15db27ec81a12f4cbf2d59a2bfde"
+    }
+  ],
+  "protectedTests": [
+    {
+      "file": "src/ai-filter.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/config.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/injector.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/keymap.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/stt.test.ts",
+      "ruling": "allowed"
+    }
+  ],
+  "weakenings": [
+    "55fe1667cfdd",
+    "7c7a8ca41d0e",
+    "a1958d16e0ae",
+    "b8c847755f53",
+    "e738f6c32918"
+  ],
+  "counts": {
+    "important": 2,
+    "nit": 0,
+    "preExisting": 0
+  },
+  "level": "deep",
+  "security": "open",
+  "checklist": [
+    {
+      "id": "CL-1",
+      "answer": "finding"
+    }
+  ],
+  "slice": 1
+}

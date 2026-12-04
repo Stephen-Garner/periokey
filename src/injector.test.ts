@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Keystroke } from "./keymap.ts";
+import { stoppedCount } from "./focus.ts";
 import {
   toSendKeys,
   toAppleScript,
@@ -134,4 +135,24 @@ test("typing problems become short console lines with counts only", () => {
     typeReplyLog("ERR Access is denied.", 3),
     "[live] typing error: Access is denied.",
   );
+});
+
+test("a Stop during typing reads back its key count, and only a Stop message gives one", () => {
+  assert.equal(
+    typeReplyProblem("STOPPED 2", 5),
+    "Paused: stopped after 2 of 5 keys. Check the chart.",
+  );
+  assert.equal(
+    typeReplyLog("STOPPED 2", 5),
+    "[live] typing stopped: STOPPED (2/5)",
+  );
+  assert.equal(
+    stoppedCount(new Error(typeReplyProblem("STOPPED 0", 5) ?? "")),
+    0,
+  );
+  assert.equal(
+    stoppedCount(new Error(typeReplyProblem("LOST_FOCUS 2", 5) ?? "")),
+    null,
+  );
+  assert.equal(stoppedCount("Paused: stopped after 2 of 5 keys."), null);
 });

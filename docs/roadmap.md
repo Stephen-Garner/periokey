@@ -5,7 +5,7 @@ Every slice in build order, one line each. Status lives in each plan's header, n
 | # | Slice | Plan |
 |---|---|---|
 | 000 | Foundation: docs, agent rules, checks, and initial web PerioKey (PR #1 Tauri mega-PR parked per REV-6 and split into 001 and 002) | [plan](plans/active/000-foundation.md) |
-| 001 | Core engine extraction, strict speech-provider safety (no silent fallback), shared chart/audio/focus modules, and README `prev_tooth` note (split from `origin/build/000-tauri-desktop`) | |
+| 001 | Core engine extraction, strict speech-provider safety (no silent fallback), shared chart/audio/focus modules, and README `prev_tooth` note (split from `origin/build/000-tauri-desktop`) | [plan](plans/active/001-core-engine.md) |
 | 002 | Tauri v2 desktop app shell: no-focus pill, Settings and Practice windows, Windows `SendInput` + PHI-free focus/program check, OS credential store, with R4.1 (missing vs empty settings file) and R4.2 (`reloadSeq` unit test) fixed from day 1 (split from `origin/build/000-tauri-desktop`) | |
 | 003 | Windows CI verification and NSIS installer hardening: `.github/workflows/ci.yml` (`windows-latest` `cargo test` + Tauri NSIS build), `.github/workflows/release.yml`, version sync check across `package.json`/`Cargo.toml`/`tauri.conf.json`, and clean installer/updater metadata | |
 | 004 | Keymap engine upgrades for Eaglesoft and all dental software: modifier combos (`alt+g`, `ctrl+...`, `shift+...`), function keys (`f1` to `f12`), expanded `ten_to_fifteen` styles (including `plus_then_digit`, `shift_digit`, `alt_digit`, custom 10 to 15 map), comma-separated multi-executable `program_match` for browser PMS (`chrome.exe, msedge.exe`), per-key `verified` flags in `profiles/*.json`, and software-agnostic focus messages | |
