@@ -1,0 +1,85 @@
+{
+  "task": "kit-5-5-1",
+  "verdict": "approve",
+  "model": "gpt-6.2-astra",
+  "tool": "codex",
+  "at": "2026-12-04T08:52:46.859Z",
+  "session": "/Users/stephengarner/.codex/sessions/2026/12/04/rollout-2026-12-04T01-51-50-01a24040-adea-7c60-b8d3-69c40f480998.jsonl",
+  "fingerprints": [
+    {
+      "fingerprint": "f1bb4dabdc2e18707aa785e2c7654ad9020d2d29",
+      "commit": "e0a186117fb378eaca4e0e997af83832243de321"
+    },
+    {
+      "fingerprint": "74a1b0ca772aa4668a73a8bbd96d82a085bd438c",
+      "commit": "6558d3a8d67ba391b6cca92461ab578f51121901"
+    },
+    {
+      "fingerprint": "6c6e64d4992ac988f0a5f5d8b6743631d1a65fc7",
+      "commit": "4f3487f5b4e75226b4dae6ab3f7077f403b53f0c"
+    }
+  ],
+  "protectedTests": [
+    {
+      "file": "scripts/backfill.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/check-plans.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/clean-worktrees.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/merge-pr.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/presets.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/receipt.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/slice.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/switch-offs.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/test-changes.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/token-ledger.test.mjs",
+      "ruling": "allowed"
+    }
+  ],
+  "weakenings": [
+    "052633c79c32",
+    "321e01a9830c",
+    "331794e3f66a",
+    "3bf20045948b",
+    "4b1a89c4c44b",
+    "8648166186ce",
+    "96b8d356ea5a",
+    "c528725625e6",
+    "e3623c8ae48c"
+  ],
+  "counts": {
+    "important": 0,
+    "nit": 1,
+    "preExisting": 0
+  },
+  "level": "standard",
+  "recheck": {
+    "receipt": "docs/receipts/kit-5-5-1-d90d9314.json",
+    "uncovered": []
+  }
+}
