@@ -1,0 +1,2 @@
+- src/engine.test.ts: 5 ms polls and 20 ms drains test Stop, focus, and socket races; 600 ms and 1600 ms waits outlast a 500 ms focus tick and the 1500 ms repeat flash to prove nothing acts after Stop or close; typed arrays are per-test, and the WebSocket stub is restored in finally.
+- src/injector.test.ts: edited lines only import names (HelperProcess, createOsInjector, windowsInjectorFromProcess, EventEmitter, PassThrough and others) for whole new tests; no shared state is written; no existing check changed.
