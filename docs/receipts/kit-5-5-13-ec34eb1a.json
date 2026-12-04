@@ -37,11 +37,7 @@
       "ruling": "allowed"
     }
   ],
-  "weakenings": [
-    "3b8fce9f6457",
-    "74e0e61fe551",
-    "d9051d15b3db"
-  ],
+  "weakenings": ["3b8fce9f6457", "74e0e61fe551", "d9051d15b3db"],
   "counts": {
     "important": 0,
     "nit": 0,
