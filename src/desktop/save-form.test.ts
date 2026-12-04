@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { settingsFrom, type KeyStatus, type Settings } from "./host.ts";
+import {
+  profilesWith,
+  settingsFrom,
+  type KeyStatus,
+  type Settings,
+} from "./host.ts";
 import {
   saveForm,
   showKeyStatus,
@@ -141,4 +146,94 @@ test("when the second key fails after the first saved, the pill is told and only
   assert.equal(fields.openaiKey.placeholder, "saved (hidden)");
   assert.equal(fields.deepgramKey.value, "dg-new");
   assert.equal(commands.includes("save_settings"), false);
+});
+
+function keyForm(
+  values: Record<string, string>,
+  profile = "eaglesoft",
+): SettingsForm {
+  const { form } = fakeForm({
+    provider: "deepgram",
+    openaiKey: "",
+    deepgramKey: "",
+    hotkey: "F9",
+    profile,
+    mic: "",
+  });
+  return {
+    ...form,
+    keyFields: () =>
+      Object.entries(values).map(([key, value]) => ({
+        value,
+        dataset: { key },
+      })),
+  };
+}
+
+async function saveEdit(
+  settings: Settings,
+  values: Record<string, string>,
+): Promise<{ note: string; next: Settings | null }> {
+  let next: Settings | null = null;
+  const note = await saveForm({
+    form: keyForm(values),
+    settings,
+    invoke: async <T>() => null as T,
+    keysSaved: () => {},
+    refill: (saved) => {
+      next = saved;
+    },
+    announce: async () => {},
+  });
+  return { note, next };
+}
+
+// why: the form has no field for checks or the 10 to 15 key list, so Save must not wipe them.
+test("Save keeps a key's check and the 10 to 15 key list when the form leaves them alone", async () => {
+  const keys = {
+    "10": "f10",
+    "11": "alt+1",
+    "12": "alt+2",
+    "13": "alt+3",
+    "14": "alt+4",
+    "15": "alt+5",
+  };
+  const settings = settingsFrom(
+    JSON.stringify({
+      profileEdits: {
+        eaglesoft: {
+          bleeding: "alt+g",
+          ten_to_fifteen: "custom",
+          ten_to_fifteen_keys: keys,
+          verified: { bleeding: true, ten_to_fifteen: true },
+        },
+      },
+    }),
+  );
+  const { note, next } = await saveEdit(settings, {
+    bleeding: "alt+g",
+    ten_to_fifteen: "custom",
+    skip: "right",
+  });
+  assert.equal(note, "Saved.");
+  const edit = next?.profileEdits.eaglesoft;
+  assert.deepEqual(edit?.ten_to_fifteen_keys, keys);
+  assert.deepEqual(edit?.verified, { ten_to_fifteen: true, bleeding: true });
+});
+
+test("Save drops a key's check when the form changes that key", async () => {
+  const settings = settingsFrom(
+    JSON.stringify({
+      profileEdits: {
+        eaglesoft: { bleeding: "alt+g", verified: { bleeding: true } },
+      },
+    }),
+  );
+  const { next } = await saveEdit(settings, { bleeding: "g" });
+  const edit = next?.profileEdits.eaglesoft;
+  assert.deepEqual(edit?.verified, {});
+  assert.equal(
+    profilesWith(next?.profileEdits ?? {}).get("eaglesoft")?.verified?.bleeding,
+    false,
+  );
 });

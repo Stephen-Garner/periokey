@@ -1,0 +1,4 @@
+- src/engine.test.ts: the Live AI-correction test now uses an Eaglesoft profile with `verified.undo: true`, because Eaglesoft's undo key is honestly unchecked and Live mode now refuses unchecked keys; the test still checks that Backspace then 4 are typed, and new tests prove the unchecked case is refused.
+- src/desktop/host.test.ts: only new tests and one new import name were added (verified-flag merging and the custom 10 to 15 choice); no existing assertion changed.
+- src/desktop/save-form.test.ts: only new tests and a widened import list were added (Save keeps checks and the 10 to 15 key list); no existing assertion changed.
+- src/injector.test.ts: the isolated-desktop test gained two extra assertions that the warning says "the dental software" and never "Eaglesoft"; its earlier assertions are unchanged.

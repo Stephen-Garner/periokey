@@ -126,6 +126,41 @@ test("a failed focus check says whether no window or the wrong window is in fron
   );
 });
 
+test("the not-focused note names the profile's software, or says dental software when it has no label", () => {
+  assert.equal(
+    focusProblem("mismatch", "Perio Exam", "Patterson Eaglesoft"),
+    'Paused: Patterson Eaglesoft window is not focused (looking for "Perio Exam").',
+  );
+  assert.equal(
+    focusProblem("mismatch", "Chart", "Dentrix"),
+    'Paused: Dentrix window is not focused (looking for "Chart").',
+  );
+  for (const label of [undefined, "", "   "])
+    assert.equal(
+      focusProblem("mismatch", "Chart", label),
+      'Paused: Dental software window is not focused (looking for "Chart").',
+    );
+  assert.doesNotMatch(focusProblem("mismatch", "Chart"), /Eaglesoft/);
+});
+
+test("F1 to F12 become SendKeys {F1}..{F12} and macOS key codes, with modifiers", () => {
+  const codes = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111];
+  for (let n = 1; n <= 12; n += 1) {
+    assert.equal(toSendKeys({ key: `f${n}`, mods: [] }), `{F${n}}`);
+    assert.equal(
+      toAppleScript({ key: `f${n}`, mods: [] }),
+      `key code ${codes[n - 1]}`,
+    );
+  }
+  assert.equal(toSendKeys({ key: "f10", mods: ["ctrl", "shift"] }), "^+{F10}");
+  assert.equal(
+    toAppleScript({ key: "f3", mods: ["alt"] }),
+    "key code 99 using {option down}",
+  );
+  assert.equal(toSendKeys({ key: "+", mods: ["shift"] }), "+{+}");
+  assert.equal(toSendKeys({ key: "g", mods: ["alt"] }), "%g");
+});
+
 test("the helper's DESKTOP line is read, and only a non-Default desktop warns", () => {
   assert.equal(desktopFromLine("DESKTOP\tDefault"), "Default");
   assert.equal(desktopFromLine("DESKTOP\texebox-12"), "exebox-12");
@@ -136,6 +171,11 @@ test("the helper's DESKTOP line is read, and only a non-Default desktop warns", 
     isolatedDesktopWarning("exebox-12") ?? "",
     /isolated Windows desktop "exebox-12".*start-periokey\.bat/,
   );
+  assert.match(
+    isolatedDesktopWarning("exebox-12") ?? "",
+    /will not reach the dental software\./,
+  );
+  assert.doesNotMatch(isolatedDesktopWarning("exebox-12") ?? "", /Eaglesoft/);
 });
 
 function feedHelperLines(lines: string[], hotkeyActive: boolean) {

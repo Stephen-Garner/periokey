@@ -5,7 +5,7 @@ import { INVALID_PROVIDER_NOTE, readConfig } from "./config.ts";
 import { createEngine, type EngineMessage } from "./engine.ts";
 import { createOsInjector } from "./injector.ts";
 import type { Injector } from "./focus.ts";
-import type { Keystroke } from "./keymap.ts";
+import type { Keystroke, Profile } from "./keymap.ts";
 import { loadProfiles } from "./load-profiles.ts";
 import type { Action, ParseResult } from "./parser.ts";
 import type { OpenAiConnect } from "./stt.ts";
@@ -73,6 +73,17 @@ async function until(check: () => boolean): Promise<void> {
   assert.ok(check(), "condition never became true");
 }
 
+// why: Live mode only types keys someone checked, so this profile marks undo as checked.
+function eaglesoftWith(change: Partial<Profile>): Map<string, Profile> {
+  const eaglesoft = profiles.get("eaglesoft");
+  assert.ok(eaglesoft);
+  return new Map(profiles).set("eaglesoft", {
+    ...eaglesoft,
+    ...change,
+    verified: { ...eaglesoft.verified, ...change.verified },
+  });
+}
+
 test("live: an AI correction types Backspace then the new depth into the dental software", async () => {
   const speech = fakeSpeech();
   const typed: Keystroke[][] = [];
@@ -83,7 +94,7 @@ test("live: an AI correction types Backspace then the new depth into the dental 
       PERIOKEY_MODE: "live",
       TARGET_WINDOW: "Perio Exam",
     }),
-    profiles,
+    profiles: eaglesoftWith({ verified: { undo: true } }),
     emit() {},
     makeInjector: () => fakeInjector(typed),
     openAiConnect: speech.connect,
@@ -369,6 +380,10 @@ for (const jump of [
       assert.deepEqual(asked, ["actually go to tooth five"]);
       const last = sent.filter((m) => m.type === "state").at(-1);
       assert.match(String(last?.note), /tooth jumps are Practice-only/);
+      assert.match(
+        String(last?.note),
+        /^Click that tooth in Patterson Eaglesoft /,
+      );
       assert.equal(typed.length, 0);
       assert.equal(
         sent.some((m) => m.type === "entry"),
@@ -1271,4 +1286,280 @@ test("desktop: a hello from the Settings window gets the current state", () => {
   } finally {
     engine.close();
   }
+});
+
+type LiveRun = { typed: Keystroke[][]; sent: EngineMessage[]; note: string };
+
+// why: the fake AI filter hands back exact actions, so each test controls which keys a phrase needs.
+async function liveRun(
+  profileMap: Map<string, Profile>,
+  actions: Action[],
+  injector?: (typed: Keystroke[][]) => Injector,
+): Promise<LiveRun> {
+  const speech = fakeSpeech();
+  const typed: Keystroke[][] = [];
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, AI_FILTER: "on", PMS_PROFILE: "eaglesoft" }),
+    profiles: profileMap,
+    emit: (message) => sent.push(message),
+    makeInjector: () => (injector ?? fakeInjector)(typed),
+    openAiConnect: speech.connect,
+    filter: async () => ({ status: "accept", actions }),
+  });
+  try {
+    engine.toggle();
+    await until(() => engine.isListening());
+    speech.say("actually fix that one");
+    await until(
+      () =>
+        typed.length > 0 ||
+        !engine.isListening() ||
+        sent.some((m) => m.type === "earcon" && m.kind === "buzz"),
+    );
+    await wait(20);
+    return { typed, sent, note: String(lastState(sent)?.note ?? "") };
+  } finally {
+    engine.close();
+  }
+}
+
+const buzzed = (sent: EngineMessage[]): boolean =>
+  sent.some((m) => m.type === "earcon" && m.kind === "buzz");
+
+for (const { name, change, actions, key } of [
+  {
+    name: "bleeding",
+    change: {},
+    actions: [{ type: "depth", value: 3 }, { type: "bleeding" }],
+    key: "bleeding key",
+  },
+  {
+    name: "undo",
+    change: {},
+    actions: [{ type: "back" }, { type: "depth", value: 4 }],
+    key: "undo key",
+  },
+  { name: "skip", change: {}, actions: [{ type: "skip" }], key: "skip key" },
+  {
+    name: "prev_tooth",
+    change: {},
+    actions: [
+      { type: "prev_tooth" },
+      { type: "depth", value: 3 },
+      { type: "depth", value: 2 },
+    ],
+    key: "previous-tooth key",
+  },
+  {
+    name: "ten_to_fifteen",
+    change: { ten_to_fifteen: "ctrl_digit" },
+    actions: [
+      { type: "depth", value: 3 },
+      { type: "depth", value: 12 },
+    ],
+    key: "10 to 15 mm key",
+  },
+  {
+    name: "after_each_depth",
+    change: { after_each_depth: "tab" },
+    actions: [{ type: "depth", value: 3 }],
+    key: "after-each-depth key",
+  },
+] satisfies {
+  name: string;
+  change: Partial<Profile>;
+  actions: Action[];
+  key: string;
+}[]) {
+  test(`live: an unchecked ${name} key refuses the whole phrase with a buzz and types nothing`, async () => {
+    const run = await liveRun(eaglesoftWith(change), actions);
+    assert.equal(run.typed.length, 0);
+    assert.ok(buzzed(run.sent));
+    assert.equal(
+      run.note,
+      `Not checked in Patterson Eaglesoft yet: ${key}. Live mode will not type it; use Practice mode until someone checks it on-site.`,
+    );
+    assert.equal(
+      run.sent.some((m) => m.type === "entry"),
+      false,
+    );
+  });
+}
+
+test("live: a phrase with checked and unchecked keys types none of them and names each unchecked key once", async () => {
+  const run = await liveRun(eaglesoftWith({ verified: { bleeding: true } }), [
+    { type: "depth", value: 3 },
+    { type: "bleeding" },
+    { type: "skip" },
+    { type: "back" },
+    { type: "skip" },
+  ]);
+  assert.equal(run.typed.length, 0);
+  assert.ok(buzzed(run.sent));
+  assert.match(run.note, /yet: skip key, undo key\./);
+});
+
+test("live: checked keys type, including modifier combos, F-keys, the previous tooth, and 10 to 15", async () => {
+  const run = await liveRun(
+    eaglesoftWith({
+      bleeding: "alt+g",
+      skip: "f5",
+      ten_to_fifteen: "ctrl_digit",
+      after_each_depth: "tab",
+      verified: {
+        bleeding: true,
+        skip: true,
+        prev_tooth: true,
+        ten_to_fifteen: true,
+        after_each_depth: true,
+      },
+    }),
+    [
+      { type: "prev_tooth" },
+      { type: "depth", value: 12 },
+      { type: "bleeding" },
+      { type: "skip" },
+    ],
+  );
+  assert.equal(buzzed(run.sent), false);
+  assert.deepEqual(run.typed, [
+    [
+      { key: "left", mods: [] },
+      { key: "2", mods: ["ctrl"] },
+      { key: "tab", mods: [] },
+      { key: "g", mods: ["alt"] },
+      { key: "f5", mods: [] },
+    ],
+  ]);
+});
+
+test("live: single digits 1 to 9 still type when nothing else is checked", async () => {
+  const run = await liveRun(eaglesoftWith({}), [
+    { type: "depth", value: 3 },
+    { type: "depth", value: 9 },
+    { type: "depth", value: 1 },
+  ]);
+  assert.equal(buzzed(run.sent), false);
+  assert.deepEqual(run.typed, [
+    [
+      { key: "3", mods: [] },
+      { key: "9", mods: [] },
+      { key: "1", mods: [] },
+    ],
+  ]);
+});
+
+test("live: a checked previous-tooth flag with no previous-tooth key names the profile", async () => {
+  const eaglesoft = profiles.get("eaglesoft");
+  assert.ok(eaglesoft);
+  const { prev_tooth: _dropped, ...noPrev } = eaglesoft;
+  const run = await liveRun(
+    new Map(profiles).set("eaglesoft", {
+      ...noPrev,
+      label: "Office PMS",
+      verified: { ...eaglesoft.verified, prev_tooth: true },
+    }),
+    [{ type: "prev_tooth" }],
+  );
+  assert.equal(run.typed.length, 0);
+  assert.equal(
+    run.note,
+    "Redo a whole tooth is Practice-only until a previous-tooth key is set for Office PMS.",
+  );
+});
+
+test("practice: unchecked keys still fill the chart", async () => {
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig({ OPENAI_API_KEY: "k", PMS_PROFILE: "eaglesoft" }),
+    profiles: eaglesoftWith({ after_each_depth: "tab" }),
+    emit: (message) => sent.push(message),
+    makeInjector: () => null,
+    filter: async () => ({
+      status: "accept",
+      actions: [
+        { type: "back" },
+        { type: "depth", value: 4 },
+        { type: "bleeding" },
+        { type: "skip" },
+        { type: "prev_tooth" },
+      ],
+    }),
+  });
+  try {
+    engine.handle({ type: "simulate", text: "actually fix that one" });
+    await until(() => sent.some((m) => m.type === "entry"));
+    assert.deepEqual(sent.find((m) => m.type === "entry")?.keys, [
+      "⌫",
+      "4",
+      "tab",
+      "B",
+      "→",
+      "←",
+    ]);
+    assert.equal(buzzed(sent), false);
+  } finally {
+    engine.close();
+  }
+});
+
+test("live: the focus pause names the profile's software, not Eaglesoft", async () => {
+  const run = await liveRun(
+    eaglesoftWith({ label: "Office PMS" }),
+    [{ type: "depth", value: 3 }],
+    (typed) => {
+      const injector = fakeInjector(typed);
+      injector.focusCheck = async () => "mismatch";
+      return injector;
+    },
+  );
+  assert.equal(run.typed.length, 0);
+  assert.equal(
+    run.note,
+    'Paused: Office PMS window is not focused (looking for "Perio Exam").',
+  );
+});
+
+for (const programMatch of [",", " , , ", "   "]) {
+  test(`desktop live: a program file name of ${JSON.stringify(programMatch)} names no program, so Start is refused`, () => {
+    const sent: EngineMessage[] = [];
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, PMS_PROFILE: "eaglesoft" }),
+      profiles: eaglesoftWith({ program_match: programMatch }),
+      emit: (message) => sent.push(message),
+      makeInjector: () => fakeInjector([]),
+      noProgramNote: "check the program first",
+    });
+    try {
+      engine.toggle();
+      assert.equal(engine.isListening(), false);
+      assert.equal(lastState(sent)?.note, "check the program first");
+    } finally {
+      engine.close();
+    }
+  });
+}
+
+test("desktop live: several program file names go to every check as one clean list", async () => {
+  const programs: (string | undefined)[] = [];
+  const run = await liveRun(
+    eaglesoftWith({ program_match: " chrome.exe , , msedge.exe " }),
+    [{ type: "depth", value: 3 }],
+    (typed) => {
+      const injector = fakeInjector(typed);
+      injector.focusCheck = async (_window, program) => {
+        programs.push(program);
+        return "match";
+      };
+      injector.type = async (keys, _delay, _window, program) => {
+        programs.push(program);
+        typed.push(keys);
+      };
+      return injector;
+    },
+  );
+  assert.equal(run.typed.length, 1);
+  assert.ok(programs.length >= 2);
+  assert.ok(programs.every((program) => program === "chrome.exe,msedge.exe"));
 });

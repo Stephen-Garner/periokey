@@ -1,6 +1,6 @@
 #[cfg(target_os = "windows")]
 mod win {
-    use super::{target_matches, type_each, STOPPED_UP_TO};
+    use super::{named_vk, target_matches, type_each, STOPPED_UP_TO};
     use crate::Key;
     use std::sync::atomic::Ordering;
     use std::{thread, time::Duration};
@@ -12,8 +12,7 @@ mod win {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, MapVirtualKeyW, SendInput, VkKeyScanW, INPUT, INPUT_0, INPUT_KEYBOARD,
         KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
-        VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT,
-        VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+        VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -133,18 +132,10 @@ mod win {
                 _ => Err("unknown modifier".to_string()),
             })
             .collect::<Result<_, _>>()?;
-        let named = match key.key.as_str() {
-            "backspace" => Some((VK_BACK, 0)),
-            "delete" => Some((VK_DELETE, KEYEVENTF_EXTENDEDKEY)),
-            "left" => Some((VK_LEFT, KEYEVENTF_EXTENDEDKEY)),
-            "right" => Some((VK_RIGHT, KEYEVENTF_EXTENDEDKEY)),
-            "up" => Some((VK_UP, KEYEVENTF_EXTENDEDKEY)),
-            "down" => Some((VK_DOWN, KEYEVENTF_EXTENDEDKEY)),
-            "tab" => Some((VK_TAB, 0)),
-            "enter" => Some((VK_RETURN, 0)),
-            "space" => Some((VK_SPACE, 0)),
-            _ => None,
-        };
+        let named = named_vk(&key.key).map(|(vk, extended)| {
+            let flags: KEYBD_EVENT_FLAGS = if extended { KEYEVENTF_EXTENDEDKEY } else { 0 };
+            (vk, flags)
+        });
         let (vk, flags) = match named {
             Some(found) => found,
             None => {
@@ -172,7 +163,7 @@ mod win {
         Ok(inputs)
     }
 
-    // why: a held Ctrl turns "3" into Ctrl+3, which Eaglesoft reads as a different command.
+    // why: a held Ctrl turns "3" into Ctrl+3, which the dental software reads as a different command.
     fn modifier_held() -> bool {
         [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
             .iter()
@@ -281,6 +272,35 @@ mod win {
             unsafe { ShowWindow(handle.0 as HWND, SW_HIDE) };
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::named_vk;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            VK_BACK, VK_DELETE, VK_DOWN, VK_F1, VK_F12, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE,
+            VK_TAB, VK_UP,
+        };
+
+        // why: named_vk spells the codes as numbers so macOS can test it; they must equal Windows' own.
+        #[test]
+        fn named_codes_equal_the_windows_constants() {
+            for (name, vk) in [
+                ("backspace", VK_BACK),
+                ("delete", VK_DELETE),
+                ("left", VK_LEFT),
+                ("right", VK_RIGHT),
+                ("up", VK_UP),
+                ("down", VK_DOWN),
+                ("tab", VK_TAB),
+                ("enter", VK_RETURN),
+                ("space", VK_SPACE),
+                ("f1", VK_F1),
+                ("f12", VK_F12),
+            ] {
+                assert_eq!(named_vk(name).map(|(code, _)| code), Some(vk), "{name}");
+            }
+        }
+    }
 }
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -293,16 +313,50 @@ pub fn stop_typing(up_to: u64) {
     STOPPED_UP_TO.fetch_max(up_to, Ordering::SeqCst);
 }
 
+// why: virtual-key codes are written as numbers, not windows-sys names, so this table runs and
+// is tested on every OS. The bool says the key needs the extended-key flag.
+#[cfg(any(target_os = "windows", test))]
+fn named_vk(key: &str) -> Option<(u16, bool)> {
+    let found = match key {
+        "backspace" => (0x08, false),
+        "delete" => (0x2E, true),
+        "left" => (0x25, true),
+        "right" => (0x27, true),
+        "up" => (0x26, true),
+        "down" => (0x28, true),
+        "tab" => (0x09, false),
+        "enter" => (0x0D, false),
+        "space" => (0x20, false),
+        "f1" => (0x70, false),
+        "f2" => (0x71, false),
+        "f3" => (0x72, false),
+        "f4" => (0x73, false),
+        "f5" => (0x74, false),
+        "f6" => (0x75, false),
+        "f7" => (0x76, false),
+        "f8" => (0x77, false),
+        "f9" => (0x78, false),
+        "f10" => (0x79, false),
+        "f11" => (0x7A, false),
+        "f12" => (0x7B, false),
+        _ => return None,
+    };
+    Some(found)
+}
+
 // why: any program can copy a window title, so the program that owns the window must match
-// too, by its file name. An empty name means the office has not checked it yet: no match.
+// too, by its file name. `wanted` may list several names split by commas (chrome.exe,
+// msedge.exe). An empty or comma-only list means the office has not checked it yet: no match.
 #[cfg(any(target_os = "windows", test))]
 fn program_is(path: &str, wanted: &str) -> bool {
-    let wanted = wanted.trim();
-    !wanted.is_empty()
-        && path
-            .rsplit(['\\', '/'])
-            .next()
-            .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
+    let Some(name) = path.rsplit(['\\', '/']).next() else {
+        return false;
+    };
+    wanted
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .any(|entry| name.eq_ignore_ascii_case(entry))
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -373,6 +427,46 @@ mod tests {
         assert!(!program_is(path, ""));
         assert!(!program_is(path, "soft.exe"));
         assert!(!program_is(r"C:\Tools\notepad.exe", "eaglesoft.exe"));
+    }
+
+    #[test]
+    fn program_may_list_several_file_names_split_by_commas() {
+        let chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe";
+        let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        assert!(program_is(chrome, "chrome.exe, msedge.exe"));
+        assert!(program_is(edge, "chrome.exe, msedge.exe"));
+        assert!(program_is(edge, " , MSEDGE.EXE ,"));
+        assert!(!program_is(
+            r"C:\Tools\notepad.exe",
+            "chrome.exe, msedge.exe"
+        ));
+        assert!(!program_is(chrome, "chrome, msedge.exe"));
+        assert!(!program_is(chrome, "chrome.exe msedge.exe"));
+        assert!(!program_is(chrome, ","));
+        assert!(!program_is(chrome, " , , "));
+    }
+
+    #[test]
+    fn several_programs_still_need_the_title_to_match() {
+        let edge = Some(r"C:\Edge\msedge.exe");
+        assert!(target_matches(edge, "chrome.exe,msedge.exe", || true));
+        assert!(!target_matches(edge, "chrome.exe,msedge.exe", || false));
+        assert!(!target_matches(edge, ",", || true));
+        assert!(!target_matches(None, "chrome.exe,msedge.exe", || true));
+    }
+
+    #[test]
+    fn named_keys_map_to_windows_virtual_key_codes() {
+        assert_eq!(named_vk("backspace"), Some((0x08, false)));
+        assert_eq!(named_vk("left"), Some((0x25, true)));
+        assert_eq!(named_vk("delete"), Some((0x2E, true)));
+        assert_eq!(named_vk("enter"), Some((0x0D, false)));
+        let f_keys: Vec<_> = (1..=12).map(|n| named_vk(&format!("f{n}"))).collect();
+        let expected: Vec<_> = (0x70u16..=0x7B).map(|vk| Some((vk, false))).collect();
+        assert_eq!(f_keys, expected);
+        assert_eq!(named_vk("f13"), None);
+        assert_eq!(named_vk("F1"), None);
+        assert_eq!(named_vk("g"), None);
     }
 
     #[test]

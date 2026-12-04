@@ -18,6 +18,7 @@ import {
   profilesWith,
   readSettings,
   settingsFrom,
+  tenToFifteenChoices,
 } from "./host.ts";
 
 test("profile edits override the shipped keys but never the name", () => {
@@ -26,6 +27,85 @@ test("profile edits override the shipped keys but never the name", () => {
   });
   assert.equal(profiles.get("eaglesoft")?.prev_tooth, "up");
   assert.equal(profiles.has("other"), false);
+});
+
+test("an edit that changes a checked key makes it unchecked unless the edit says it was checked", () => {
+  const edited = profilesWith({
+    eaglesoft: {
+      window_match: "Perio Chart",
+      bleeding: "alt+g",
+      undo: "backspace",
+      verified: { bleeding: true },
+    },
+  }).get("eaglesoft");
+  assert.equal(edited?.verified?.window_match, false);
+  assert.equal(edited?.verified?.bleeding, true);
+  assert.equal(edited?.verified?.undo, false);
+  assert.equal(edited?.verified?.skip, false);
+
+  const same = profilesWith({
+    eaglesoft: { window_match: "Perio Exam" },
+  }).get("eaglesoft");
+  assert.equal(same?.verified?.window_match, true);
+
+  const generic = profilesWith({ generic: { skip: "tab" } }).get("generic");
+  assert.equal(generic?.verified?.skip, false);
+  assert.equal(generic?.verified?.undo, true);
+  assert.equal(generic?.verified?.bleeding, true);
+});
+
+test("a new 10 to 15 key list makes the 10 to 15 setting unchecked even when the style stays the same", () => {
+  const keys = {
+    "10": "f10",
+    "11": "alt+1",
+    "12": "alt+2",
+    "13": "alt+3",
+    "14": "alt+4",
+    "15": "alt+5",
+  };
+  const checked = profilesWith({
+    generic: { ten_to_fifteen: "two_digits", ten_to_fifteen_keys: keys },
+  }).get("generic");
+  assert.equal(checked?.verified?.ten_to_fifteen, false);
+  const custom = profilesWith({
+    generic: {
+      ten_to_fifteen: "custom",
+      ten_to_fifteen_keys: keys,
+      verified: { ten_to_fifteen: true },
+    },
+  }).get("generic");
+  assert.equal(custom?.verified?.ten_to_fifteen, true);
+});
+
+test("a verified edit that is not an object is refused, not merged", () => {
+  assert.throws(
+    () =>
+      profilesWith({
+        eaglesoft: { verified: "yes" as unknown as Record<string, boolean> },
+      }),
+    /verified/,
+  );
+});
+
+test("the custom 10 to 15 style is offered only on a profile with a 10 to 15 key list", () => {
+  const plain = profilesWith({}).get("eaglesoft");
+  assert.ok(plain);
+  assert.equal(tenToFifteenChoices(plain).includes("custom"), false);
+  assert.ok(tenToFifteenChoices(plain).includes("ctrl_digit"));
+  const withKeys = profilesWith({
+    eaglesoft: {
+      ten_to_fifteen_keys: {
+        "10": "f10",
+        "11": "f11",
+        "12": "f12",
+        "13": "alt+3",
+        "14": "alt+4",
+        "15": "alt+5",
+      },
+    },
+  }).get("eaglesoft");
+  assert.ok(withKeys);
+  assert.ok(tenToFifteenChoices(withKeys).includes("custom"));
 });
 
 test("a bad profile edit is rejected, not saved quietly", () => {

@@ -27,6 +27,18 @@ const SENDKEYS_NAMED: Record<string, string> = {
   tab: "{TAB}",
   enter: "{ENTER}",
   space: " ",
+  f1: "{F1}",
+  f2: "{F2}",
+  f3: "{F3}",
+  f4: "{F4}",
+  f5: "{F5}",
+  f6: "{F6}",
+  f7: "{F7}",
+  f8: "{F8}",
+  f9: "{F9}",
+  f10: "{F10}",
+  f11: "{F11}",
+  f12: "{F12}",
 };
 
 export function toSendKeys(stroke: Keystroke): string {
@@ -50,6 +62,18 @@ const MAC_KEY_CODES: Record<string, number> = {
   tab: 48,
   enter: 36,
   space: 49,
+  f1: 122,
+  f2: 120,
+  f3: 99,
+  f4: 118,
+  f5: 96,
+  f6: 97,
+  f7: 98,
+  f8: 100,
+  f9: 101,
+  f10: 109,
+  f11: 103,
+  f12: 111,
 };
 
 export function toAppleScript(stroke: Keystroke): string {
@@ -117,7 +141,7 @@ export function routeHelperLine(
 
 export function isolatedDesktopWarning(desktop: string): string | null {
   if (desktop.toLowerCase() === "default") return null;
-  return `Running on isolated Windows desktop "${desktop}" (not "Default"). Keystrokes and the floating pill will not reach Eaglesoft. Start PerioKey by double-clicking start-periokey.bat on Windows.`;
+  return `Running on isolated Windows desktop "${desktop}" (not "Default"). Keystrokes and the floating pill will not reach the dental software. Start PerioKey by double-clicking start-periokey.bat on Windows.`;
 }
 
 export function statusCommand(status: string): string {

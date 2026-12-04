@@ -1,6 +1,13 @@
 import eaglesoft from "../../profiles/eaglesoft.json" with { type: "json" };
 import generic from "../../profiles/generic.json" with { type: "json" };
-import { profilesFrom, type Keystroke, type Profile } from "../keymap.ts";
+import {
+  TEN_TO_FIFTEEN_STYLES,
+  VERIFIABLE_KEYS,
+  profilesFrom,
+  type Keystroke,
+  type Profile,
+  type VerifiableKey,
+} from "../keymap.ts";
 import { readConfig, type Config } from "../config.ts";
 import {
   typeReplyLog,
@@ -80,13 +87,61 @@ export function settingsFrom(raw: string): Settings {
   };
 }
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const sameValue = (a: unknown, b: unknown): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+// why: the 10 to 15 key list is part of the 10 to 15 setting, so changing it also needs a new check.
+function valueOf(
+  profile: Record<string, unknown>,
+  field: VerifiableKey,
+): unknown {
+  return field === "ten_to_fifteen"
+    ? [profile.ten_to_fifteen, profile.ten_to_fifteen_keys]
+    : profile[field];
+}
+
+// why: a check holds only for the tested value; an edit that changes it is unchecked unless the edit says otherwise.
+function mergeVerified(
+  base: Record<string, unknown>,
+  edit: Record<string, unknown>,
+  merged: Record<string, unknown>,
+): unknown {
+  if (edit.verified !== undefined && !isPlainObject(edit.verified))
+    return edit.verified;
+  const editVerified = (edit.verified ?? {}) as Record<string, unknown>;
+  const verified: Record<string, unknown> = {
+    ...(isPlainObject(base.verified) ? base.verified : {}),
+    ...editVerified,
+  };
+  for (const field of VERIFIABLE_KEYS) {
+    if (typeof editVerified[field] === "boolean") continue;
+    if (!sameValue(valueOf(base, field), valueOf(merged, field)))
+      verified[field] = false;
+  }
+  return verified;
+}
+
 export function profilesWith(edits: ProfileEdits): Map<string, Profile> {
   return profilesFrom(
-    BASE_PROFILES.map((base) => {
-      const name = (base as { name: string }).name;
-      return { ...(base as object), ...edits[name], name };
+    BASE_PROFILES.map((raw) => {
+      const base = raw as Record<string, unknown>;
+      const name = base.name as string;
+      const edit = (edits[name] ?? {}) as Record<string, unknown>;
+      const merged = { ...base, ...edit, name };
+      return { ...merged, verified: mergeVerified(base, edit, merged) };
     }),
   );
+}
+
+// why: "custom" needs a 10 to 15 key list, so it is offered only on a profile that has one.
+export function tenToFifteenChoices(profile: Profile): string[] {
+  const custom =
+    profile.ten_to_fifteen_keys !== undefined ||
+    profile.ten_to_fifteen === "custom";
+  return TEN_TO_FIFTEEN_STYLES.filter((style) => style !== "custom" || custom);
 }
 
 export function profilesSafe(edits: ProfileEdits): Map<string, Profile> {

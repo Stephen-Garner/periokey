@@ -1,7 +1,8 @@
-import type { Profile } from "../keymap.ts";
+import { VERIFIABLE_KEYS, type Profile } from "../keymap.ts";
 import {
   cleanKey,
   loadKeyStatus,
+  profilesSafe,
   profilesWith,
   saveKey,
   saveSettings,
@@ -49,6 +50,26 @@ function edits(form: SettingsForm): Partial<Profile> {
   return out as Partial<Profile>;
 }
 
+// why: the form has no fields for these, so Save keeps them; a check stays only on a value the form left alone.
+function keptFromEdit(
+  previous: Partial<Profile> | undefined,
+  shown: Profile | undefined,
+  fresh: Partial<Profile>,
+): Partial<Profile> {
+  const kept: Partial<Profile> = {};
+  if (previous?.ten_to_fifteen_keys !== undefined)
+    kept.ten_to_fifteen_keys = previous.ten_to_fifteen_keys;
+  const verified = previous?.verified;
+  if (verified === undefined || !shown) return kept;
+  kept.verified = Object.fromEntries(
+    VERIFIABLE_KEYS.filter(
+      (field) =>
+        typeof verified[field] === "boolean" && fresh[field] === shown[field],
+    ).map((field) => [field, verified[field]]),
+  );
+  return kept;
+}
+
 export type SaveDeps = {
   form: SettingsForm;
   settings: Settings;
@@ -77,10 +98,21 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
   env.PERIOKEY_HOTKEY = form.field("hotkey").value.trim() || "F9";
   const profile = form.field("profile").value;
   env.PMS_PROFILE = profile;
+  const fresh = edits(form);
   const next: Settings = {
     env,
     mic: form.field("mic").value,
-    profileEdits: { ...settings.profileEdits, [profile]: edits(form) },
+    profileEdits: {
+      ...settings.profileEdits,
+      [profile]: {
+        ...fresh,
+        ...keptFromEdit(
+          settings.profileEdits[profile],
+          profilesSafe(settings.profileEdits).get(profile),
+          fresh,
+        ),
+      },
+    },
   };
   try {
     profilesWith(next.profileEdits);

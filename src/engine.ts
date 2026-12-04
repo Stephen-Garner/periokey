@@ -5,7 +5,14 @@ import {
   type Surface,
 } from "./parser.ts";
 import { filterWithNano, needsAiFilter } from "./ai-filter.ts";
-import { describeKey, encodeActions, type Profile } from "./keymap.ts";
+import {
+  describeKey,
+  encodeActions,
+  parseProgramMatch,
+  unverifiedKeysForActions,
+  type Profile,
+  type VerifiableKey,
+} from "./keymap.ts";
 import {
   focusProblem,
   stoppedCount,
@@ -98,6 +105,26 @@ function practiceSummary(action: Action): string | null {
   return null;
 }
 
+const KEY_NAMES: Record<VerifiableKey, string> = {
+  window_match: "window name",
+  program_match: "program file name",
+  ten_to_fifteen: "10 to 15 mm key",
+  after_each_depth: "after-each-depth key",
+  bleeding: "bleeding key",
+  undo: "undo key",
+  skip: "skip key",
+  prev_tooth: "previous-tooth key",
+};
+
+// why: names only the profile and key kinds, never words or readings, so it is safe in Live mode.
+export function unverifiedNote(
+  fields: VerifiableKey[],
+  profileLabel: string,
+): string {
+  const names = fields.map((field) => KEY_NAMES[field]).join(", ");
+  return `Not checked in ${profileLabel} yet: ${names}. Live mode will not type it; use Practice mode until someone checks it on-site.`;
+}
+
 export const TYPING_FAILED_NOTE = "Paused: typing failed. Check the chart.";
 
 const SAFE_TYPING_PAUSE =
@@ -152,7 +179,10 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   function targetProgram(): string {
-    return profiles.get(state.profile)?.program_match?.trim() ?? "";
+    // why: a blank or comma-only value names no program, so Live mode stays blocked.
+    return parseProgramMatch(profiles.get(state.profile)?.program_match).join(
+      ",",
+    );
   }
 
   function broadcastState(): void {
@@ -276,7 +306,9 @@ export function createEngine(deps: EngineDeps): Engine {
 
   function pauseForFocus(status: FocusStatus): void {
     console.warn(`[live] focus check failed: ${status}`);
-    stopListening(focusProblem(status, targetWindow()));
+    stopListening(
+      focusProblem(status, targetWindow(), profiles.get(state.profile)?.label),
+    );
   }
 
   function handlePhrase(text: string, timing?: PhraseTiming): void {
@@ -342,23 +374,30 @@ export function createEngine(deps: EngineDeps): Engine {
     const toothJump = result.actions.some(isToothAction);
     if (toothJump && mode === "live") {
       flashRepeat(
-        "Click that tooth in Eaglesoft — voice tooth jumps are Practice-only for now.",
+        `Click that tooth in ${profile.label} — voice tooth jumps are Practice-only for now.`,
       );
       return null;
     }
-    // why: the previous-tooth key is unverified in real Eaglesoft, so live mode refuses it.
     if (
       mode === "live" &&
+      profile.prev_tooth === undefined &&
       result.actions.some((a) => a.type === "prev_tooth")
     ) {
       flashRepeat(
-        "Redo a whole tooth is Practice-only until the previous-tooth key is checked in Eaglesoft.",
+        `Redo a whole tooth is Practice-only until a previous-tooth key is set for ${profile.label}.`,
       );
       return null;
     }
     // why: practice still fills the chart so cadence tests are not blocked; live refuses.
     if (keys === null && mode === "live") {
       flashRepeat("The 10 to 15 mm key is not set for this profile yet.");
+      return null;
+    }
+    // why: a key nobody has checked in the real software could mark the wrong site, so live refuses the whole phrase.
+    const unverified =
+      mode === "live" ? unverifiedKeysForActions(result.actions, profile) : [];
+    if (unverified.length > 0) {
+      flashRepeat(unverifiedNote(unverified, profile.label));
       return null;
     }
     return async () => {
