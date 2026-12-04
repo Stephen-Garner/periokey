@@ -75,3 +75,4 @@ Round 3 (2026-12-04): reviewed 665840e, approve, 0 findings (Astra receipt 006-1
 
 Task 2 (`006-2`, PR #70):
 Round 1 (2026-12-04): reviewed b0a88ff, changes needed, 4 important (Astra receipt 006-2-65723c8a.json) and 0 important, 3 nit (Neon High approve).
+Round 2 (2026-12-04): reviewed 8743bbc, changes needed, 1 important, 1 nit (Astra receipt 006-2-b1895ea8.json; R1.1-R1.4 and weakening accepted) and 0 important, 1 nit (Neon High approve).
