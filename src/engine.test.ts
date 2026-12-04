@@ -1255,3 +1255,20 @@ test("macOS: Live mode is refused before any speech connects, and Practice still
     engine.close();
   }
 });
+
+test("desktop: a hello from the Settings window gets the current state", () => {
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig({}),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => null,
+  });
+  try {
+    sent.length = 0;
+    engine.handle({ type: "hello" });
+    assert.equal(sent.filter((m) => m.type === "state").length, 1);
+  } finally {
+    engine.close();
+  }
+});

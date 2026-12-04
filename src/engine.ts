@@ -33,6 +33,9 @@ export type EngineDeps = {
   emit(message: EngineMessage): void;
   openAiConnect?: OpenAiConnect;
   filter?: typeof filterWithNano;
+  // why: set by the desktop app, whose mic and window setting live in Settings, not a browser tab or .env.
+  micBlockedNote?: string;
+  noTargetNote?: string;
   // why: set by the desktop app, whose typing also checks the program that owns the window.
   noProgramNote?: string;
 };
@@ -208,7 +211,8 @@ export function createEngine(deps: EngineDeps): Engine {
       );
     if (state.mode === "live" && !targetWindow()) {
       return stopListening(
-        "Set TARGET_WINDOW in .env (for example Notepad) to use live mode with this profile.",
+        deps.noTargetNote ??
+          "Set TARGET_WINDOW in .env (for example Notepad) to use live mode with this profile.",
       );
     }
     // why: live typing waits until the office has checked which program owns the chart window.
@@ -445,7 +449,8 @@ export function createEngine(deps: EngineDeps): Engine {
     if (message.type === "clear") recentPhrases = [];
     if (message.type === "micBlocked" && state.listening)
       stopListening(
-        "Click Start listening once in this tab to allow microphone access.",
+        deps.micBlockedNote ??
+          "Click Start listening once in this tab to allow microphone access.",
       );
     if (
       message.type === "simulate" &&
@@ -468,6 +473,8 @@ export function createEngine(deps: EngineDeps): Engine {
       (message.mode === "practice" || message.mode === "live")
     )
       setMode(message.mode);
+    // why: the desktop Settings window asks for the current state when it opens.
+    if (message.type === "hello") broadcastState();
   }
 
   if (state.mode === "live") setMode("live");
