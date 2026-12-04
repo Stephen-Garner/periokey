@@ -81,3 +81,12 @@ Handoff:
 - Checks: `node scripts/merge-pr.mjs --check --fast` all 12 pass; 11 single test files 274 pass, 0 fail; `pnpm run build:desktop` builds.
 
 Handoff: files `src/chart.ts` + test, `src/desktop/mic-sync.ts` + test, `src/desktop/save-form.ts` + test, `src/desktop/settings.ts`, `src/desktop/baa-guidance.ts`, `src/page-modules.ts` + test, `public/app.js`, weakenings and findings files, plan Decision log. Trap: `src/desktop/mic-sync.ts` now runs in the browser page too, so it may import types only. Proposal for the head agent: add `src/page-modules.ts` and `src/desktop/baa-guidance.ts` to the plan `code:` list. Setup: `pnpm install`.
+
+## 2026-12-04 builder: Task 2 Round 2 fixes (R2.1, R2.2)
+
+- R2.1 done (`010884f`): `recover()` in `src/desktop/mic-sync.ts` closes and clears the ended mic before it reopens, so `deviceChange` during recovery sees no mic and does not start a second open. New test "page: a failed recovery overlapped by a failed device change still stops listening" in `src/desktop/mic-sync.test.ts`: recovery's USB open and the system default both fail, and the page gets `blocked` with no mic left. With the fix removed: 1 fail, 20 pass; restored: 21 pass.
+- R2.2 done (`010884f`): `reloaded()` in `src/desktop/settings.ts` calls `showMics(micView(null, settings.mic))` before `listMics()`. No `seed()` helper added, so no new save-form test; not unit tested (no DOM harness).
+- Verify recipe: practice server on PORT 4327, `/` 200 and `/mic-sync.js` 200 with the new code; server stopped by PID. `pnpm run build:desktop` builds. Page and Settings not opened in a browser (logic covered by the unit test).
+- Checks: `node scripts/merge-pr.mjs --check --fast` all 12 pass; single files: mic-sync 21/21, save-form 38/38, reload 5/5, settings-actions 8/8, page-modules 2/2. `test-changes.mjs` flagged no new weakening.
+
+Handoff: files `src/desktop/mic-sync.ts` + test, `src/desktop/settings.ts`, findings file, plan Decision log. Branch merged `origin/main` (receipt `008-2-f6f6372c.json` present). Nothing left for R2. Setup: `pnpm install`.

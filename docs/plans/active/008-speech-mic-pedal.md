@@ -68,6 +68,7 @@ Keep voice charting running across transient OpenAI or Deepgram drops, USB mic h
 - Task 2 (builder): `Chart.cursor` counts steps along `Chart.path`; a 32-tooth chart walks the full-mouth order, the 16-tooth one plain order.
 - Task 2 (builder): the page loads `src/chart.ts` and `src/hotkey.ts` with types stripped (`src/page-modules.ts`, `server.ts`), so there is no JS copy.
 - Task 2 (builder): drill scores the sites behind the cursor; a site is right only if depth and bleed both match.
+- Task 2 (builder, R2 fix): `recover` drops the ended mic before reopening, so a device change during recovery sees no mic and stays out.
 - Task 2 (builder): Save refuses a bad hotkey before any key or setting is written; a form without a mode control keeps the saved mode.
 - Task 2 (builder): with mic ids hidden, a saved mic shows "Saved microphone" and no unplugged hint.
 - Task 2 (builder, R1 fix): the drill line asks only for the sites still empty in its group.

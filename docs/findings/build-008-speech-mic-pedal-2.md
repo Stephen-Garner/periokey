@@ -6,3 +6,5 @@
 - R1.4 Important: fixed: Save refreshes the mic list, and createMicList numbers its reads and reads the saved mic when the reply arrives; two new save-form.test.ts tests (newest list wins, hint gone after a new mic) fail without it.
 - R1.5 Nit: fixed: LIVE_LOCK now says "check the box above", matching the guide shown below the BAA checkbox.
 - R1.6 Nit: fixed: hotkey capture now ends on window blur or a click anywhere but the capture button, removing its keydown listener.
+- R2.1 Important: fixed: recover() now closes and clears the ended mic first, so an overlapping devicechange skips its open and recovery reaches micBlocked; a new mic-sync.test.ts test fails without the fix.
+- R2.2 Nit: fixed: reloaded() re-seeds #mic with micView(null, settings.mic) before listMics(), so a Save before the list loads keeps the recovered saved mic. No unit test (settings.ts has no DOM harness).
