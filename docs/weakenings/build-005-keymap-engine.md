@@ -1,0 +1,1 @@
+- src/keymap.test.ts: no test is skipped; `skip: "f5",` sets the profile's skip-command key to F5 inside a new test, and the only other added line is new names in the import list; every existing test and assertion is unchanged.
