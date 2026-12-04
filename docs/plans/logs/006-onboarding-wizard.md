@@ -61,3 +61,32 @@ Handoff:
 - Files: `docs/findings/build-006-uipi-and-baa-gate.md` only (plus this note).
 - Trap: `build/006-uipi-and-baa-gate` was checked out in another idle worktree (`t3-49059d18...`), and the commit hook only accepts changes to the plan log from that branch name. This run checked it out with `--ignore-other-worktrees`, then fast-forwarded the other worktree to match.
 - Left: Task 2.
+
+## 2026-12-04 builder: Task 2, onboarding wizard, 60-second key tester, and BAA UI in Settings
+
+Done:
+
+- `src/desktop/onboarding.ts`: `parseForegroundReport` (drops a program name with `/`, `\`, control characters, or over 260 characters; no window or no Windows support clears every program fact), `detectForeground`, `describeForeground` (explicit Windows admin warning when `uipiStatus` is `blocked`), `KEY_TEST_STEPS`, `buildKeyTestPlan`, `runKeyTest` (refuses before `test_send_keys` without a window filter and a program filter, INV-4), `keyTestSignature`, `targetSignature`, `formProfile`, `withVerifiedFlag`, `countdown`, and a re-export of `updateBaaAckEnv`. Tests: 14 in `src/desktop/onboarding.test.ts`, including `INV-3: a program name that is a path ...`, `INV-4: a key test with no window or program filter types nothing`, `INV-7: the BAA checkbox changes only the chosen service`, and three `withVerifiedFlag` tests (hidden fields and other checks kept, a changed key loses its check, unmark and window+program mark).
+- `src/config.ts`: `updateBaaAckEnv` (drops junk tokens, never touches the other service).
+- `src/desktop/save-form.ts`: optional `baaAck`, exported `formEdits`, `keptFromEdit`, `onFormFields`. Test: `INV-7: Save writes the BAA checkbox for the chosen service only` in `src/desktop/save-form.test.ts`.
+- `desktop/settings.html`, `desktop/style.css`, `src/desktop/settings.ts`: BAA checkbox and badge in the Mode pane (label follows the dropdown); "Office setup & 60-second key tester" pane with detect (3 s countdown, cancel, newest press wins), "use detected program", "mark window & program verified", and six tester rows (live preview, badge, send test with 3 s countdown and cancel, mark verified and unmark through `settingsState.exclusive`, then `settings-changed` to the pill).
+
+Decisions (detail for the Decision log line):
+
+- Mark verified saves only after a passing test in this Settings session for the exact same keys, window filter, and program filter. The window and program mark shows only after a detect with both matches, UIPI not `blocked`, and unchanged filters. Unmark needs no test.
+- A mark or unmark saves the validated key fields on the form with the check (same rules as Save), but not the speech service, hotkey, mic, or typed API keys; it refreshes only the key fields, so a typed key is not wiped.
+- The BAA checkbox shows the saved state for the service in the dropdown; switching the dropdown resets it to that service's saved state. Save writes only the chosen service.
+- Key tests use the profile's `inter_key_delay_ms`. Tester badges show what Save would produce; the older field badges keep showing the saved state.
+
+What the runs showed:
+
+- `node --test src/config.test.ts src/engine.test.ts src/desktop/host.test.ts src/desktop/save-form.test.ts src/desktop/onboarding.test.ts src/desktop/settings-state.test.ts`: 150 pass. `cargo test` (macOS): 45 pass. `pnpm run build:desktop` built. `node scripts/merge-pr.mjs --check --fast`: all checks passed.
+- Settings page in headless Chromium with a fake Tauri backend: no page errors; a blocked report shows the admin warning and hides the mark button; with no program filter the test refuses and sends nothing; Mark verified before a passing test refuses; after a passing undo test, Mark verified saved `verified.undo: true` with the form keys, Unmark saved `false`; cancel during the countdown sent nothing; ticking the BAA box and Save wrote `PERIOKEY_BAA_ACK=deepgram` and the badge turned to allowed.
+- Verify recipe (practice page, port 4326, over the WebSocket): "three two bleeding" sent 3 2 B, "twelve" sent 1 2, "back" sent ⌫, no server error.
+- Not run: full `pnpm test` (merge runs it), Windows CI (runs on the PR), real Eaglesoft (on-site only).
+
+Handoff:
+
+- Files: `src/desktop/onboarding.ts` (new logic), `src/desktop/onboarding.test.ts`, `src/config.ts` (`updateBaaAckEnv`), `src/desktop/save-form.ts` and its test (BAA on Save, shared helpers), `src/desktop/settings.ts`, `desktop/settings.html`, `desktop/style.css` (UI).
+- Left: none for Task 2. The plan file sits at 12269 of 12288 bytes, so the head agent has almost no room for review lines; move older notes out first.
+- Proposed `docs/verify.md` section (head agent): "Settings page with a fake backend": copy `desktop/` to a temp folder, add a `window.__TAURI__` stub before `js/settings.js`, serve it on a fixture port, and drive detect, test, mark, and BAA Save.

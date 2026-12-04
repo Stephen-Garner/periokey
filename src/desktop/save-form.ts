@@ -1,3 +1,4 @@
+import { updateBaaAckEnv } from "../config.ts";
 import { VERIFIABLE_KEYS, type Profile } from "../keymap.ts";
 import {
   cleanKey,
@@ -19,6 +20,8 @@ export type FieldId =
 export type SettingsForm = {
   field(id: FieldId): Field;
   keyFields(): { value: string; dataset: { key?: string } }[];
+  // why: the HIPAA BAA checkbox speaks for the chosen service only (INV-7).
+  baaAck?: () => boolean;
 };
 
 export const UNKNOWN_KEYS: KeyStatus = { openai: false, deepgram: false };
@@ -40,7 +43,7 @@ export function showKeyStatus(
   }
 }
 
-function edits(form: SettingsForm): Partial<Profile> {
+export function formEdits(form: SettingsForm): Partial<Profile> {
   const out: Record<string, string | number> = {};
   for (const field of form.keyFields()) {
     const name = field.dataset.key ?? "";
@@ -65,7 +68,7 @@ const passes = (candidate: ProfileEdits): boolean => {
 
 // why: Save keeps saved values the form cannot show; a check stays only if the saved value it covers, with its companion fields, is unchanged.
 // why: a hidden value the form cannot fix is dropped when invalid, so Save falls back to the shipped default instead of failing forever.
-function keptFromEdit(
+export function keptFromEdit(
   profile: string,
   previous: Partial<Profile> | undefined,
   fresh: Partial<Profile>,
@@ -102,6 +105,9 @@ function keptFromEdit(
   return kept as Partial<Profile>;
 }
 
+export const onFormFields = (form: SettingsForm): Set<string> =>
+  new Set(form.keyFields().map((field) => field.dataset.key ?? ""));
+
 export type SaveDeps = {
   form: SettingsForm;
   settings: Settings;
@@ -115,6 +121,15 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
   const { form, settings, invoke } = deps;
   const env = { ...settings.env };
   env.STT_PROVIDER = form.field("provider").value;
+  if (
+    form.baaAck &&
+    (env.STT_PROVIDER === "deepgram" || env.STT_PROVIDER === "openai")
+  )
+    env.PERIOKEY_BAA_ACK = updateBaaAckEnv(
+      env.PERIOKEY_BAA_ACK,
+      env.STT_PROVIDER,
+      form.baaAck(),
+    );
   const typedKeys: [KeyFieldId, KeyName, string][] = [];
   for (const [id, name] of [
     ["openaiKey", "OPENAI_API_KEY"],
@@ -130,7 +145,7 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
   env.PERIOKEY_HOTKEY = form.field("hotkey").value.trim() || "F9";
   const profile = form.field("profile").value;
   env.PMS_PROFILE = profile;
-  const fresh = edits(form);
+  const fresh = formEdits(form);
   const next: Settings = {
     env,
     mic: form.field("mic").value,
@@ -142,7 +157,7 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
           profile,
           settings.profileEdits[profile],
           fresh,
-          new Set(form.keyFields().map((field) => field.dataset.key ?? "")),
+          onFormFields(form),
         ),
       },
     },

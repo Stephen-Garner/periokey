@@ -1,0 +1,344 @@
+import {
+  describeKey,
+  encodeActions,
+  parseProgramMatch,
+  type Keystroke,
+  type Profile,
+  type VerifiableKey,
+} from "../keymap.ts";
+import type { Action } from "../parser.ts";
+import { profilesWith, type Invoke, type Settings } from "./host.ts";
+import { keptFromEdit } from "./save-form.ts";
+
+export { updateBaaAckEnv } from "../config.ts";
+
+export type ElevationState =
+  "standard" | "elevated" | "access_denied" | "unknown";
+export type UipiStatus = "ok" | "blocked" | "unknown";
+
+// why: only the program's file name and yes/no answers cross over; a window title or folder path can hold a patient name (INV-3).
+export type ForegroundReport = {
+  supported: boolean;
+  hasWindow: boolean;
+  programName: string | null;
+  titleMatches: boolean;
+  programMatches: boolean;
+  selfElevated: boolean | null;
+  targetElevation: ElevationState;
+  uipiStatus: UipiStatus;
+};
+
+const ELEVATIONS: readonly ElevationState[] = [
+  "standard",
+  "elevated",
+  "access_denied",
+  "unknown",
+];
+const UIPI: readonly UipiStatus[] = ["ok", "blocked", "unknown"];
+
+const oneOf = <T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  fallback: T,
+): T => (allowed.includes(value as T) ? (value as T) : fallback);
+
+// why: a name with a slash or backslash is a path, which can show a user or patient folder; a control character can hide one.
+function safeProgramName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  if (!name || name.length > 260) return null;
+  if (/[/\\]/.test(name)) return null;
+  if ([...name].some((ch) => ch.charCodeAt(0) <= 0x1f || ch === "\u007f"))
+    return null;
+  return name;
+}
+
+export function parseForegroundReport(raw: unknown): ForegroundReport {
+  const r = (typeof raw === "object" && raw !== null ? raw : {}) as Record<
+    string,
+    unknown
+  >;
+  const supported = r.supported === true;
+  const hasWindow = supported && r.hasWindow === true;
+  return {
+    supported,
+    hasWindow,
+    programName: hasWindow ? safeProgramName(r.programName) : null,
+    titleMatches: hasWindow && r.titleMatches === true,
+    programMatches: hasWindow && r.programMatches === true,
+    selfElevated: typeof r.selfElevated === "boolean" ? r.selfElevated : null,
+    targetElevation: hasWindow
+      ? oneOf(r.targetElevation, ELEVATIONS, "unknown")
+      : "unknown",
+    uipiStatus: hasWindow ? oneOf(r.uipiStatus, UIPI, "unknown") : "unknown",
+  };
+}
+
+export async function detectForeground(
+  windowMatch: string,
+  programMatch: string,
+  invoke: Invoke,
+): Promise<ForegroundReport> {
+  return parseForegroundReport(
+    await invoke<unknown>("detect_foreground", { windowMatch, programMatch }),
+  );
+}
+
+export const UIPI_WARNING =
+  "Windows blocks PerioKey from typing into this program, because the program runs as administrator and PerioKey does not. Start both the same way (both normal is best), then try again.";
+
+export function describeForeground(
+  report: ForegroundReport,
+  profileLabel: string,
+): string {
+  if (!report.supported)
+    return "Window detection needs Windows. Practice mode works here.";
+  if (!report.hasWindow)
+    return `No window was in front. Click the ${profileLabel} window during the countdown, then try again.`;
+  const program = report.programName ?? "a program PerioKey could not name";
+  const lines = [
+    `In front: ${program}.`,
+    report.titleMatches
+      ? "The window title matches the filter."
+      : "The window title does not match the filter.",
+    report.programMatches
+      ? "The program file name matches."
+      : "The program file name does not match.",
+  ];
+  if (report.uipiStatus === "blocked") lines.push(UIPI_WARNING);
+  else if (report.uipiStatus === "unknown")
+    lines.push(
+      "PerioKey could not tell whether Windows lets it type into this program.",
+    );
+  return lines.join(" ");
+}
+
+export type KeyTestStepId =
+  "digits" | "ten_to_fifteen" | "bleeding" | "undo" | "skip" | "prev_tooth";
+
+export type KeyTestStep = {
+  id: KeyTestStepId;
+  field: VerifiableKey;
+  label: string;
+  actions: Action[];
+};
+
+const depth = (value: number): Action => ({ type: "depth", value });
+
+export const KEY_TEST_STEPS: readonly KeyTestStep[] = [
+  {
+    id: "digits",
+    field: "after_each_depth",
+    label: "depths 3 2 3, with the key after each depth",
+    actions: [depth(3), depth(2), depth(3)],
+  },
+  {
+    id: "ten_to_fifteen",
+    field: "ten_to_fifteen",
+    label: "a 12 mm depth",
+    actions: [depth(12)],
+  },
+  {
+    id: "bleeding",
+    field: "bleeding",
+    label: "bleeding",
+    actions: [{ type: "bleeding" }],
+  },
+  { id: "undo", field: "undo", label: "undo", actions: [{ type: "back" }] },
+  { id: "skip", field: "skip", label: "skip", actions: [{ type: "skip" }] },
+  {
+    id: "prev_tooth",
+    field: "prev_tooth",
+    label: "previous tooth",
+    actions: [{ type: "prev_tooth" }],
+  },
+];
+
+export const KEY_TEST_MAX = 8;
+
+export type KeyTestPlan =
+  | { ok: true; keys: Keystroke[]; preview: string }
+  | { ok: false; error: string };
+
+export function keyTestStep(stepId: KeyTestStepId): KeyTestStep {
+  const step = KEY_TEST_STEPS.find((s) => s.id === stepId);
+  if (!step) throw new Error(`unknown key test ${stepId}`);
+  return step;
+}
+
+export function buildKeyTestPlan(
+  stepId: KeyTestStepId,
+  profile: Profile,
+): KeyTestPlan {
+  const step = keyTestStep(stepId);
+  const keys = encodeActions(step.actions, profile);
+  if (!keys || keys.length === 0)
+    return {
+      ok: false,
+      error: `No key is set for ${step.label} in ${profile.label}. Set one above first.`,
+    };
+  if (keys.length > KEY_TEST_MAX)
+    return {
+      ok: false,
+      error: `The test for ${step.label} would send ${keys.length} keys; a test sends at most ${KEY_TEST_MAX}.`,
+    };
+  return { ok: true, keys, preview: keys.map(describeKey).join(" ") };
+}
+
+// why: a check holds only for the exact keys sent into the exact window and program, so marking compares against this.
+export function keyTestSignature(
+  stepId: KeyTestStepId,
+  profile: Profile,
+): string | null {
+  const plan = buildKeyTestPlan(stepId, profile);
+  if (!plan.ok) return null;
+  return JSON.stringify([
+    stepId,
+    plan.keys,
+    profile.window_match.trim(),
+    parseProgramMatch(profile.program_match),
+  ]);
+}
+
+export function targetSignature(profile: Profile): string {
+  return JSON.stringify([
+    profile.window_match.trim(),
+    parseProgramMatch(profile.program_match),
+  ]);
+}
+
+export type KeyTestResult = { ok: boolean; note: string };
+
+function testReplyNote(reply: string, total: number, label: string): string {
+  const lost = /^LOST_FOCUS (\d+)$/.exec(reply);
+  if (lost)
+    return `Stopped after ${lost[1]} of ${total} keys: the ${label} window was not in front. Click it during the countdown, then try again.`;
+  const stopped = /^STOPPED (\d+)$/.exec(reply);
+  if (stopped) return `Stopped after ${stopped[1]} of ${total} keys.`;
+  return `The test did not type (${reply.replace(/^ERR /, "")}).`;
+}
+
+// why: a test types into whatever is in front, so it must name the dental window and program first, like Live mode (INV-4).
+export async function runKeyTest(
+  stepId: KeyTestStepId,
+  profile: Profile,
+  invoke: Invoke,
+): Promise<KeyTestResult> {
+  const windowMatch = profile.window_match.trim();
+  const programs = parseProgramMatch(profile.program_match);
+  if (!windowMatch || programs.length === 0)
+    return {
+      ok: false,
+      note: "Set the window title and the program file name first, so the test types only into the dental software.",
+    };
+  const plan = buildKeyTestPlan(stepId, profile);
+  if (!plan.ok) return { ok: false, note: plan.error };
+  let reply: string;
+  try {
+    reply = await invoke<string>("test_send_keys", {
+      keys: plan.keys,
+      delayMs: profile.inter_key_delay_ms,
+      windowMatch,
+      programMatch: programs.join(","),
+    });
+  } catch {
+    return { ok: false, note: "Could not run the test. Try again." };
+  }
+  if (reply === "OK")
+    return {
+      ok: true,
+      note: `Sent ${plan.preview}. If the chart shows it right, press Mark verified.`,
+    };
+  return {
+    ok: false,
+    note: testReplyNote(String(reply), plan.keys.length, profile.label),
+  };
+}
+
+function mergedEdit(
+  settings: Settings,
+  profileName: string,
+  formEdits: Partial<Profile>,
+  onForm: Set<string>,
+): Record<string, unknown> {
+  return {
+    ...formEdits,
+    ...keptFromEdit(
+      profileName,
+      settings.profileEdits[profileName],
+      formEdits,
+      onForm,
+    ),
+  };
+}
+
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : "Those keys are not valid.";
+
+// why: the tester must use what the form shows now, the same values a Mark verified would save.
+export function formProfile(
+  settings: Settings,
+  profileName: string,
+  formEdits: Partial<Profile>,
+  onForm: Set<string>,
+): Profile | string {
+  try {
+    const profile = profilesWith({
+      ...settings.profileEdits,
+      [profileName]: mergedEdit(settings, profileName, formEdits, onForm),
+    }).get(profileName);
+    return profile ?? `No profile named ${profileName}.`;
+  } catch (error) {
+    return errorText(error);
+  }
+}
+
+// why: marking saves the checked values with their check, keeping hidden fields and other checks just as Save does.
+export function withVerifiedFlag(
+  settings: Settings,
+  profileName: string,
+  formEdits: Partial<Profile>,
+  onForm: Set<string>,
+  field: VerifiableKey | VerifiableKey[],
+  verified: boolean,
+): Settings | string {
+  const edit = mergedEdit(settings, profileName, formEdits, onForm);
+  const old = edit.verified;
+  const checks: Record<string, unknown> =
+    typeof old === "object" && old !== null && !Array.isArray(old)
+      ? { ...(old as Record<string, unknown>) }
+      : {};
+  for (const name of Array.isArray(field) ? field : [field])
+    checks[name] = verified;
+  const next: Settings = {
+    ...settings,
+    profileEdits: {
+      ...settings.profileEdits,
+      [profileName]: { ...edit, verified: checks } as Partial<Profile>,
+    },
+  };
+  try {
+    profilesWith(next.profileEdits);
+  } catch (error) {
+    return errorText(error);
+  }
+  return next;
+}
+
+export type Wait = (ms: number) => Promise<void>;
+const realWait: Wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// why: the person needs time to click the dental window; Cancel must stop before anything is read or typed.
+export async function countdown(
+  seconds: number,
+  tick: (left: number) => void,
+  cancelled: () => boolean,
+  wait: Wait = realWait,
+): Promise<boolean> {
+  for (let left = seconds; left > 0; left -= 1) {
+    if (cancelled()) return false;
+    tick(left);
+    await wait(1000);
+  }
+  return !cancelled();
+}
