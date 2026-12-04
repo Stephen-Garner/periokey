@@ -105,6 +105,7 @@ test("live: an AI correction types Backspace then the new depth into the dental 
     config: readConfig({
       OPENAI_API_KEY: "k",
       PERIOKEY_MODE: "live",
+      PERIOKEY_BAA_ACK: "openai",
       TARGET_WINDOW: "Perio Exam",
     }),
     profiles: eaglesoftWith({ verified: { undo: true } }),
@@ -188,6 +189,7 @@ test("live: a whole-tooth redo is refused with a buzz and types nothing", async 
     config: readConfig({
       OPENAI_API_KEY: "k",
       PERIOKEY_MODE: "live",
+      PERIOKEY_BAA_ACK: "openai",
       TARGET_WINDOW: "Perio Exam",
     }),
     profiles,
@@ -233,6 +235,7 @@ test("live: Stop pressed during the focus check means nothing is typed", async (
     config: readConfig({
       OPENAI_API_KEY: "k",
       PERIOKEY_MODE: "live",
+      PERIOKEY_BAA_ACK: "openai",
       TARGET_WINDOW: "Perio Exam",
       AI_FILTER: "off",
     }),
@@ -300,6 +303,7 @@ test("desktop live: the program file name goes with every focus check and typed 
     config: readConfig({
       OPENAI_API_KEY: "k",
       PERIOKEY_MODE: "live",
+      PERIOKEY_BAA_ACK: "openai",
       TARGET_WINDOW: "Perio Exam",
       AI_FILTER: "off",
     }),
@@ -337,6 +341,7 @@ test("live: Stop while keys are being typed tells the typer to stop", async () =
     config: readConfig({
       OPENAI_API_KEY: "k",
       PERIOKEY_MODE: "live",
+      PERIOKEY_BAA_ACK: "openai",
       TARGET_WINDOW: "Perio Exam",
       AI_FILTER: "off",
     }),
@@ -372,6 +377,7 @@ for (const jump of [
       config: readConfig({
         OPENAI_API_KEY: "k",
         PERIOKEY_MODE: "live",
+        PERIOKEY_BAA_ACK: "openai",
         TARGET_WINDOW: "Perio Exam",
       }),
       profiles,
@@ -416,6 +422,7 @@ test("live: a clean single depth types it with fixed rules and never calls the A
     config: readConfig({
       OPENAI_API_KEY: "k",
       PERIOKEY_MODE: "live",
+      PERIOKEY_BAA_ACK: "openai",
       TARGET_WINDOW: "Perio Exam",
     }),
     profiles,
@@ -455,6 +462,7 @@ for (const sent of [0, 2]) {
       config: readConfig({
         OPENAI_API_KEY: "k",
         PERIOKEY_MODE: "live",
+        PERIOKEY_BAA_ACK: "openai",
         TARGET_WINDOW: "Perio Exam",
         AI_FILTER: "off",
       }),
@@ -539,6 +547,7 @@ for (const [chosen, otherKey, name] of [
 const LIVE = {
   OPENAI_API_KEY: "k",
   PERIOKEY_MODE: "live",
+  PERIOKEY_BAA_ACK: "openai",
   TARGET_WINDOW: "Perio Exam",
   AI_FILTER: "off",
 };
@@ -1668,4 +1677,138 @@ test("server live: the checked program in front lets the same phrase through", a
   assert.equal(fake.commands.includes("K"), true);
   assert.deepEqual(run.typed, [[{ key: "3", mods: [] }]]);
   assert.equal(run.note.includes("not focused"), false);
+});
+
+// INV-7: real patient audio goes to a speech service only after the office confirms a signed BAA with that service.
+for (const [label, ack] of [
+  ["no BAA confirmed", ""],
+  ["a BAA confirmed only for the other service", "deepgram"],
+  ["a vague yes instead of a service name", "true, yes, all"],
+] as const) {
+  test(`INV-7 live: ${label} blocks Start before any speech connection opens`, async () => {
+    const sent: EngineMessage[] = [];
+    const connections: string[] = [];
+    const realSocket = globalThis.WebSocket;
+    Reflect.set(globalThis, "WebSocket", function FakeSocket(url: string) {
+      connections.push(url);
+      throw new Error("no socket in tests");
+    });
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, PERIOKEY_BAA_ACK: ack }),
+      profiles,
+      emit: (message) => sent.push(message),
+      makeInjector: () => fakeInjector([]),
+      openAiConnect: (url) => {
+        connections.push(url);
+        throw new Error("no socket in tests");
+      },
+    });
+    try {
+      engine.toggle();
+      await wait(20);
+      assert.equal(engine.isListening(), false);
+      assert.deepEqual(connections, []);
+      const last = lastState(sent);
+      assert.equal(last?.baaAcknowledged, false);
+      assert.equal(last?.connecting, false);
+      assert.match(String(last?.note), /HIPAA BAA with OpenAI/);
+    } finally {
+      engine.close();
+      Reflect.set(globalThis, "WebSocket", realSocket);
+    }
+  });
+}
+
+test("INV-7 desktop live: the desktop BAA note replaces the .env hint", () => {
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, PERIOKEY_BAA_ACK: "" }),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => fakeInjector([]),
+    noBaaNote: "confirm the BAA in Settings",
+  });
+  try {
+    engine.toggle();
+    assert.equal(engine.isListening(), false);
+    assert.equal(lastState(sent)?.note, "confirm the BAA in Settings");
+  } finally {
+    engine.close();
+  }
+});
+
+test("INV-7 live: a BAA confirmed for the chosen service opens the speech connection", async () => {
+  const sent: EngineMessage[] = [];
+  const connections: string[] = [];
+  const speech = fakeSpeech();
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, PERIOKEY_BAA_ACK: " OpenAI " }),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => fakeInjector([]),
+    openAiConnect: (url, key) => {
+      connections.push(url);
+      return speech.connect(url, key);
+    },
+  });
+  try {
+    engine.toggle();
+    assert.equal(engine.isListening(), true);
+    assert.equal(connections.length, 1);
+    assert.equal(lastState(sent)?.baaAcknowledged, true);
+  } finally {
+    engine.close();
+  }
+});
+
+test("INV-7 practice: no BAA is needed, so Practice mode still listens", async () => {
+  const connections: string[] = [];
+  const speech = fakeSpeech();
+  const engine = createEngine({
+    config: readConfig({ OPENAI_API_KEY: "k", AI_FILTER: "off" }),
+    profiles,
+    emit() {},
+    makeInjector: () => null,
+    openAiConnect: (url, key) => {
+      connections.push(url);
+      return speech.connect(url, key);
+    },
+  });
+  try {
+    engine.toggle();
+    assert.equal(engine.isListening(), true);
+    assert.equal(connections.length, 1);
+  } finally {
+    engine.close();
+  }
+});
+
+test("INV-7 live: switching from Practice to Live without a BAA closes the open speech connection on the next Start", async () => {
+  const connections: string[] = [];
+  const speech = fakeSpeech();
+  const engine = createEngine({
+    config: readConfig({
+      OPENAI_API_KEY: "k",
+      AI_FILTER: "off",
+      TARGET_WINDOW: "Perio Exam",
+    }),
+    profiles,
+    emit() {},
+    makeInjector: () => fakeInjector([]),
+    openAiConnect: (url, key) => {
+      connections.push(url);
+      return speech.connect(url, key);
+    },
+  });
+  try {
+    engine.toggle();
+    assert.equal(connections.length, 1);
+    engine.handle({ type: "mode", mode: "live" });
+    assert.equal(engine.isListening(), false);
+    engine.toggle();
+    assert.equal(engine.isListening(), false);
+    assert.equal(connections.length, 1);
+  } finally {
+    engine.close();
+  }
 });

@@ -1,13 +1,21 @@
 #[cfg(target_os = "windows")]
 mod win {
-    use super::{named_vk, target_matches, type_each, STOPPED_UP_TO};
+    use super::{
+        build_foreground_report, elevation_from, named_vk, target_matches, title_fits, type_each,
+        ElevationState, ForegroundReport, STOPPED_UP_TO,
+    };
     use crate::Key;
     use std::sync::atomic::Ordering;
     use std::{thread, time::Duration};
-    use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
+    };
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION,
+        GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
+        PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, MapVirtualKeyW, SendInput, VkKeyScanW, INPUT, INPUT_0, INPUT_KEYBOARD,
@@ -24,13 +32,14 @@ mod win {
     };
 
     // why: titles hold patient names; they are compared here and never returned or logged.
-    fn title_has(hwnd: HWND, needle: &str) -> bool {
+    fn title_has(hwnd: HWND, window_match: &str) -> bool {
         let mut buf = [0u16; 512];
         let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
         len > 0
-            && String::from_utf16_lossy(&buf[..len as usize])
-                .to_lowercase()
-                .contains(needle)
+            && title_fits(
+                &String::from_utf16_lossy(&buf[..len as usize]),
+                window_match,
+            )
     }
 
     // why: the path of the program file holds no patient data; it is compared, never returned.
@@ -44,25 +53,111 @@ mod win {
         if process.is_null() {
             return None;
         }
+        let path = image_path(process);
+        unsafe { CloseHandle(process) };
+        path
+    }
+
+    fn image_path(process: HANDLE) -> Option<String> {
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
         let ok = unsafe {
             QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len)
         };
-        unsafe { CloseHandle(process) };
         (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
     }
 
-    fn matches(front: HWND, needle: &str, program: &str) -> bool {
+    // why: Windows blocks keystrokes from a standard program into an admin one (UIPI), so the
+    // office must learn before Live mode whether either side runs as admin. Err holds the
+    // Windows error code so a refused token can be told apart from other failures.
+    fn token_elevated(process: HANDLE) -> Result<bool, u32> {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut len = 0u32;
+        let ok = unsafe {
+            GetTokenInformation(
+                token,
+                TokenElevation,
+                &mut elevation as *mut TOKEN_ELEVATION as *mut core::ffi::c_void,
+                size_of::<TOKEN_ELEVATION>() as u32,
+                &mut len,
+            )
+        };
+        let error = if ok == 0 {
+            unsafe { GetLastError() }
+        } else {
+            0
+        };
+        unsafe { CloseHandle(token) };
+        if ok == 0 {
+            Err(error)
+        } else {
+            Ok(elevation.TokenIsElevated != 0)
+        }
+    }
+
+    // why: GetCurrentProcess returns a stand-in handle that must not be closed.
+    pub fn self_is_elevated() -> Option<bool> {
+        token_elevated(unsafe { GetCurrentProcess() }).ok()
+    }
+
+    // why: the full path stays here; only its file name leaves, through build_foreground_report.
+    fn inspect_process(hwnd: HWND) -> (Option<String>, ElevationState) {
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid == 0 {
+            return (None, ElevationState::Unknown);
+        }
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if process.is_null() {
+            return (None, elevation_from(Err(unsafe { GetLastError() })));
+        }
+        let path = image_path(process);
+        let elevation = elevation_from(token_elevated(process));
+        unsafe { CloseHandle(process) };
+        (path, elevation)
+    }
+
+    pub fn detect_foreground(window_match: &str, program_match: &str) -> ForegroundReport {
+        let self_elevated = self_is_elevated();
+        let front = unsafe { GetForegroundWindow() };
+        if front.is_null() {
+            return build_foreground_report(
+                true,
+                false,
+                None,
+                program_match,
+                false,
+                self_elevated,
+                ElevationState::Unknown,
+            );
+        }
+        let (path, target) = inspect_process(front);
+        let title = title_matches(front, window_match);
+        build_foreground_report(
+            true,
+            true,
+            path.as_deref(),
+            program_match,
+            title,
+            self_elevated,
+            target,
+        )
+    }
+
+    fn matches(front: HWND, window_match: &str, program: &str) -> bool {
         target_matches(program_path(front).as_deref(), program, || {
-            title_matches(front, needle)
+            title_matches(front, window_match)
         })
     }
 
     // why: a Perio Exam left open behind another Eaglesoft window must not match, so only the
     // control that has keyboard focus and the windows that contain it are checked.
-    fn title_matches(front: HWND, needle: &str) -> bool {
-        if needle.is_empty() {
+    fn title_matches(front: HWND, window_match: &str) -> bool {
+        if window_match.trim().is_empty() {
             return false;
         }
         let mut info: GUITHREADINFO = unsafe { std::mem::zeroed() };
@@ -78,7 +173,7 @@ mod win {
             if hwnd.is_null() {
                 return false;
             }
-            if unsafe { IsIconic(hwnd) } == 0 && title_has(hwnd, needle) {
+            if unsafe { IsIconic(hwnd) } == 0 && title_has(hwnd, window_match) {
                 return true;
             }
             if hwnd == front {
@@ -98,7 +193,7 @@ mod win {
         if unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), 2) } == 0 {
             return "EMPTY";
         }
-        if matches(hwnd, &window_match.to_lowercase(), program_match) {
+        if matches(hwnd, window_match, program_match) {
             "MATCH"
         } else {
             "MISMATCH"
@@ -177,21 +272,43 @@ mod win {
         program_match: &str,
         token: u64,
     ) -> String {
+        send_checked(keys, delay_ms, window_match, program_match, || {
+            token <= STOPPED_UP_TO.load(Ordering::SeqCst)
+        })
+    }
+
+    // why: the Settings key tester types through the same focus, program, and modifier checks
+    // as the pill, but never reads the pill's Stop counter, so a test cannot stop a phrase.
+    pub fn test_send_keys(
+        keys: &[Key],
+        delay_ms: u64,
+        window_match: &str,
+        program_match: &str,
+    ) -> String {
+        send_checked(keys, delay_ms, window_match, program_match, || false)
+    }
+
+    fn send_checked(
+        keys: &[Key],
+        delay_ms: u64,
+        window_match: &str,
+        program_match: &str,
+        stopped: impl Fn() -> bool,
+    ) -> String {
         let presses = match keys.iter().map(virtual_key).collect::<Result<Vec<_>, _>>() {
             Ok(presses) => presses,
             Err(message) => return format!("ERR {message}"),
         };
-        let needle = window_match.to_lowercase();
         let target = unsafe { GetForegroundWindow() };
-        if target.is_null() || !matches(target, &needle, program_match) {
+        if target.is_null() || !matches(target, window_match, program_match) {
             return "LOST_FOCUS 0".into();
         }
         type_each(
             presses.len(),
-            || token <= STOPPED_UP_TO.load(Ordering::SeqCst),
+            stopped,
             |sent| {
                 let front = unsafe { GetForegroundWindow() };
-                if front != target || !matches(front, &needle, program_match) {
+                if front != target || !matches(front, window_match, program_match) {
                     return Some(format!("LOST_FOCUS {sent}"));
                 }
                 if modifier_held() {
@@ -275,7 +392,20 @@ mod win {
 
     #[cfg(test)]
     mod tests {
-        use super::named_vk;
+        use super::{named_vk, self_is_elevated};
+        use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+
+        // why: elevation_from spells the code as a number so macOS can test it.
+        #[test]
+        fn access_denied_code_equals_the_windows_constant() {
+            assert_eq!(super::super::ACCESS_DENIED, ERROR_ACCESS_DENIED);
+        }
+
+        #[test]
+        fn this_process_can_read_its_own_admin_state() {
+            assert!(self_is_elevated().is_some());
+        }
+
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
             VK_BACK, VK_DELETE, VK_DOWN, VK_F1, VK_F12, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE,
             VK_TAB, VK_UP,
@@ -347,7 +477,6 @@ fn named_vk(key: &str) -> Option<(u16, bool)> {
 // why: any program can copy a window title, so the program that owns the window must match
 // too, by its file name. `wanted` may list several names split by commas (chrome.exe,
 // msedge.exe). An empty or comma-only list means the office has not checked it yet: no match.
-#[cfg(any(target_os = "windows", test))]
 fn program_is(path: &str, wanted: &str) -> bool {
     let Some(name) = path.rsplit(['\\', '/']).next() else {
         return false;
@@ -357,6 +486,13 @@ fn program_is(path: &str, wanted: &str) -> bool {
         .map(str::trim)
         .filter(|entry| !entry.is_empty())
         .any(|entry| name.eq_ignore_ascii_case(entry))
+}
+
+// why: a blank or spaces-only filter would match any title with a space, so it matches nothing.
+#[cfg(any(target_os = "windows", test))]
+fn title_fits(title: &str, window_match: &str) -> bool {
+    let needle = window_match.trim().to_lowercase();
+    !needle.is_empty() && title.to_lowercase().contains(&needle)
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -386,8 +522,153 @@ fn type_each(
     "OK".into()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ElevationState {
+    Standard,
+    Elevated,
+    AccessDenied,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UipiStatus {
+    Ok,
+    Blocked,
+    Unknown,
+}
+
+// why: Settings shows this to the office, so it holds no window title and no folder path,
+// only the program's file name, which carries no patient data (INV-3).
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForegroundReport {
+    pub supported: bool,
+    pub has_window: bool,
+    pub program_name: Option<String>,
+    pub title_matches: bool,
+    pub program_matches: bool,
+    pub self_elevated: Option<bool>,
+    pub target_elevation: ElevationState,
+    pub uipi_status: UipiStatus,
+}
+
+// why: Windows error 5 (ERROR_ACCESS_DENIED), written as a number so the mapping is tested on every OS.
+#[cfg(any(target_os = "windows", test))]
+const ACCESS_DENIED: u32 = 5;
+
+// why: Err holds the Windows error code from opening the program's token; only a refusal says
+// "probably admin", any other failure stays unknown.
+#[cfg(any(target_os = "windows", test))]
+fn elevation_from(token: Result<bool, u32>) -> ElevationState {
+    match token {
+        Ok(true) => ElevationState::Elevated,
+        Ok(false) => ElevationState::Standard,
+        Err(ACCESS_DENIED) => ElevationState::AccessDenied,
+        Err(_) => ElevationState::Unknown,
+    }
+}
+
+pub fn program_file_name(path: &str) -> Option<String> {
+    path.rsplit(['\\', '/'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+}
+
+// why: a token Windows refuses to open from a standard program almost always belongs to an
+// admin program, and admin programs drop a standard program's keystrokes (UIPI).
+pub fn classify_uipi(self_elevated: Option<bool>, target: ElevationState) -> UipiStatus {
+    match (self_elevated, target) {
+        (Some(false), ElevationState::Elevated | ElevationState::AccessDenied) => {
+            UipiStatus::Blocked
+        }
+        (Some(false), ElevationState::Standard)
+        | (Some(true), ElevationState::Standard | ElevationState::Elevated) => UipiStatus::Ok,
+        _ => UipiStatus::Unknown,
+    }
+}
+
+pub fn build_foreground_report(
+    supported: bool,
+    has_window: bool,
+    program_path: Option<&str>,
+    program_match: &str,
+    title_matches: bool,
+    self_elevated: Option<bool>,
+    target: ElevationState,
+) -> ForegroundReport {
+    let self_elevated = if supported { self_elevated } else { None };
+    if !supported || !has_window {
+        return ForegroundReport {
+            supported,
+            has_window: false,
+            program_name: None,
+            title_matches: false,
+            program_matches: false,
+            self_elevated,
+            target_elevation: ElevationState::Unknown,
+            uipi_status: UipiStatus::Unknown,
+        };
+    }
+    ForegroundReport {
+        supported,
+        has_window,
+        program_name: program_path.and_then(program_file_name),
+        title_matches,
+        program_matches: program_path.is_some_and(|path| program_is(path, program_match)),
+        self_elevated,
+        target_elevation: target,
+        uipi_status: classify_uipi(self_elevated, target),
+    }
+}
+
+pub const TEST_KEYS_MAX: usize = 8;
+
+// why: the Settings tester types a few keys by hand; a long list could fill a chart by mistake.
+fn test_keys_refusal(count: usize) -> Option<String> {
+    if count == 0 {
+        Some("ERR no keys to test".into())
+    } else if count > TEST_KEYS_MAX {
+        Some(format!("ERR a key test sends at most {TEST_KEYS_MAX} keys"))
+    } else {
+        None
+    }
+}
+
+pub fn test_send_keys(
+    keys: &[crate::Key],
+    delay_ms: u64,
+    window_match: &str,
+    program_match: &str,
+) -> String {
+    if let Some(refusal) = test_keys_refusal(keys.len()) {
+        return refusal;
+    }
+    test_send_checked(keys, delay_ms, window_match, program_match)
+}
+
 #[cfg(target_os = "windows")]
-pub use win::{focus_check, hide, send_keys, show_without_focus};
+use win::test_send_keys as test_send_checked;
+
+#[cfg(not(target_os = "windows"))]
+fn test_send_checked(
+    _keys: &[crate::Key],
+    _delay_ms: u64,
+    _window_match: &str,
+    _program_match: &str,
+) -> String {
+    "ERR live typing needs Windows".into()
+}
+
+#[cfg(target_os = "windows")]
+pub use win::{detect_foreground, focus_check, hide, send_keys, show_without_focus};
+
+#[cfg(not(target_os = "windows"))]
+pub fn detect_foreground(_window_match: &str, _program_match: &str) -> ForegroundReport {
+    build_foreground_report(false, false, None, "", false, None, ElevationState::Unknown)
+}
 
 #[cfg(not(target_os = "windows"))]
 pub fn send_keys(
@@ -481,6 +762,23 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_window_filter_matches_no_title_even_in_the_right_program() {
+        let eaglesoft = Some(r"C:\EagleSoft\Eaglesoft.exe");
+        let ledger = "Patient Ledger - Eaglesoft";
+        for blank in ["", " ", "   ", "\t"] {
+            assert!(!title_fits(ledger, blank), "{blank:?} matched");
+            assert!(!target_matches(eaglesoft, "Eaglesoft.exe", || title_fits(
+                ledger, blank
+            )));
+        }
+        assert!(target_matches(eaglesoft, "Eaglesoft.exe", || title_fits(
+            "Perio Exam - Eaglesoft",
+            " PERIO exam "
+        )));
+        assert!(!title_fits(ledger, "perio"));
+    }
+
+    #[test]
     fn stop_during_typing_halts_before_the_next_key_and_reports_keys_sent() {
         let sent = Cell::new(0);
         let reply = type_each(
@@ -520,5 +818,178 @@ mod tests {
         assert!(stopped(7));
         assert!(stopped(5));
         assert!(!stopped(8));
+    }
+
+    #[test]
+    fn program_file_name_keeps_only_the_file_name() {
+        assert_eq!(
+            program_file_name(r"C:\Users\Jane Doe\EagleSoft\Eaglesoft.exe").as_deref(),
+            Some("Eaglesoft.exe")
+        );
+        assert_eq!(
+            program_file_name("/opt/apps/chrome").as_deref(),
+            Some("chrome")
+        );
+        assert_eq!(
+            program_file_name("notepad.exe").as_deref(),
+            Some("notepad.exe")
+        );
+        assert_eq!(program_file_name(""), None);
+        assert_eq!(program_file_name(r"C:\Tools\"), None);
+        assert_eq!(program_file_name("/opt/apps/"), None);
+    }
+
+    #[test]
+    fn a_refused_token_reads_as_access_denied_and_other_errors_as_unknown() {
+        assert_eq!(elevation_from(Ok(true)), ElevationState::Elevated);
+        assert_eq!(elevation_from(Ok(false)), ElevationState::Standard);
+        assert_eq!(elevation_from(Err(5)), ElevationState::AccessDenied);
+        assert_eq!(elevation_from(Err(6)), ElevationState::Unknown);
+        assert_eq!(elevation_from(Err(0)), ElevationState::Unknown);
+    }
+
+    #[test]
+    fn a_standard_program_cannot_type_into_an_admin_one() {
+        use ElevationState::*;
+        assert_eq!(classify_uipi(Some(false), Elevated), UipiStatus::Blocked);
+        assert_eq!(
+            classify_uipi(Some(false), AccessDenied),
+            UipiStatus::Blocked
+        );
+        assert_eq!(classify_uipi(Some(false), Standard), UipiStatus::Ok);
+        assert_eq!(classify_uipi(Some(true), Standard), UipiStatus::Ok);
+        assert_eq!(classify_uipi(Some(true), Elevated), UipiStatus::Ok);
+        assert_eq!(classify_uipi(Some(true), AccessDenied), UipiStatus::Unknown);
+        assert_eq!(classify_uipi(Some(false), Unknown), UipiStatus::Unknown);
+        assert_eq!(classify_uipi(None, Elevated), UipiStatus::Unknown);
+        assert_eq!(classify_uipi(None, Standard), UipiStatus::Unknown);
+    }
+
+    #[test]
+    fn the_foreground_report_names_only_the_program_file() {
+        let path = r"C:\Users\Jane Doe\EagleSoft\Eaglesoft.exe";
+        let report = build_foreground_report(
+            true,
+            true,
+            Some(path),
+            "chrome.exe, eaglesoft.exe",
+            true,
+            Some(false),
+            ElevationState::Elevated,
+        );
+        assert_eq!(
+            report,
+            ForegroundReport {
+                supported: true,
+                has_window: true,
+                program_name: Some("Eaglesoft.exe".into()),
+                title_matches: true,
+                program_matches: true,
+                self_elevated: Some(false),
+                target_elevation: ElevationState::Elevated,
+                uipi_status: UipiStatus::Blocked,
+            }
+        );
+        let json = serde_json::to_string(&report).unwrap();
+        assert!(!json.contains("Jane") && !json.contains('\\'));
+        assert!(json.contains(r#""programName":"Eaglesoft.exe""#));
+        assert!(json.contains(r#""uipiStatus":"blocked""#));
+        assert!(json.contains(r#""targetElevation":"elevated""#));
+        let other = build_foreground_report(
+            true,
+            true,
+            Some(r"C:\Windows\notepad.exe"),
+            "eaglesoft.exe",
+            false,
+            Some(false),
+            ElevationState::AccessDenied,
+        );
+        assert!(!other.program_matches && !other.title_matches);
+        assert_eq!(
+            serde_json::to_value(other.target_elevation).unwrap(),
+            "access_denied"
+        );
+    }
+
+    #[test]
+    fn no_window_or_no_windows_support_reports_nothing_about_a_program() {
+        let path = Some(r"C:\EagleSoft\Eaglesoft.exe");
+        let no_window = build_foreground_report(
+            true,
+            false,
+            path,
+            "eaglesoft.exe",
+            true,
+            Some(false),
+            ElevationState::Elevated,
+        );
+        assert_eq!(no_window.program_name, None);
+        assert!(!no_window.has_window && !no_window.title_matches && !no_window.program_matches);
+        assert_eq!(no_window.target_elevation, ElevationState::Unknown);
+        assert_eq!(no_window.uipi_status, UipiStatus::Unknown);
+        assert_eq!(no_window.self_elevated, Some(false));
+        let unsupported = build_foreground_report(
+            false,
+            true,
+            path,
+            "eaglesoft.exe",
+            true,
+            Some(true),
+            ElevationState::Standard,
+        );
+        assert!(!unsupported.supported && !unsupported.has_window);
+        assert_eq!(unsupported.program_name, None);
+        assert_eq!(unsupported.self_elevated, None);
+        assert_eq!(unsupported.uipi_status, UipiStatus::Unknown);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn detect_foreground_off_windows_says_unsupported() {
+        let report = detect_foreground("Perio Exam", "Eaglesoft.exe");
+        assert!(!report.supported && !report.has_window);
+        assert_eq!(report.program_name, None);
+        assert_eq!(report.uipi_status, UipiStatus::Unknown);
+    }
+
+    fn keys(count: usize) -> Vec<crate::Key> {
+        (0..count)
+            .map(|_| crate::Key {
+                key: "3".into(),
+                mods: vec![],
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_key_test_sends_one_to_eight_keys() {
+        assert_eq!(
+            test_send_keys(&keys(0), 0, "Perio Exam", "Eaglesoft.exe"),
+            "ERR no keys to test"
+        );
+        assert_eq!(
+            test_send_keys(&keys(9), 0, "Perio Exam", "Eaglesoft.exe"),
+            "ERR a key test sends at most 8 keys"
+        );
+        assert_eq!(test_keys_refusal(1), None);
+        assert_eq!(test_keys_refusal(TEST_KEYS_MAX), None);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_key_test_off_windows_types_nothing() {
+        assert_eq!(
+            test_send_keys(&keys(3), 0, "Perio Exam", "Eaglesoft.exe"),
+            "ERR live typing needs Windows"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_key_test_with_no_window_name_types_nothing() {
+        assert_eq!(
+            test_send_keys(&keys(3), 0, "", "Eaglesoft.exe"),
+            "LOST_FOCUS 0"
+        );
     }
 }

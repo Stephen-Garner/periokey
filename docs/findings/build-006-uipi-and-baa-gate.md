@@ -1,0 +1,3 @@
+- R1.1 Important: fixed: shared `title_fits` trims the window filter and refuses a blank one, and `title_matches` rejects a spaces-only filter, so detector and key tester never match " "; test `a_blank_window_filter_matches_no_title_even_in_the_right_program` fails without the fix.
+- R1.2 Nit: fixed: the no-service note now reads "Choose a service and confirm its signed BAA, or use Practice mode." with no Settings screen named; `src/config.test.ts` checks it never mentions Settings.
+- R2.1 Important: fixed: shortened the R1.1 note above to under 300 characters; `node scripts/findings.mjs build/006-uipi-and-baa-gate` now exits 0.

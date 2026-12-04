@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  baaAcknowledgedFor,
   INVALID_PROVIDER_NOTE,
   keyStatus,
+  missingBaaNote,
   missingKeyNote,
+  parseBaaAck,
   pickProvider,
   readConfig,
 } from "./config.ts";
@@ -133,4 +136,51 @@ test("a blank STT_PROVIDER is not an error, so a saved key still decides", () =>
     assert.equal(config.providerInvalid, false);
     assert.equal(missingKeyNote(config), "");
   }
+});
+
+test("INV-7: PERIOKEY_BAA_ACK lists only known services, trimmed, lowercased, and once each", () => {
+  assert.deepEqual(parseBaaAck(undefined), []);
+  assert.deepEqual(parseBaaAck(""), []);
+  assert.deepEqual(parseBaaAck(" Deepgram , OPENAI,deepgram "), [
+    "deepgram",
+    "openai",
+  ]);
+  assert.deepEqual(parseBaaAck("true"), []);
+  assert.deepEqual(parseBaaAck("yes, all, 1"), []);
+  assert.deepEqual(parseBaaAck("openai deepgram"), []);
+  assert.deepEqual(parseBaaAck("all,openai"), ["openai"]);
+  assert.deepEqual(readConfig({}).baaAcknowledged, []);
+});
+
+test("INV-7: a BAA counts only for the chosen speech service", () => {
+  const openai = { OPENAI_API_KEY: "oa", DEEPGRAM_API_KEY: "dg" };
+  const chose = (provider: string, ack: string) =>
+    readConfig({ ...openai, STT_PROVIDER: provider, PERIOKEY_BAA_ACK: ack });
+  assert.equal(baaAcknowledgedFor(chose("openai", "openai")), true);
+  assert.equal(baaAcknowledgedFor(chose("openai", "deepgram")), false);
+  assert.equal(baaAcknowledgedFor(chose("deepgram", "openai")), false);
+  assert.equal(baaAcknowledgedFor(chose("deepgram", "deepgram,openai")), true);
+  assert.equal(baaAcknowledgedFor(chose("openai", "")), false);
+  assert.equal(baaAcknowledgedFor(chose("openai", "true")), false);
+  assert.equal(
+    baaAcknowledgedFor(readConfig({ PERIOKEY_BAA_ACK: "deepgram,openai" })),
+    false,
+  );
+});
+
+test("INV-7: the missing-BAA note names the chosen service and is blank once confirmed", () => {
+  assert.match(
+    missingBaaNote(
+      readConfig({ DEEPGRAM_API_KEY: "dg", PERIOKEY_BAA_ACK: "openai" }),
+    ),
+    /HIPAA BAA with Deepgram/,
+  );
+  assert.match(missingBaaNote(readConfig({})), /HIPAA BAA/);
+  assert.doesNotMatch(missingBaaNote(readConfig({})), /Settings/);
+  assert.equal(
+    missingBaaNote(
+      readConfig({ OPENAI_API_KEY: "oa", PERIOKEY_BAA_ACK: "openai" }),
+    ),
+    "",
+  );
 });

@@ -63,6 +63,13 @@ Add a PHI-free foreground window/program and Windows admin-elevation (UIPI) dete
 
 - Per-provider HIPAA BAA acknowledgement (`PERIOKEY_BAA_ACK` listing `deepgram` and/or `openai`) instead of a single boolean, so signing a BAA with one provider never silently unlocks Live mode for the other (`INV-7`).
 - Dedicated `test_send_keys` Tauri command restricted to the `settings` window and capped at 8 keys, reusing the exact `SendInput` + `target_matches` + `modifier_held` loop without sharing the pill's `STOPPED_UP_TO` token counter (`INV-4`).
+- Task 1 builder: `detect_foreground` returns `Result<ForegroundReport, String>`, so a window other than `settings` or `pill` gets an error instead of a fake empty report. `test_send_keys` returns `"ERR key tests run only from Settings"` from any other window, matching the string replies of `send_keys`.
+- Task 1 builder: the Windows error-code mapping lives in a cross-platform `elevation_from(Result<bool, u32>)` with `ACCESS_DENIED = 5` written as a number (like `named_vk`), so macOS tests cover it; a Windows test checks it equals `ERROR_ACCESS_DENIED`.
+- Task 1 builder: `program_is` lost its `cfg(any(windows, test))` gate because `build_foreground_report` uses it on every OS. On non-Windows release builds, rustc warns that `ElevationState::Standard`, `Elevated`, and `AccessDenied` are never built (only Windows code builds them). No `#[allow]` was added (switch-off guard).
+- Task 1 builder: the Live BAA check runs after `configBlock`, as planned. With no speech service chosen, `baaAcknowledgedFor` is false, so Live mode stays blocked.
+- Task 1 builder: `test_send_keys` does not cap `delay_ms`; the pill's `send_keys` does not either, and Task 2 picks the delay.
+- Task 1 R1 fixes: the window filter check lives in one cross-platform `title_fits(title, window_match)` (trim, lowercase, refuse blank) so macOS tests cover it; callers pass the raw filter instead of a pre-lowercased needle. The no-service BAA note names no screen, since the Node host has none and desktop already overrides it with `noBaaNote`.
+
 - Split Slice 006 into Task 1 (`build/006-uipi-and-baa-gate`) and Task 2 (`build/006-onboarding-wizard`) so Rust/engine security logic and Settings UI/tester logic are reviewed independently.
 
 ## Review
