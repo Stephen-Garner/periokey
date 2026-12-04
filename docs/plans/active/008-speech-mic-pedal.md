@@ -54,5 +54,15 @@ Keep voice charting running across transient OpenAI or Deepgram drops, USB mic h
 - Keep `emptyChart()` defaulting to `TEETH = 16` and `hotkeyToVirtualKey("Space") === null` so all existing unit tests pass without weakenings, while adding `FULL_MOUTH_TEETH = 32` and `src/hotkey.ts`.
 - Reject bare printable letters, digits, and bare `Space` as global hotkeys so charting keys typed into dental software can never be hijacked.
 - `owns` stays within `maxOwnsPerSlice` (10) without claiming `productPaths` roots (`src/`, `public/`); new files `src/hotkey.ts` and `public/` updates are listed in `code:` at close.
+- Task 1 (builder): `hotkeyCommand` keeps the old two-field `H<TAB><vk>` line when a hotkey has no modifiers and adds `<TAB><mods>` only when set, so the existing helper test stays untouched.
+- Task 1 (builder): the Windows helper pill's own click (`HOTKEY`) always toggles, even in hold mode, through a new optional `onClick` argument to `watchHotkey`; a click has no release, so hold semantics would leave the mic on.
+- Task 1 (builder): `withReconnect` fails at once on an error before the first ready and on any error after ready (such as OpenAI `type:"error"`); only a drop after ready starts retries, and during a retry a socket that fails before ready counts as one more failed try.
+- Task 1 (builder): providers report only the first of a paired `error`+`close`, for every caller; the engine already acted only on the first, so old callers see no change.
+- Task 1 (builder): the engine turns Deepgram `KeepAlive` on every 5 seconds, so a short mic gap (USB swap) does not trip Deepgram's roughly 10-second idle close.
+- Task 1 (builder): `readConfig` gives a known hotkey one spelling (`Ctrl+Shift+F9`) and keeps an unknown one as typed, so the pill can say it cannot be used instead of silently picking F9.
+- Task 1 (builder): `hotkeyToVirtualKey` now returns the key code for every valid hotkey (not only F-keys), still `null` for bare `Space`, F25, and bare letters.
+- Task 1 (builder): a device change that arrives while a mic is still opening is ignored; the open already asks for the saved mic as `ideal`, so it lands on it if present.
+- Task 1 (builder): toggle mode ignores the release event; Tauri registers with `MOD_NOREPEAT` and the helper is edge-triggered, so a held key never toggles twice.
+- Task 1 (builder): the pill keeps the mic swap note in its own `micNote`, so clearing it never wipes a hotkey or update note.
 
 ## Review
