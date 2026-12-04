@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pickProvider } from "../config.ts";
+import { unverifiedKeysForActions } from "../keymap.ts";
 import { createEngine, type EngineMessage } from "../engine.ts";
 import {
   clearKeys,
@@ -14,10 +15,12 @@ import {
   loadSettings,
   saveKey,
   saveSettings,
+  sameChecked,
   profilesSafe,
   profilesWith,
   readSettings,
   settingsFrom,
+  tenToFifteenChoices,
 } from "./host.ts";
 
 test("profile edits override the shipped keys but never the name", () => {
@@ -26,6 +29,162 @@ test("profile edits override the shipped keys but never the name", () => {
   });
   assert.equal(profiles.get("eaglesoft")?.prev_tooth, "up");
   assert.equal(profiles.has("other"), false);
+});
+
+test("an edit that changes a checked key makes it unchecked unless the edit says it was checked", () => {
+  const edited = profilesWith({
+    eaglesoft: {
+      window_match: "Perio Chart",
+      bleeding: "alt+g",
+      undo: "backspace",
+      verified: { bleeding: true },
+    },
+  }).get("eaglesoft");
+  assert.equal(edited?.verified?.window_match, false);
+  assert.equal(edited?.verified?.bleeding, true);
+  assert.equal(edited?.verified?.undo, false);
+  assert.equal(edited?.verified?.skip, false);
+
+  const same = profilesWith({
+    eaglesoft: { window_match: "Perio Exam" },
+  }).get("eaglesoft");
+  assert.equal(same?.verified?.window_match, true);
+
+  const generic = profilesWith({ generic: { skip: "tab" } }).get("generic");
+  assert.equal(generic?.verified?.skip, false);
+  assert.equal(generic?.verified?.undo, true);
+  assert.equal(generic?.verified?.bleeding, true);
+});
+
+test("a new 10 to 15 key list makes the 10 to 15 setting unchecked even when the style stays the same", () => {
+  const keys = {
+    "10": "f10",
+    "11": "alt+1",
+    "12": "alt+2",
+    "13": "alt+3",
+    "14": "alt+4",
+    "15": "alt+5",
+  };
+  const checked = profilesWith({
+    generic: { ten_to_fifteen: "two_digits", ten_to_fifteen_keys: keys },
+  }).get("generic");
+  assert.equal(checked?.verified?.ten_to_fifteen, false);
+  const custom = profilesWith({
+    generic: {
+      ten_to_fifteen: "custom",
+      ten_to_fifteen_keys: keys,
+      verified: { ten_to_fifteen: true },
+    },
+  }).get("generic");
+  assert.equal(custom?.verified?.ten_to_fifteen, true);
+});
+
+// why: a null companion is invalid and Save drops it; treating null like missing kept the check on a value nobody tested.
+test("a check compares its companion strictly: null is not missing, key order does not matter", () => {
+  const keys = { "10": "f10", "11": "alt+1" };
+  const reordered = { "11": "alt+1", "10": "f10" };
+  const custom = { ten_to_fifteen: "custom" };
+  assert.equal(
+    sameChecked(
+      { ...custom, ten_to_fifteen_keys: null },
+      { ...custom },
+      "ten_to_fifteen",
+    ),
+    false,
+  );
+  assert.equal(
+    sameChecked(
+      { bleeding: "b", bleeding_steps_back_first: null },
+      { bleeding: "b" },
+      "bleeding",
+    ),
+    false,
+  );
+  assert.equal(
+    sameChecked(
+      { ...custom, ten_to_fifteen_keys: keys },
+      { ...custom, ten_to_fifteen_keys: reordered },
+      "ten_to_fifteen",
+    ),
+    true,
+  );
+  assert.equal(
+    sameChecked(
+      { ...custom, ten_to_fifteen_keys: keys },
+      { ...custom, ten_to_fifteen_keys: { ...keys, "11": "alt+2" } },
+      "ten_to_fifteen",
+    ),
+    false,
+  );
+  assert.equal(
+    sameChecked({ bleeding: "b" }, { bleeding: "b" }, "bleeding"),
+    true,
+  );
+});
+
+test("stepping back before bleeding changes what bleeding types, so bleeding needs a new check", () => {
+  const bleed = [{ type: "bleeding" as const }];
+  const shipped = profilesWith({}).get("generic");
+  assert.ok(shipped);
+  assert.equal(shipped.verified?.bleeding, true);
+  assert.deepEqual(unverifiedKeysForActions(bleed, shipped), []);
+  const stepped = profilesWith({
+    generic: { bleeding_steps_back_first: true },
+  }).get("generic");
+  assert.ok(stepped);
+  assert.equal(stepped.verified?.bleeding, false);
+  assert.deepEqual(unverifiedKeysForActions(bleed, stepped), ["bleeding"]);
+  const rechecked = profilesWith({
+    generic: { bleeding_steps_back_first: true, verified: { bleeding: true } },
+  }).get("generic");
+  assert.equal(rechecked?.verified?.bleeding, true);
+});
+
+test("a check that is not true or false is refused even when the edit also changes that key", () => {
+  assert.throws(
+    () =>
+      profilesWith({
+        eaglesoft: {
+          window_match: "Perio Chart",
+          verified: { window_match: "yes" } as unknown as Record<
+            string,
+            boolean
+          >,
+        },
+      }),
+    /verified/,
+  );
+});
+
+test("a verified edit that is not an object is refused, not merged", () => {
+  assert.throws(
+    () =>
+      profilesWith({
+        eaglesoft: { verified: "yes" as unknown as Record<string, boolean> },
+      }),
+    /verified/,
+  );
+});
+
+test("the custom 10 to 15 style is offered only on a profile with a 10 to 15 key list", () => {
+  const plain = profilesWith({}).get("eaglesoft");
+  assert.ok(plain);
+  assert.equal(tenToFifteenChoices(plain).includes("custom"), false);
+  assert.ok(tenToFifteenChoices(plain).includes("ctrl_digit"));
+  const withKeys = profilesWith({
+    eaglesoft: {
+      ten_to_fifteen_keys: {
+        "10": "f10",
+        "11": "f11",
+        "12": "f12",
+        "13": "alt+3",
+        "14": "alt+4",
+        "15": "alt+5",
+      },
+    },
+  }).get("eaglesoft");
+  assert.ok(withKeys);
+  assert.ok(tenToFifteenChoices(withKeys).includes("custom"));
 });
 
 test("a bad profile edit is rejected, not saved quietly", () => {

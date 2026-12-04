@@ -125,3 +125,93 @@ index 8439ec7..9ce81af 100644
 - Checks: `node scripts/merge-pr.mjs --check --fast` passed all 12 checks (test skipped by `--fast`). `node --test src/keymap.test.ts`: 26 pass, 0 fail.
 
 Handoff: files changed are `src/keymap.ts` (raw control-char check), `src/keymap.test.ts` (new test), `docs/findings/build-005-keymap-engine.md` (R1.1, R1.2 answers), plus the plan Decision log and this note. Work was on local branch `build/005-keymap-engine-fix1` because `build/005-keymap-engine` is checked out in another worktree; pushed to `origin/build/005-keymap-engine`. Nothing left for this round.
+
+## 2026-12-04 builder: Task 2 OS typing backends, Live verified enforcement, software-agnostic messages
+
+Each item, with what the run showed and the test that proves it:
+
+- Done: `focusProblem(status, windowMatch, profileLabel?)` names `profileLabel?.trim() || "Dental software"`. Test: "the not-focused note names the profile's software..." (`src/injector.test.ts`); engine passes the label ("live: the focus pause names the profile's software, not Eaglesoft").
+- Done: `f1`..`f12` in `SENDKEYS_NAMED` (`{F1}`..`{F12}`) and `MAC_KEY_CODES` (122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111). `isolatedDesktopWarning` says "the dental software". Tests: "F1 to F12 become SendKeys..." and the extended isolated-desktop test.
+- Done: engine uses `parseProgramMatch` in `targetProgram()` (cleaned list joined by `,`), label-based tooth-jump and missing-`prev_tooth` notes, and Live refusal of unchecked keys (buzz, zero keys, note "Not checked in <label> yet: <key names>. ..."). Practice still runs every key. Tests in `src/engine.test.ts`: one per unchecked key (bleeding, undo, skip, prev_tooth, ten_to_fifteen, after_each_depth), mixed all-or-nothing, checked modifier combos + F-key + prev_tooth + 10 to 15 typing, single digits 1 to 9 still type, missing prev_tooth key, Practice fills the chart, comma-only/blank `program_match` blocks Start, multi-program list reaches every check.
+- Done: `src-tauri/src/keys.rs` `named_vk(key) -> Option<(u16, bool)>` (F1..F12 = 0x70..0x7B) used by `win::virtual_key`; `program_is` matches a comma list exactly, case-insensitively, and refuses empty or comma-only. Rust tests: `named_keys_map_to_windows_virtual_key_codes`, `program_may_list_several_file_names_split_by_commas`, `several_programs_still_need_the_title_to_match`, plus Windows-only `named_codes_equal_the_windows_constants`.
+- Done: `profilesWith` merges `{ ...base.verified, ...edit.verified }` and sets `verified[field] = false` when an edit changes a field's value (for `ten_to_fifteen`, the style or `ten_to_fifteen_keys`) without an explicit `edit.verified[field]`. A non-object `verified` is passed through so validation refuses it. `saveForm` carries `ten_to_fifteen_keys` and keeps `verified` only for fields whose form value equals the value shown before. Tests in `src/desktop/host.test.ts` and `src/desktop/save-form.test.ts`.
+- Done: pill `noProgramNote` is software-agnostic and mentions comma lists; Settings heading reads `${profile.label} keys` (`#keysHeading`), each key's `unverified` badge has `data-verified` and hides via `isKeyVerified`; the `ten_to_fifteen` dropdown is refilled in `fillKeys` and offers `custom` only when the profile has `ten_to_fifteen_keys` or is already `custom` (`tenToFifteenChoices`, in `host.ts` so it is testable).
+
+Run (`docs/verify.md` practice page, port 4323, driven over its WebSocket): generic gave `3 2 B`, `1 2`, `⌫`; eaglesoft gave `3 2 B`, `(10-15 key not set for Patterson Eaglesoft)`, `⌫` (Practice still runs unchecked keys). No server errors. Server stopped by PID.
+
+CORE-9: with each fix turned off the tests fail: Live refusal off, 8 engine fails; `verified` reset off, 2 host/save-form fails; `saveForm` carry off, 2 fails; `parseProgramMatch` off, 3 engine fails; `{F5}` removed, 1 injector fail; Rust `program_is` first-entry only, 2 Rust fails. All restored.
+
+Checks: `node scripts/merge-pr.mjs --check --fast`: all 12 passed. `node --test src/keymap.test.ts src/injector.test.ts src/engine.test.ts src/desktop/host.test.ts src/desktop/save-form.test.ts`: all pass. `cargo fmt --check` clean, `cargo test`: 34 passed, `cargo clippy --all-targets`: no warnings. `pnpm run build:desktop`: built. `pnpm test` (full run): not run here; builders run single files, and merge runs it.
+
+Handoff:
+- Files: `src/focus.ts` (label in focus note), `src/injector.ts` (F-keys, agnostic warning), `src/engine.ts` (Live enforcement, program list, label notes), `src-tauri/src/keys.rs` (`named_vk`, multi-exe `program_is`, tests), `src/desktop/host.ts` (`verified` merge/reset, `tenToFifteenChoices`), `src/desktop/save-form.ts` (carry `verified` and `ten_to_fifteen_keys`), `src/desktop/pill.ts` (note), `src/desktop/settings.ts` + `desktop/settings.html` (heading, badges, dropdown), tests, `docs/weakenings/build-005-focus-and-backends.md`.
+- Trap: the Windows Rust build could not be checked on macOS (`ring` needs Windows C headers), so `win::virtual_key` and the Windows-only test are checked only by Windows CI. Types were reasoned: `named_vk` gives `u16`, flags map to `KEYBD_EVENT_FLAGS`.
+- Left: nothing in scope. `README.md` (head-only) could mention comma lists in `program_match` under Live mode; the Task 1 README text already covers it.
+- Code commit: 03d3643.
+
+## 2026-12-04 builder: Task 2 Round 1 review fixes (R1.1 to R1.5)
+
+- R1.1 done: `src/engine.ts` refuses Live without `program_match` on both hosts (default note names `program_match` when the host gives none). `src/injector.ts` sends the program as base64 on `F` and `K`. `src/win-helper.ps1` adds `ProgramMatches` (file name, comma list, empty means no match), `WindowMatches` refuses an empty title, and `TargetMatches` needs both, checked before typing and before every key. Tests: "server live: a program file name of ... refuses Start even with no host note" (3), "server live: the title matches but another program is in front, so Live pauses and types nothing", "server live: the checked program in front lets the same phrase through" (`src/engine.test.ts`); "the Windows helper gets the program file name on every focus check and typed phrase" plus the updated command tests (`src/injector.test.ts`).
+- R1.2 done: `valueOf` in `src/desktop/host.ts` treats `[bleeding, bleeding_steps_back_first]` as the bleeding value. Test: "stepping back before bleeding changes what bleeding types, so bleeding needs a new check" (also shows `unverifiedKeysForActions` names bleeding).
+- R1.3 done: `keptFromEdit` in `src/desktop/save-form.ts` keeps every saved value with no input on the form, and keeps those checks. Test: "Save from the real Settings page keeps saved values and checks it has no field for" (8 real page fields; key sequence 3, Tab, Left, B, Right).
+- R1.4 done: a `verified` that is not a plain object reads as no checks. Tests: "Save repairs a settings file whose saved checks are null / [] / "yes" instead of crashing".
+- R1.5 done: `mergeVerified` skips the reset for any own, non-undefined edit check. Test: "a check that is not true or false is refused even when the edit also changes that key".
+- CORE-9: each fix reverted on its own made its tests fail (engine refusal 3, focus command 2, bleeding 1, non-boolean 1, Save checks 1, Save values 1, malformed verified 3); restored, all pass.
+- Run: not run. No `docs/verify.md` section covers Live mode or the desktop Settings page, and the Windows helper runs only on Windows CI and on-site. Practice mode is unchanged.
+- Checks: listed in the commit and the report.
+
+Handoff:
+- Files: `src/engine.ts`, `src/injector.ts`, `src/win-helper.ps1` (program check), `src/desktop/host.ts` (bleeding check, non-boolean checks), `src/desktop/save-form.ts` (keep unshown values, malformed verified), their tests, `docs/findings/build-005-focus-and-backends.md`, `docs/weakenings/build-005-focus-and-backends.md`.
+- Trap: `win-helper.ps1` C# was not compiled here (macOS). It mirrors `src-tauri/src/keys.rs`; the first real check is Windows CI only if a test loads the helper, otherwise on-site.
+- Setup for the office: the Node host now also needs `program_match` in the profile for Live mode. README (head-only) could say so.
+- Left: nothing in scope. Built on local branch `build/005-focus-and-backends-fix1`, pushed to `origin/build/005-focus-and-backends`.
+
+Decisions (Task 2 R1 builder; the plan file is at its size cap, so they live here): the Node host's default note names `program_match`. The Windows helper reads the program with `QueryFullProcessImageNameW` and compares only the file name, never returning it. An F or K command with no program field reads as blank, so it never matches. `bleeding_steps_back_first` counts as part of `bleeding` for checks. Save keeps every saved profile value the Settings page has no input for; a malformed `verified` reads as no checks.
+
+## 2026-12-04 builder: Task 2 Round 2 review fixes (R2.1, R2.2)
+
+Branch `build/005-focus-and-backends` (merged `origin/main` first).
+
+- R2.1 done. `src/desktop/save-form.ts`: `keptFromEdit` now gets the profile name. If all hidden (non-form) values plus the form's values validate, all are kept. Otherwise each hidden value is kept only if it validates alone with the form's values; an invalid one is dropped, so the shipped default comes back. A dropped value's `verified` flag is dropped too. Proof: 3 new tests in `src/desktop/save-form.test.ts` (invalid `after_each_depth`, `bleeding_steps_back_first`, `ten_to_fifteen_keys`). With the fix removed: 3 fail. With only the check-drop removed: 1 fails.
+- R2.2 done. `src/win-helper.ps1`: new `PkWin.ProgramMatchesPath(path, list)` (used by `ProgramMatches`) and `PkWin.RunKeys(keys, start, beforeFirst, beforeEach, send)` (used by the `K` handler; checks before the first key, then before every key). New `-SelfTest` switch: checks exact, case, comma-list, other-program, substring, empty, comma-only, and no-path matches, plus all keys sent, first-key refusal (`LOST_FOCUS 0`), and program or window change after key 1 (`LOST_FOCUS 1`, 1 of 3 sent); exits 0 or 1. It loads `PkWin` only; no stdin, pill, or key watch. `src/injector.test.ts`: (a) reads the real script on every OS and checks each guard; (b) new between-keys `LOST_FOCUS 1` of 3 test (first-key `LOST_FOCUS 0` test already existed); (c) on Windows runs `powershell.exe ... -SelfTest` and needs exit 0 (returns early elsewhere, so 0 skipped). Mutation proof on macOS: removing the program check in `TargetMatches`, the per-key check, the first-key check, `ProgramMatchesPath` in `ProgramMatches`, the program in `F`, or the K first guard each made 1 test fail.
+- Not proven here: PowerShell is not on this Mac, so the `-SelfTest` code and the new `RunKeys` call have not been run. Windows CI (`windows-latest`) is the first run. Errors from `SendWait` now pass through a delegate, so the `ERR` reply uses `GetBaseException().Message`.
+- Decision: `RunKeys` returns the reply; the `K` handler passes scriptblocks as `Func[bool]` and `Action[string]` (run on the same thread, so this works in Windows PowerShell 5.1).
+- Plan file was over `planMaxBytes` after the merge, so two old Decision log lines were shortened (same meaning).
+
+Checks: `node --test src/keymap.test.ts src/injector.test.ts src/engine.test.ts src/desktop/host.test.ts src/desktop/save-form.test.ts`: 154 pass, 0 fail, 0 skipped. `pnpm run build:desktop`: built. `cargo fmt --check`: clean. `cargo test`: 34 passed. `node scripts/merge-pr.mjs --check --fast`: see commit report.
+
+Handoff: files changed: `src/desktop/save-form.ts` (R2.1), `src/desktop/save-form.test.ts` (R2.1 tests; `saveEdit` takes an optional profile), `src/win-helper.ps1` (R2.2), `src/injector.test.ts` (R2.2 tests). Left: Windows CI must pass the live self-test. Trap: keep the exact `K` handler text in step with the regex in `src/injector.test.ts`.
+
+## 2026-12-04 builder: Task 2 R3.1
+
+Branch `build/005-focus-and-backends` (built on local `build/005-focus-and-backends-fix3`, merged `origin/main` first).
+
+- R3.1 done. `src/desktop/save-form.ts`: `keptFromEdit` no longer takes the Settings fallback (`shown`). It builds `before = {shipped base, ...old edit}` and `after = {shipped base, ...kept hidden values, ...form values}` and keeps a check only if `sameChecked(before, after, field)`. `src/desktop/host.ts`: new exported `sameChecked` (wraps the existing `valueOf`, so `bleeding` includes `bleeding_steps_back_first` and `ten_to_fifteen` includes `ten_to_fifteen_keys`); `mergeVerified` now calls it (same behavior).
+- Tests (`src/desktop/save-form.test.ts`): the R2.1 loop now runs on `eaglesoft` with only real verifiable keys in `verified`, and checks that the dropped value's check (or its parent's: `bleeding` for `bleeding_steps_back_first`, `ten_to_fifteen` for `ten_to_fifteen_keys`) is gone and reads `false`, while the others stay `true`. New: "Save from shipped defaults shown after an invalid edit does not keep the bleeding / ten_to_fifteen check" (form filled from `profilesSafe`).
+- CORE-9: with the old `save-form.ts` and `host.ts`, 4 of these tests fail (after_each_depth, bleeding_steps_back_first, fallback bleeding, fallback ten_to_fifteen). The ten_to_fifteen_keys case already passed before, because the old rule dropped any check on an unkept hidden field. Restored: all pass.
+- Run: not run. No `docs/verify.md` section covers the desktop Settings page.
+- Plan file was over `planMaxBytes` after the merge. Moved these Task 1 Decision log lines here (unchanged) and merged the Task 2 R1/R2 pointers:
+- Task 1 builder: `parseKeySpec` peels `ctrl+`/`alt+`/`shift+` prefixes only while a non-empty base remains, so `+` and `shift++` parse as the plus key and `alt+` is refused. Modifier order is kept as written. Single-character base keys keep their case (as before); named keys and modifiers are lowercased.
+- Task 1 builder: a blank or whitespace-only `program_match` stays valid (means "not set", as today); only a non-blank string with zero entries (`","`) is refused. Path-like entries are refused with one message.
+- Task 1 builder: `ten_to_fifteen_keys` is validated whenever present, even if the style is not `custom`, so a typo is caught before someone switches to `custom`.
+- Task 1 builder: `encodeActions` returns `null` (refuses the phrase) if a command key fails to parse; a fail-closed backstop behind validation.
+- Task 1 builder: README is head-agent only; the proposed patch is in the plan log.
+- Task 1 R1 builder: any control character anywhere in `program_match` (even alone, like `"\n"`) is refused with the existing "file names, not paths" message; a blank or spaces-only value stays valid as "not set".
+
+Checks: `node --test src/keymap.test.ts src/injector.test.ts src/engine.test.ts src/desktop/host.test.ts src/desktop/save-form.test.ts`: 156 pass, 0 fail, 0 skipped. `pnpm run build:desktop`: built. `cargo fmt --check`: ok. `cargo test`: 34 pass. `node scripts/merge-pr.mjs --check --fast`: see report.
+
+Handoff: files changed: `src/desktop/save-form.ts` and `src/desktop/host.ts` (R3.1), `src/desktop/save-form.test.ts` (tests), `docs/findings/build-005-focus-and-backends.md` (R3.1 answer), plan Decision log (trimmed). Left: nothing in scope.
+
+## 2026-12-04 builder: Task 2 R4.1
+
+Branch `build/005-focus-and-backends` (built on local `build/005-focus-and-backends-fix4`, merged `origin/main` first; the one conflict in the plan Decision log kept the branch's lines, which already point to the moved Task 1 notes).
+
+- R4.1 done. `src/desktop/host.ts`: removed `valueOf` and the `JSON.stringify` `sameValue`. New recursive `sameValue` uses `Object.is`, then element-by-element for arrays, then own keys for plain objects (key order ignored; `null` vs missing, `NaN` vs `null`, `{a: undefined}` vs `{}` all unequal). `sameChecked` now compares the field and its companion (`ten_to_fifteen_keys`, `bleeding_steps_back_first`) as two separate values. `mergeVerified` and `keptFromEdit` use it unchanged.
+- Tests: `src/desktop/host.test.ts` new "a check compares its companion strictly" (null vs missing for both companions is unequal; reordered key maps equal; a changed key unequal). `src/desktop/save-form.test.ts` R2.1 loop gained `ten_to_fifteen_keys: null` and `bleeding_steps_back_first: null` on `eaglesoft`: Save drops the value and the check reads `false`.
+- CORE-9: with the old `host.ts`, 2 tests fail (the new host test and the `ten_to_fifteen_keys: null` Save test). The `bleeding_steps_back_first: null` case already passed, because shipped eaglesoft sets it to `false`, and `null` vs `false` differed even as JSON. Restored: all pass.
+- Decision: own-key compare treats a key holding `undefined` as different from a missing key (strictest choice; saved JSON never holds `undefined`).
+- Run: not run. No `docs/verify.md` section covers the desktop Settings page.
+
+Checks: `node --test src/keymap.test.ts src/injector.test.ts src/engine.test.ts src/desktop/host.test.ts src/desktop/save-form.test.ts`: 159 pass, 0 fail, 0 skipped. `pnpm run build:desktop`: built. `cargo fmt --check`: ok. `cargo test`: 34 pass. `node scripts/merge-pr.mjs --check --fast`: see report.
+
+Handoff: files changed: `src/desktop/host.ts` (R4.1), `src/desktop/host.test.ts` and `src/desktop/save-form.test.ts` (tests), `docs/findings/build-005-focus-and-backends.md` (R4.1 answer), plan Decision log (one short R4.1 line). Left: nothing in scope.

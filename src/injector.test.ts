@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { Keystroke } from "./keymap.ts";
 import { stoppedCount } from "./focus.ts";
 import {
@@ -87,17 +90,22 @@ test("the Windows typing command carries the window match as base64 so spaces ar
     { key: "3", mods: [] },
     { key: "b", mods: ["shift"] },
   ];
-  const [cmd, delay, match, ...sent] = typeCommand(
+  const [cmd, delay, match, program, ...sent] = typeCommand(
     keys,
     40,
     "Perio Exam",
+    "chrome.exe, msedge.exe",
   ).split("\t");
   assert.deepEqual([cmd, delay, sent], ["K", "40", ["3", "+b"]]);
   assert.equal(
     Buffer.from(match ?? "", "base64").toString("utf8"),
     "Perio Exam",
   );
-  assert.equal(typeCommand(keys, 40).split("\t")[2], "");
+  assert.equal(
+    Buffer.from(program ?? "", "base64").toString("utf8"),
+    "chrome.exe, msedge.exe",
+  );
+  assert.deepEqual(typeCommand(keys, 40).split("\t").slice(2, 4), ["", ""]);
 });
 
 test("the Windows pill status command is plain ASCII on one line", () => {
@@ -106,11 +114,18 @@ test("the Windows pill status command is plain ASCII on one line", () => {
 });
 
 test("the Windows focus check sends the window match as base64 and reads back a status only", () => {
-  const [cmd, match] = focusCommand("Perio Exam").split("\t");
+  const [cmd, match, program] = focusCommand(
+    "Perio Exam",
+    "chrome.exe, msedge.exe",
+  ).split("\t");
   assert.equal(cmd, "F");
   assert.equal(
     Buffer.from(match ?? "", "base64").toString("utf8"),
     "Perio Exam",
+  );
+  assert.equal(
+    Buffer.from(program ?? "", "base64").toString("utf8"),
+    "chrome.exe, msedge.exe",
   );
   assert.equal(parseFocusReply("F\tMATCH"), "match");
   assert.equal(parseFocusReply("F\tEMPTY"), "empty");
@@ -126,6 +141,41 @@ test("a failed focus check says whether no window or the wrong window is in fron
   );
 });
 
+test("the not-focused note names the profile's software, or says dental software when it has no label", () => {
+  assert.equal(
+    focusProblem("mismatch", "Perio Exam", "Patterson Eaglesoft"),
+    'Paused: Patterson Eaglesoft window is not focused (looking for "Perio Exam").',
+  );
+  assert.equal(
+    focusProblem("mismatch", "Chart", "Dentrix"),
+    'Paused: Dentrix window is not focused (looking for "Chart").',
+  );
+  for (const label of [undefined, "", "   "])
+    assert.equal(
+      focusProblem("mismatch", "Chart", label),
+      'Paused: Dental software window is not focused (looking for "Chart").',
+    );
+  assert.doesNotMatch(focusProblem("mismatch", "Chart"), /Eaglesoft/);
+});
+
+test("F1 to F12 become SendKeys {F1}..{F12} and macOS key codes, with modifiers", () => {
+  const codes = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111];
+  for (let n = 1; n <= 12; n += 1) {
+    assert.equal(toSendKeys({ key: `f${n}`, mods: [] }), `{F${n}}`);
+    assert.equal(
+      toAppleScript({ key: `f${n}`, mods: [] }),
+      `key code ${codes[n - 1]}`,
+    );
+  }
+  assert.equal(toSendKeys({ key: "f10", mods: ["ctrl", "shift"] }), "^+{F10}");
+  assert.equal(
+    toAppleScript({ key: "f3", mods: ["alt"] }),
+    "key code 99 using {option down}",
+  );
+  assert.equal(toSendKeys({ key: "+", mods: ["shift"] }), "+{+}");
+  assert.equal(toSendKeys({ key: "g", mods: ["alt"] }), "%g");
+});
+
 test("the helper's DESKTOP line is read, and only a non-Default desktop warns", () => {
   assert.equal(desktopFromLine("DESKTOP\tDefault"), "Default");
   assert.equal(desktopFromLine("DESKTOP\texebox-12"), "exebox-12");
@@ -136,6 +186,11 @@ test("the helper's DESKTOP line is read, and only a non-Default desktop warns", 
     isolatedDesktopWarning("exebox-12") ?? "",
     /isolated Windows desktop "exebox-12".*start-periokey\.bat/,
   );
+  assert.match(
+    isolatedDesktopWarning("exebox-12") ?? "",
+    /will not reach the dental software\./,
+  );
+  assert.doesNotMatch(isolatedDesktopWarning("exebox-12") ?? "", /Eaglesoft/);
 });
 
 function feedHelperLines(lines: string[], hotkeyActive: boolean) {
@@ -269,4 +324,112 @@ test("a hotkey that was active stops counting presses once the helper exits", as
 test("macOS and Linux get no typing injector, so Live mode is refused there", () => {
   assert.equal(createOsInjector("darwin"), null);
   assert.equal(createOsInjector("linux"), null);
+});
+
+const decode = (b64: string | undefined): string =>
+  Buffer.from(b64 ?? "", "base64").toString("utf8");
+
+test("the Windows helper gets the program file name on every focus check and typed phrase", async () => {
+  const { proc, helper, written } = fakeHelper();
+  const injector = windowsInjectorFromProcess(helper);
+  const focus = injector.focusCheck("Perio Exam", "Eaglesoft.exe");
+  await settle();
+  proc.stdout.write("F\tMISMATCH\n");
+  assert.equal(await focus, "mismatch");
+  const typing = injector.type(
+    [{ key: "3", mods: [] }],
+    10,
+    "Perio Exam",
+    "Eaglesoft.exe",
+  );
+  await settle();
+  proc.stdout.write("LOST_FOCUS 0\n");
+  await assert.rejects(typing, /lost focus after 0 of 1 keys/);
+  const [f, k] = written.map((line) => line.trimEnd().split("\t"));
+  assert.deepEqual(
+    [f?.[0], decode(f?.[1]), decode(f?.[2])],
+    ["F", "Perio Exam", "Eaglesoft.exe"],
+  );
+  assert.deepEqual(
+    [k?.[0], decode(k?.[2]), decode(k?.[3]), k?.[4]],
+    ["K", "Perio Exam", "Eaglesoft.exe", "3"],
+  );
+});
+
+test("the Windows helper reports a focus or program switch between keys with the keys already sent", async () => {
+  const { proc, helper, written } = fakeHelper();
+  const injector = windowsInjectorFromProcess(helper);
+  const typing = injector.type(
+    [
+      { key: "3", mods: [] },
+      { key: "2", mods: [] },
+      { key: "4", mods: [] },
+    ],
+    10,
+    "Perio Exam",
+    "Eaglesoft.exe",
+  );
+  await settle();
+  proc.stdout.write("LOST_FOCUS 1\n");
+  await assert.rejects(typing, /lost focus after 1 of 3 keys/);
+  const k = written[0]?.trimEnd().split("\t");
+  assert.deepEqual(k?.slice(4), ["3", "2", "4"]);
+  assert.equal(decode(k?.[3]), "Eaglesoft.exe");
+});
+
+const HELPER = fileURLToPath(new URL("./win-helper.ps1", import.meta.url));
+const helperText = readFileSync(HELPER, "utf8");
+const block = (text: string, start: RegExp, end: RegExp): string => {
+  const from = text.search(start);
+  assert.notEqual(from, -1, `missing ${start}`);
+  const rest = text.slice(from);
+  const to = rest.slice(1).search(end);
+  return to === -1 ? rest : rest.slice(0, to + 1);
+};
+
+// why: a fake helper cannot prove the real one checks the program, so the guards are read from the real script on every OS.
+test("the real Windows helper checks the window title and the program before the first key and before every key", () => {
+  const cs = (name: string) =>
+    block(helperText, new RegExp(`public static \\w+ ${name}\\(`), /\n  \S/);
+  assert.match(
+    cs("ProgramMatches"),
+    /return ProgramMatchesPath\(ProgramPath\(h\), programMatch\)/,
+  );
+  assert.match(
+    cs("WindowMatches"),
+    /if \(string\.IsNullOrEmpty\(needle\)\) return false;/,
+  );
+  assert.match(
+    cs("TargetMatches"),
+    /return ProgramMatches\(h, programMatch\) && WindowMatches\(h, windowMatch\);/,
+  );
+  assert.match(cs("Focus"), /TargetMatches\(h, needle, programMatch\)/);
+  const run = cs("RunKeys");
+  assert.match(run, /if \(!beforeFirst\(\)\) return "LOST_FOCUS 0";/);
+  assert.match(
+    run,
+    /for \(int i = start; i < keys\.Length; i\+\+\) \{\s*if \(!beforeEach\(\)\) return "LOST_FOCUS " \+ sent;\s*send\(keys\[i\]\);/,
+  );
+  const f = block(helperText, /elseif \(\$line -eq "F"/, /\n {4}\}/);
+  assert.match(f, /\$program = .*FromBase64String\(\$fparts\[2\]\)/);
+  assert.match(f, /\[PkWin\]::Focus\(\$match, \$program\)/);
+  const k = block(helperText, /if \(\$line\.StartsWith\("K`t"\)\)/, /\n {4}\}/);
+  assert.match(k, /\$program = .*FromBase64String\(\$parts\[3\]\)/);
+  assert.match(
+    k,
+    /\[PkWin\]::RunKeys\(\$parts, 4,\s*\[Func\[bool\]\]\{ \[PkWin\]::TargetMatches\(\$window, \$match, \$program\) \},\s*\[Func\[bool\]\]\{ \$front = \[PkWin\]::GetForegroundWindow\(\); \(\$front -eq \$window\) -and \[PkWin\]::TargetMatches\(\$front, \$match, \$program\) \},\s*\[Action\[string\]\]\{ param\(\$key\) \[System\.Windows\.Forms\.SendKeys\]::SendWait\(\$key\)/,
+  );
+  assert.equal(helperText.match(/SendWait\(/g)?.length, 1);
+});
+
+// why: only Windows can compile and run the helper's C#; windows-latest CI runs this live.
+test("the real Windows helper passes its self-test of program names and typing guards", () => {
+  if (process.platform !== "win32") return;
+  const run = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", HELPER, "-SelfTest"],
+    { encoding: "utf8", timeout: 120_000 },
+  );
+  assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+  assert.match(run.stdout, /SELFTEST OK/);
 });

@@ -1,0 +1,4 @@
+- src/engine.test.ts: AI-correction test marks undo verified; shared live profiles add program_match because Live now requires both; new tests prove unverified refusal, missing-program refusal, and wrong-program pause.
+- src/desktop/host.test.ts: only new tests and imports were added (verified merging, custom 10 to 15 choice, bleeding_steps_back_first reset, non-boolean check rejection); no existing assertion changed.
+- src/desktop/save-form.test.ts: only new tests and widened imports were added (Save keeps checks, 10 to 15 map, and non-form fields, and repairs malformed verified values); no existing assertion changed.
+- src/injector.test.ts: isolated-desktop test adds software-agnostic assertions; type and focus command tests read the new program field and check both blank fields with slice(2, 4), which is stricter.

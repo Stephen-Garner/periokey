@@ -1,4 +1,4 @@
-import { TEN_TO_FIFTEEN_STYLES, type Profile } from "../keymap.ts";
+import { isKeyVerified, type Profile, type VerifiableKey } from "../keymap.ts";
 import type { Action } from "../parser.ts";
 import { SITES_PER_TOOTH, TEETH, applyToChart, emptyChart } from "../chart.ts";
 import { pickProvider } from "../config.ts";
@@ -10,6 +10,7 @@ import {
   profilesSafe,
   saveSettings,
   tauri,
+  tenToFifteenChoices,
   type KeyStatus,
   type Settings,
 } from "./host.ts";
@@ -87,6 +88,18 @@ function fillForm(savedProfile = false): void {
 
 function fillKeys(profile: Profile | undefined): void {
   if (!profile) return;
+  el("keysHeading").textContent = `${profile.label} keys`;
+  for (const badge of document.querySelectorAll<HTMLElement>("[data-verified]"))
+    badge.hidden = isKeyVerified(
+      profile,
+      badge.dataset.verified as VerifiableKey,
+    );
+  for (const select of document.querySelectorAll<HTMLSelectElement>(
+    '[data-key="ten_to_fifteen"]',
+  ))
+    select.replaceChildren(
+      ...tenToFifteenChoices(profile).map((s) => new Option(s, s)),
+    );
   for (const field of keyFields())
     field.value = String(profile[field.dataset.key as keyof Profile] ?? "");
 }
@@ -270,11 +283,6 @@ await tauri.event.listen<Record<string, unknown>>(
     }
   },
 );
-
-for (const select of document.querySelectorAll<HTMLSelectElement>(
-  '[data-key="ten_to_fifteen"]',
-))
-  select.replaceChildren(...TEN_TO_FIFTEEN_STYLES.map((s) => new Option(s, s)));
 
 for (const button of document.querySelectorAll<HTMLElement>("[data-mode]"))
   button.addEventListener("click", () => {

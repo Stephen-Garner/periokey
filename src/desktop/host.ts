@@ -1,6 +1,13 @@
 import eaglesoft from "../../profiles/eaglesoft.json" with { type: "json" };
 import generic from "../../profiles/generic.json" with { type: "json" };
-import { profilesFrom, type Keystroke, type Profile } from "../keymap.ts";
+import {
+  TEN_TO_FIFTEEN_STYLES,
+  VERIFIABLE_KEYS,
+  profilesFrom,
+  type Keystroke,
+  type Profile,
+  type VerifiableKey,
+} from "../keymap.ts";
 import { readConfig, type Config } from "../config.ts";
 import {
   typeReplyLog,
@@ -80,13 +87,83 @@ export function settingsFrom(raw: string): Settings {
   };
 }
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+// why: JSON.stringify turns undefined into null inside arrays, so a dropped null value looked unchanged and kept its check.
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
+      return false;
+    return a.every((item, i) => sameValue(item, b[i]));
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every(
+    (key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]),
+  );
+}
+
+// why: the 10 to 15 key list and stepping back before bleeding change what those keys type, so they need a new check.
+const COMPANIONS: Partial<Record<VerifiableKey, string>> = {
+  ten_to_fifteen: "ten_to_fifteen_keys",
+  bleeding: "bleeding_steps_back_first",
+};
+
+export function sameChecked(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+  field: VerifiableKey,
+): boolean {
+  const companion = COMPANIONS[field];
+  return (
+    sameValue(a[field], b[field]) &&
+    (companion === undefined || sameValue(a[companion], b[companion]))
+  );
+}
+
+// why: a check holds only for the tested value; an edit that changes it is unchecked unless the edit says otherwise.
+function mergeVerified(
+  base: Record<string, unknown>,
+  edit: Record<string, unknown>,
+  merged: Record<string, unknown>,
+): unknown {
+  if (edit.verified !== undefined && !isPlainObject(edit.verified))
+    return edit.verified;
+  const editVerified = (edit.verified ?? {}) as Record<string, unknown>;
+  const verified: Record<string, unknown> = {
+    ...(isPlainObject(base.verified) ? base.verified : {}),
+    ...editVerified,
+  };
+  for (const field of VERIFIABLE_KEYS) {
+    // why: a non-boolean value is kept so validateProfile rejects it, not silently replaced.
+    if (Object.hasOwn(editVerified, field) && editVerified[field] !== undefined)
+      continue;
+    if (!sameChecked(base, merged, field)) verified[field] = false;
+  }
+  return verified;
+}
+
 export function profilesWith(edits: ProfileEdits): Map<string, Profile> {
   return profilesFrom(
-    BASE_PROFILES.map((base) => {
-      const name = (base as { name: string }).name;
-      return { ...(base as object), ...edits[name], name };
+    BASE_PROFILES.map((raw) => {
+      const base = raw as Record<string, unknown>;
+      const name = base.name as string;
+      const edit = (edits[name] ?? {}) as Record<string, unknown>;
+      const merged = { ...base, ...edit, name };
+      return { ...merged, verified: mergeVerified(base, edit, merged) };
     }),
   );
+}
+
+// why: "custom" needs a 10 to 15 key list, so it is offered only on a profile that has one.
+export function tenToFifteenChoices(profile: Profile): string[] {
+  const custom =
+    profile.ten_to_fifteen_keys !== undefined ||
+    profile.ten_to_fifteen === "custom";
+  return TEN_TO_FIFTEEN_STYLES.filter((style) => style !== "custom" || custom);
 }
 
 export function profilesSafe(edits: ProfileEdits): Map<string, Profile> {
