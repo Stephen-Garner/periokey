@@ -176,6 +176,7 @@ test("INV-7: the missing-BAA note names the chosen service and is blank once con
     /HIPAA BAA with Deepgram/,
   );
   assert.match(missingBaaNote(readConfig({})), /HIPAA BAA/);
+  assert.doesNotMatch(missingBaaNote(readConfig({})), /Settings/);
   assert.equal(
     missingBaaNote(
       readConfig({ OPENAI_API_KEY: "oa", PERIOKEY_BAA_ACK: "openai" }),

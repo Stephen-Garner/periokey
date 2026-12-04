@@ -117,7 +117,7 @@ export function baaAcknowledgedFor(config: Config): boolean {
 export function missingBaaNote(config: Config): string {
   if (baaAcknowledgedFor(config)) return "";
   if (!config.provider)
-    return "Live mode needs a speech service with a signed HIPAA BAA. Choose a service, then confirm its BAA in Settings, or use Practice mode.";
+    return "Live mode needs a speech service with a signed HIPAA BAA. Choose a service and confirm its signed BAA, or use Practice mode.";
   const name = NAMES[config.provider];
   return `Live mode is off until the office confirms a signed HIPAA BAA with ${name}. Add ${config.provider} to PERIOKEY_BAA_ACK, or use Practice mode.`;
 }

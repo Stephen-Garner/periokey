@@ -1,7 +1,7 @@
 #[cfg(target_os = "windows")]
 mod win {
     use super::{
-        build_foreground_report, elevation_from, named_vk, target_matches, type_each,
+        build_foreground_report, elevation_from, named_vk, target_matches, title_fits, type_each,
         ElevationState, ForegroundReport, STOPPED_UP_TO,
     };
     use crate::Key;
@@ -32,13 +32,14 @@ mod win {
     };
 
     // why: titles hold patient names; they are compared here and never returned or logged.
-    fn title_has(hwnd: HWND, needle: &str) -> bool {
+    fn title_has(hwnd: HWND, window_match: &str) -> bool {
         let mut buf = [0u16; 512];
         let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
         len > 0
-            && String::from_utf16_lossy(&buf[..len as usize])
-                .to_lowercase()
-                .contains(needle)
+            && title_fits(
+                &String::from_utf16_lossy(&buf[..len as usize]),
+                window_match,
+            )
     }
 
     // why: the path of the program file holds no patient data; it is compared, never returned.
@@ -135,7 +136,7 @@ mod win {
             );
         }
         let (path, target) = inspect_process(front);
-        let title = title_matches(front, &window_match.to_lowercase());
+        let title = title_matches(front, window_match);
         build_foreground_report(
             true,
             true,
@@ -147,16 +148,16 @@ mod win {
         )
     }
 
-    fn matches(front: HWND, needle: &str, program: &str) -> bool {
+    fn matches(front: HWND, window_match: &str, program: &str) -> bool {
         target_matches(program_path(front).as_deref(), program, || {
-            title_matches(front, needle)
+            title_matches(front, window_match)
         })
     }
 
     // why: a Perio Exam left open behind another Eaglesoft window must not match, so only the
     // control that has keyboard focus and the windows that contain it are checked.
-    fn title_matches(front: HWND, needle: &str) -> bool {
-        if needle.is_empty() {
+    fn title_matches(front: HWND, window_match: &str) -> bool {
+        if window_match.trim().is_empty() {
             return false;
         }
         let mut info: GUITHREADINFO = unsafe { std::mem::zeroed() };
@@ -172,7 +173,7 @@ mod win {
             if hwnd.is_null() {
                 return false;
             }
-            if unsafe { IsIconic(hwnd) } == 0 && title_has(hwnd, needle) {
+            if unsafe { IsIconic(hwnd) } == 0 && title_has(hwnd, window_match) {
                 return true;
             }
             if hwnd == front {
@@ -192,7 +193,7 @@ mod win {
         if unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), 2) } == 0 {
             return "EMPTY";
         }
-        if matches(hwnd, &window_match.to_lowercase(), program_match) {
+        if matches(hwnd, window_match, program_match) {
             "MATCH"
         } else {
             "MISMATCH"
@@ -298,9 +299,8 @@ mod win {
             Ok(presses) => presses,
             Err(message) => return format!("ERR {message}"),
         };
-        let needle = window_match.to_lowercase();
         let target = unsafe { GetForegroundWindow() };
-        if target.is_null() || !matches(target, &needle, program_match) {
+        if target.is_null() || !matches(target, window_match, program_match) {
             return "LOST_FOCUS 0".into();
         }
         type_each(
@@ -308,7 +308,7 @@ mod win {
             stopped,
             |sent| {
                 let front = unsafe { GetForegroundWindow() };
-                if front != target || !matches(front, &needle, program_match) {
+                if front != target || !matches(front, window_match, program_match) {
                     return Some(format!("LOST_FOCUS {sent}"));
                 }
                 if modifier_held() {
@@ -486,6 +486,13 @@ fn program_is(path: &str, wanted: &str) -> bool {
         .map(str::trim)
         .filter(|entry| !entry.is_empty())
         .any(|entry| name.eq_ignore_ascii_case(entry))
+}
+
+// why: a blank or spaces-only filter would match any title with a space, so it matches nothing.
+#[cfg(any(target_os = "windows", test))]
+fn title_fits(title: &str, window_match: &str) -> bool {
+    let needle = window_match.trim().to_lowercase();
+    !needle.is_empty() && title.to_lowercase().contains(&needle)
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -752,6 +759,23 @@ mod tests {
         assert!(!target_matches(eaglesoft, "", || true));
         assert!(!target_matches(eaglesoft, "Eaglesoft.exe", || false));
         assert!(target_matches(eaglesoft, "Eaglesoft.exe", || true));
+    }
+
+    #[test]
+    fn a_blank_window_filter_matches_no_title_even_in_the_right_program() {
+        let eaglesoft = Some(r"C:\EagleSoft\Eaglesoft.exe");
+        let ledger = "Patient Ledger - Eaglesoft";
+        for blank in ["", " ", "   ", "\t"] {
+            assert!(!title_fits(ledger, blank), "{blank:?} matched");
+            assert!(!target_matches(eaglesoft, "Eaglesoft.exe", || title_fits(
+                ledger, blank
+            )));
+        }
+        assert!(target_matches(eaglesoft, "Eaglesoft.exe", || title_fits(
+            "Perio Exam - Eaglesoft",
+            " PERIO exam "
+        )));
+        assert!(!title_fits(ledger, "perio"));
     }
 
     #[test]
