@@ -1,6 +1,6 @@
 ---
 id: 6
-status: in_review
+status: in_progress
 depends_on: [5]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -68,4 +68,7 @@ Add a PHI-free foreground window/program and Windows admin-elevation (UIPI) dete
 Task 1 (`006-1`, PR #63):
 Round 1 (2026-12-04): reviewed 64f231d, changes needed, 1 important (Astra receipt 006-1-2136bfe5.json) and 0 important, 1 nit (Neon High approve).
 Round 2 (2026-12-04): reviewed 20874c1, changes needed, 1 important (Astra receipt 006-1-4280e33b.json; both code fixes accepted, R1.1 note length 347 > 300) and 0 important, 1 nit (Neon High approve).
-Round 3 (2026-12-04): reviewed 665840e, approve, 0 findings (Astra receipt 006-1-20fefa76.json + Neon High, LEVEL standard, 3 rulings allowed).
+Round 3 (2026-12-04): reviewed 665840e, approve, 0 findings (Astra receipt 006-1-20fefa76.json + Neon High, LEVEL standard, 3 rulings allowed). Merged PR #63 at bc30ef3.
+
+Task 2 (`006-2`, PR #70):
+Round 1 (2026-12-04): reviewed b0a88ff, changes needed, 4 important (Astra receipt 006-2-65723c8a.json) and 0 important, 3 nit (Neon High approve).
