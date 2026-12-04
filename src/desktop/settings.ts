@@ -55,6 +55,7 @@ import {
   createSettingsState,
   saveMode,
 } from "./settings-state.ts";
+import { commitCheck, createDeleteButton } from "./settings-actions.ts";
 
 type View = {
   status: string;
@@ -187,7 +188,9 @@ function fillProfiles(wanted: string): void {
   fillKeys(profiles.get(select.value));
 }
 
-let deleteArmed = "";
+const deleteButton = createDeleteButton((text) => {
+  el("deleteProfile").textContent = text;
+});
 
 function fillKeys(profile: Profile | undefined): void {
   if (!profile) return;
@@ -196,8 +199,7 @@ function fillKeys(profile: Profile | undefined): void {
   el("labelField").hidden = !custom;
   keyInput("label").disabled = !custom;
   el("deleteProfile").hidden = !custom;
-  deleteArmed = "";
-  el("deleteProfile").textContent = "delete";
+  deleteButton.reset();
   for (const badge of document.querySelectorAll<HTMLElement>("[data-verified]"))
     badge.hidden = isKeyVerified(
       profile,
@@ -582,17 +584,15 @@ async function saveCheck(
     verified,
   );
   if (typeof next === "string") return next;
-  try {
-    await saveSettings(next);
-  } catch {
-    return "Could not save the check. Try again.";
-  }
-  settings = next;
-  settingsState.set(next);
-  // why: a label edited before Mark verified must show in the dropdown at once.
-  fillProfiles(profileName());
-  await tauri.event.emit("settings-changed");
-  return verified ? MARKED : "Unmarked.";
+  return commitCheck(next, profileName(), verified ? MARKED : "Unmarked.", {
+    save: saveSettings,
+    keep: (kept) => {
+      settings = kept;
+      settingsState.set(kept);
+    },
+    refreshProfiles: fillProfiles,
+    announce: () => tauri.event.emit("settings-changed"),
+  });
 }
 
 // why: new, duplicate, delete, and import write from the file as it is now, like Save, then the pill and the dropdown move to the result.
@@ -649,17 +649,12 @@ el("duplicateProfile").addEventListener("click", () => {
 });
 el("deleteProfile").addEventListener("click", () => {
   const name = profileName();
-  if (deleteArmed !== name) {
-    deleteArmed = name;
-    el("deleteProfile").textContent = "press again to delete";
-    return;
-  }
-  deleteArmed = "";
-  el("deleteProfile").textContent = "delete";
-  void oneWrite(() =>
-    profileWrite(
-      (current) => deleteCustomProfile(current, name),
-      "Profile deleted.",
+  deleteButton.press(name, () =>
+    oneWrite(() =>
+      profileWrite(
+        (current) => deleteCustomProfile(current, name),
+        "Profile deleted.",
+      ),
     ),
   );
 });

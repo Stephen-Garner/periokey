@@ -77,11 +77,9 @@ Ship unverified starting profiles for 9 dental PMS apps alongside Eaglesoft and 
 - Task 1 builder: `BASE_PROFILES` order is `eaglesoft`, the 9 new programs in plan order, then `generic`; `BASE_PROFILE_NAMES` is built from that list so it never drifts from it.
 - Task 1 builder: a label is only checked for non-empty trimmed text; the stored label is not trimmed, so existing saved labels keep their exact text.
 - Task 1 pre-review fix: `loadProfiles(dir, listDir = readdirSync)` takes an optional file lister, so a test can hand it an unsorted list; product callers are unchanged.
-- Task 2 builder: `sanitizeProfile` and `PROFILE_FIELDS` live in `host.ts` (re-exported from `custom-profiles.ts`) to avoid an import loop; it also allowlists inside `ten_to_fifteen_keys` and `verified`.
-- Task 2 builder: `settingsFrom` drops custom entries with a shipped or bad name or that fail validation; `profilesSafe` skips a broken one.
-- Task 2 builder: a custom edit sits in `profileEdits` while the form works; Save and Mark verified fold it into `customProfiles` (`foldCustomEdits`). Its own checks clear on a window or program change.
-- Task 2 builder: new profiles copy `generic`; delete needs a second press (no `confirm()` in Tauri); the pill holds a pick for a not-yet-loaded profile until its next reload. Details: plan log, Task 2 note.
+- Task 2 builder: `sanitizeProfile` lives in `host.ts` (no import loop). Bad custom entries drop on load. Custom edits fold into `customProfiles` on Save and Mark verified. Delete takes two presses. Details: plan log.
 - Task 2 R1 fix: blank custom target saves as `""`; pick helper in `reload.ts`.
+- Task 2 R2 fix: delete button and check-save refresh are DOM-free helpers in `settings-actions.ts`, so tests reach them.
 
 ## Review
 
