@@ -3,21 +3,20 @@
 Rewritten by the head agent at the end of each thread. Keep it to 30 lines or fewer (the checker enforces this).
 
 ## Current state
-- 2026-12-04: **Slice 002 is `done` and merged on `main` (PR #21, `c76028d`)** after dual blind approval (0/0, `LEVEL: deep`, `SECURITY: clear`) from Codex Astra (`docs/receipts/002-1-34ff3477.json`) and Gemini 4 Neon High. `src/engine.ts`, `src/engine.test.ts`, `src/server.ts`, `src/injector.ts`, and `src/injector.test.ts` are landed with full tests passing.
-- Live typing on macOS is refused (`createOsInjector("darwin")` returns `null`) until Slice 009's native PID-bound `CGEvent` backend lands; Practice mode works on macOS.
-- Unplanned roadmap rows are now 003 (Tauri v2 desktop app) through 012. Automated overnight loop is ON with a 25-minute T3 Code scheduled monitor (`docs/decisions/003-loop-monitoring.md`).
+- 2026-12-04: **Slice 003 is `done` and merged on `main` (PR #26 at `a732c73`, PR #29 at `cb4233d`)** after dual blind approval (0/0) from Codex Astra (`docs/receipts/003-1-d3a268f9.json`, `docs/receipts/003-2-48deb173.json`) and Gemini 4 Neon High.
+- The Tauri v2 desktop app shell (`src-tauri/`, `src/desktop/`, `desktop/`, `assets/periokey-logo.svg`, `pnpm run build:desktop`) is landed with 31 Rust unit tests and full Node/desktop tests passing, including R4.1 (missing vs blank/damaged `settings.json`), R4.2 (`reload.ts` `createReloadRunner`), macOS Live refusal (`desktopInjectorFor`), and serialized settings recovery/writes (`settings-state.ts`).
+- Unplanned roadmap rows are now 004 (Windows CI + NSIS installer hardening) through 012. Automated overnight loop is ON with a 25-minute T3 Code scheduled monitor (`docs/decisions/003-loop-monitoring.md`).
 
 ## Open branches
-- `origin/build/000-tauri-desktop` (PR #1 closed): reference code for Slice 003 (Tauri v2 desktop app shell, Rust backend, desktop windows).
-- `origin/build/001-core-engine-2` (PR #17 closed): superseded by merged Slice 002 (PR #21).
-- `lead/002-thread` (PR #19): Slice 002 head thread record, merged last.
+- `origin/build/000-tauri-desktop` (PR #1 closed) and `origin/build/001-core-engine-2` (PR #17 closed): historical parked reference branches, now superseded by merged Slices 001, 002, and 003.
+- `lead/003-thread` (PR #24): Slice 003 head thread record, merged last.
 
 ## Next step
-- Plan, open, build, dual-review (Codex Astra + Gemini 4 Neon High), merge, and close **Slice 003**: Tauri v2 desktop app shell ported from `origin/build/000-tauri-desktop` (no-focus pill, Settings and Practice windows, Windows `SendInput` + PHI-free focus/program check, OS credential store) with R4.1 (missing vs empty settings file) and R4.2 (`reloadSeq` unit test) fixed from day 1.
-- Split Slice 003 into 2 to 3 focused tasks (about 10 to 20 files per PR, keeping Rust backend/config separate from desktop HTML/CSS/TS UI) so each task converges cleanly within `maxTaskReviewRounds` (4).
+- Plan, open, build, dual-review (Codex Astra + Gemini 4 Neon High), merge, and close **Slice 004**: Windows CI verification and NSIS installer hardening (`.github/workflows/ci.yml` with `windows-latest` `cargo test` + Tauri NSIS build, `.github/workflows/release.yml`, version sync check across `package.json`/`Cargo.toml`/`tauri.conf.json`, and clean installer/updater metadata).
+- Keep Slice 004 small (1 to 2 tasks) so reviews converge cleanly within `maxTaskReviewRounds` (4).
 
 ## Watch out for
-- Always pass a unique single-token `Task: 003-1` (then `003-2`, etc.), `Branch: origin/<branch>`, and explicitly remind reviewers to run `git fetch -q origin && node scripts/receipt.mjs fingerprints origin/<branch>` once cleanly with full untruncated output.
-- Verify every answer line in `docs/findings/<branch>.md` is 10 to 300 chars and matches the PR branch filename before review/merge.
-- Run Practice verify checks with `PORT=4318 node src/server.ts` (directly via `node`, not `pnpm start`, so `kill "$PID"` stops Node cleanly; never `pkill`).
-- Keep Slices 003 through 010 focused and small; stop the loop cleanly once Slice 010 is `done`.
+- Always pass a unique single-token `Task: 004-1` (etc.), `Branch: origin/<branch>`, and remind reviewers to run `git fetch -q origin && node scripts/receipt.mjs fingerprints origin/<branch>` once cleanly with full untruncated output.
+- Verify `docs/weakenings/<branch>.md` and `docs/findings/<branch>.md` (10 to 300 chars per note, matching PR branch filename) before launching reviews.
+- Remember `.github/workflows/` changes count as weakenings (`check-settings-changed`) and need a plain reason line in `docs/weakenings/<branch>.md` plus reviewer ruling.
+- Keep Slices 004 through 010 focused and small; stop the loop cleanly once Slice 010 is `done` (Slices 011 and 012 are blocked on Stephen).

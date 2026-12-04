@@ -1,0 +1,1 @@
+- eslint.config.mjs: it only tells ESLint to skip build output folders (desktop/js, src-tauri/target, src-tauri/gen), so no source file loses a lint rule.

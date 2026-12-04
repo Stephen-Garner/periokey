@@ -116,7 +116,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -489,12 +489,41 @@ export function receiptMatches(fresh, written, expectedSlice = null) {
   return JSON.stringify(fresh) === JSON.stringify(written);
 }
 
+// Codex moves a finished record from sessions/YYYY/MM/DD/<name>.jsonl to archived_sessions/<name>.jsonl.
+// Where such a record would be now, or null for any other path.
+export function archivedSessionPath(sessionPath) {
+  if (typeof sessionPath !== 'string' || sessionPath.split('/').includes('..')) return null;
+  const m = sessionPath.match(/^(.*)\/sessions\/\d{4}\/\d{2}\/\d{2}\/([^/]+\.jsonl)$/);
+  return m && !m[2].includes('..') ? `${m[1]}/archived_sessions/${m[2]}` : null;
+}
+
+// Reads a session record at its path or, only when that is gone, at its archived path: { text, path }
+// with the path read. readFile(path) -> text; without it, the disk, where each path read must be a
+// plain file, never a symlink. When neither can be read, throws the first error.
+export function readSessionFile(sessionPath, readFile) {
+  const read = readFile ?? ((p) => {
+    if (!lstatSync(p).isFile()) throw new Error(`${p} is not a plain file`);
+    return readFileSync(p, 'utf8');
+  });
+  try {
+    return { text: read(sessionPath), path: sessionPath };
+  } catch (first) {
+    const moved = first?.code === 'ENOENT' ? archivedSessionPath(sessionPath) : null;
+    if (!moved) throw first;
+    try {
+      return { text: read(moved), path: moved };
+    } catch (e) {
+      throw e?.code === 'ENOENT' ? first : e;
+    }
+  }
+}
+
 // Re-reads a receipt's session record from disk and checks that nothing (counts, rulings, verdict)
 // was hand-edited in the committed receipt JSON.
 export function verifyReceiptRecord(written) {
-  if (!written || typeof written.session !== 'string' || !existsSync(written.session)) return false;
+  if (!written || typeof written.session !== 'string') return false;
   try {
-    const fresh = buildReceipt(readFileSync(written.session, 'utf8'), written.session);
+    const fresh = buildReceipt(readSessionFile(written.session).text, written.session);
     return receiptMatches(fresh, written);
   } catch {
     return false;
@@ -534,7 +563,7 @@ function trueReceipts({ tip, git, readFile, notes, about, expectedSlice = undefi
     try { r = JSON.parse(git(['show', `${tip}:${path}`]).stdout); } catch { notes.push(`${path}: not readable JSON; not counted`); continue; }
     if (!about(r)) continue; // about other commits or other weakenings
     let fresh;
-    try { fresh = buildReceipt(readFile(r.session), r.session); } catch (e) {
+    try { fresh = buildReceipt(readSessionFile(r.session, readFile).text, r.session); } catch (e) {
       notes.push(`${path}: its session record ${r.session} cannot be read again (${e.message}); not counted`);
       continue;
     }
@@ -555,7 +584,7 @@ function trueReceipts({ tip, git, readFile, notes, about, expectedSlice = undefi
 // their session record, approve, and come from a model that is neither the builder's nor a head agent's.
 // The merge script asks each of its review gates about these: the receipts gate (checkReceipts below),
 // the checklist answers, the review level, and the security pass.
-export function approvals({ baseRef, tip = 'HEAD', git, models, isPaperwork, protectedTests, readFile = (p) => readFileSync(p, 'utf8') }) {
+export function approvals({ baseRef, tip = 'HEAD', git, models, isPaperwork, protectedTests, readFile }) {
   const banned = bannedModels(models);
   if (!banned) return { fail: SET_MODELS, notes: [] };
   const needed = neededCommits({ baseRef, tip, git, isPaperwork, protectedTests });
@@ -605,7 +634,7 @@ export function checkReceipts(args) {
 // "refused" wins.
 // Returns { rulings, notes } or { fail, notes }. rulings[i] goes with items[i]:
 //   { ruling: 'allowed' | 'refused' | null, ruledBy: model or null, why: plain text when null }.
-export function checkWeakenings({ items, tip = 'HEAD', git, models, readFile = (p) => readFileSync(p, 'utf8') }) {
+export function checkWeakenings({ items, tip = 'HEAD', git, models, readFile }) {
   const banned = bannedModels(models);
   if (!banned) return { fail: SET_MODELS, notes: [] };
   const notes = [];
@@ -1032,7 +1061,8 @@ async function cli(argv) {
     const session = resolve(arg);
     let receipt;
     try {
-      receipt = buildReceipt(readFileSync(session, 'utf8'), session);
+      const found = readSessionFile(session);
+      receipt = buildReceipt(found.text, found.path);
     } catch (e) {
       console.error(`No receipt: ${e.code === 'ENOENT' ? `${session} does not exist` : e.message}.`);
       return EXIT.failed;
