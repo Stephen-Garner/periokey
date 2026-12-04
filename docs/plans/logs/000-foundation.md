@@ -222,3 +222,11 @@ Neon High verdict: approve on 7b0e37b (0 important, 2 nit, level deep, security 
 - Decision log: `setConfigBlock` is a separate engine input, not a fake config, so the note shows and the mode from settings is not lost. On a failed reload the pill keeps the last good settings for mic and hotkey.
 - Checks: `node --test` on host, save-form, engine, config tests all pass; tsc, prettier, oxlint, eslint, switch-offs, ratchets clean; test-changes shows the same 7 weakenings, each with a reason under 300 chars.
 - Handoff: files changed: `src/engine.ts` (block), `src/desktop/host.ts` (`readSettings`, `Invoke` export), `src/desktop/pill.ts` (startup and reload), `src/desktop/save-form.ts` (new), `src/desktop/settings.ts` (uses it), two test files, findings file. Nothing left from round 2.
+
+## 2026-12-04: kit 5.5.1 verification review round 3 of the Tauri app (Astra + Neon High)
+
+Astra verdict: changes needed on b01a344 (1 important, 0 nit, level deep, security open; all 8 weakenings allowed).
+Neon High verdict: changes needed on 04a7d3b (1 important, 1 nit, level deep, security open; all 8 weakenings allowed).
+
+- R3.1 Important (Astra & Neon High), `src-tauri/src/lib.rs:61-76`: `load_settings_at` calls `fs::read_to_string(path).unwrap_or_default()` and maps `secrets::strip_keys` parse errors to `Ok(String::new())`, so an unreadable or corrupt `settings.json` looks like a clean first launch (`Ok("")`) and bypasses `readSettings`'s `configBlock`. Fix: use `read_existing(path)?`, return `Ok(String::new())` only when `raw.trim().is_empty()`, and return `Err(e.into())` (never quoting file contents) on unreadable or corrupt JSON. Add Rust tests proving missing file (`Ok("")`), unreadable file (`Err`), and corrupt JSON (`Err`) are distinct.
+- N3.1 Nit (Neon High), `src/desktop/pill.ts:227-244`: serialize or guard `reloadSettings()` with a monotonically increasing reload counter so an older slow reload cannot overwrite a newer clean reload.
