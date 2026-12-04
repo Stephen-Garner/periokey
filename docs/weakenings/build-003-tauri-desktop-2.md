@@ -1,2 +1,2 @@
-- src/desktop/host.test.ts: new test uses two 20 ms waits to confirm no async speech or AI call starts while blocked, and swaps globalThis.WebSocket with a counting stub restored in finally.
+- src/desktop/host.test.ts: the blocked-speech test swaps globalThis.WebSocket for a counting stub so any speech connection is seen, and restores it in finally; it has no fixed waits.
 - tsconfig.json: it adds the DOM library and JSON imports that the new desktop browser code needs; no strictness setting was turned off.

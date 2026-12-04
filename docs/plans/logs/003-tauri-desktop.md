@@ -93,3 +93,18 @@ Fix builder instructions:
 - Prove CORE-9 for every Important fix (R1.1, R1.2, R1.3, R1.4).
 - Answer all findings (R1.1 to R1.4 and N1.1 to N1.4) in `docs/findings/build-003-tauri-desktop-2.md` (10 to 300 chars per note).
 - Run `pnpm run build:desktop` (leaving `desktop/js/` untracked/gitignored), all `src/desktop/*.test.ts` and `src/engine.test.ts`, `node scripts/merge-pr.mjs --check --fast`, and `docs/verify.md` practice smoke test (stop server by PID only), and stamp the product-code commit `Verified: ran, tests, checks`.
+
+## 2026-12-04 builder: Task 2 fix round 1 (R1.1 to R1.4, N1.1 to N1.4)
+
+All 8 findings done in `525e718` on `build/003-tauri-desktop-2`.
+
+- R1.1 done: `desktopInjectorFor` in `src/desktop/host.ts`, wired in `pill.ts`. Test: `host.test.ts` "Live on macOS ... makes no speech connection" (MacIntel and darwin) and "on Windows the Live typing helper is made".
+- R1.2 done: new `src/desktop/settings-state.ts`, wired into `settings.ts` for Save and both mode buttons. Tests: `settings-state.test.ts` (3).
+- R1.3 done: `src/desktop/save-form.ts`. Test: `save-form.test.ts` "when the second key fails after the first saved ...".
+- R1.4 done: both fixed waits in `host.test.ts` replaced by a one-turn `setImmediate` flush; weakening reason updated.
+- N1.1 to N1.4 done (`pill.ts`, `settings.ts`, `desktop/settings.html`); no unit tests (browser-only window code).
+- CORE-9: with each Important fix broken in turn (always make the helper; `/win/i`; write without re-read; early return on key failure), the matching test file failed (1, 1, 3, 1 failures); restored, all pass.
+- Checks: `src/desktop/*.test.ts` and `src/engine.test.ts` all pass (host 20, mic-sync 4, reload 3, save-form 2, settings-state 3, engine 45); `pnpm run build:desktop` done (`desktop/js/` stays untracked); `docs/verify.md` practice run on port 4321 gave 3 2 B, then 1 2, then ⌫, no terminal error, server stopped by PID.
+
+Handoff: files changed: `src/desktop/host.ts` (platform check), `pill.ts` (wiring, N1.1), `settings-state.ts` + test (R1.2), `settings.ts` (R1.2 wiring, N1.2, N1.4), `save-form.ts` + test (R1.3), `host.test.ts` (R1.1 test, R1.4), `desktop/settings.html` (N1.3). Left: Round 2 review. Trap: `navigator.platform` is deprecated but still filled in WebView2 and WKWebView; `userAgent` is the fallback.
+
