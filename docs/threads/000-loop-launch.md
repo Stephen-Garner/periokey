@@ -1,7 +1,7 @@
 # 000 Finish Foundation and Launch Automated Loop: thread record
 
-- Slice or purpose: 000 finish foundation (merge kit 5.5.1 PR #7, merge Tauri desktop app PR #1, apply release workflow and README drafts, set full roadmap for Eaglesoft and multi-software installability, start monitored automated loop)
+- Slice or purpose: 000 finish foundation, unblock kit 5.5.1, split PR #1 per REV-6, set full Eaglesoft + multi-software installability roadmap (001 to 011), configure Claude fast mode builder and Neon High + Astra dual blind review, start 25-minute T3 Code loop monitor, and launch the overnight automated loop.
 - Thread: [Make PerioKey Installable Across Dental Software](t3-thread://v2/6ae01693-1b6a-45b0-9c65-38562f61932e/ab45b2a0-34da-4cc8-99a5-582b0efa1210)
 - Started: 2026-12-04
-- Done: in progress
-- Next thread: pending
+- Done: Merged PR #7 (starter kit 5.5.1 + `cross-spawn` 7.1.2 `pnpm audit` fix). Ran 4 dual-model verification rounds (Astra + Neon High) on PR #1 fixing HIPAA provider-fallback safety and settings hardening; recorded round 4 receipt (`1298a3f`) and closed PR #1 per REV-6 (keeping `origin/build/000-tauri-desktop` on GitHub) to split into Slices 001 and 002. Closed stale draft PR #4. Merged PR #10 (parked Slice 000, set roadmap 001 to 011, updated `AGENTS.md` and `docs/project-rules.md`, added `docs/decisions/003-loop-monitoring.md`, filled real `docs/invariants.md`, filed 4 asks for Stephen). Created T3 Code scheduled task `PerioKey Overnight Loop Monitor` (`scheduled-task:command:mcp:6fb915dc-fec5-48ba-a410-14f72d69da8e:schedule-task:periokey-overnight-loop-monitor-v1`, every 25 min, auto-disables on stop conditions, max 3 recoveries).
+- Next thread: [PerioKey 001 head agent](t3-thread://v2/6ae01693-1b6a-45b0-9c65-38562f61932e/mcp:launch:6ae835df7d88b9fcc9405cba36617f1f1cf588709983291f814f2857a47f0505), confirmed running on 2026-12-04.
