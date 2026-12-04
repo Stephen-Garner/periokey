@@ -125,3 +125,27 @@ Fix R3.1 below on a fresh builder branch (`build/002-engine-runtime-fix3`, start
   3. In `src/injector.test.ts`: remove only the branch-added `macInjectorFromRunner` / `macKeyScript` / `runOsascript` tests and the top-level `THREE` fixture (never touch any pre-branch test, including `toAppleScript`), and add unit tests proving `createOsInjector("darwin")` returns `null` and `createOsInjector("linux")` returns `null`.
   4. In `src/engine.test.ts`: add a unit test proving that with `makeInjector: () => createOsInjector("darwin")`, starting Live mode immediately pauses with the refusal note, stays `listening: false`, connects no speech session, and types nothing, while Practice mode works normally.
   5. CORE-9 proof: temporarily make `createOsInjector("darwin")` return a dummy injector and watch both the new `src/injector.test.ts` and `src/engine.test.ts` tests fail; restore `null` and watch all tests pass.
+
+## 2026-12-04 builder: task 1 fix round 3 (R3.1)
+
+Done:
+- R3.1: `createOsInjector("darwin")` returns `null`, so Live typing on macOS is refused until native PID-bound delivery (Slice 009). Removed `macInjector`, `macInjectorFromRunner`, `macKeyScript`, `runOsascript`, `MacRunner`, `MacSchedule`, `realSchedule`, `ExecFile`, and the `execFile` import from `src/injector.ts`. `toAppleScript` and its pre-branch test are unchanged.
+- `src/engine.ts`: the no-injector Live note is now "Live mode needs Windows (use Practice mode on macOS until native macOS key delivery lands)." R1.1 `typingPauseNote` logic and tests unchanged.
+- Tests: `src/injector.test.ts` drops only the branch-added macOS typer tests and their helpers (`fakeMac`, `THREE`, `held`, `untilTrue`, `untilSettled`, `READING`); new test: `createOsInjector("darwin")` and `("linux")` return `null`. `src/engine.test.ts` new test: with `makeInjector: () => createOsInjector("darwin")`, Start in Live stays `listening: false`, shows the refusal note, connects no speech, and shows no entry; after switching to Practice, Start connects once and "three two bleeding" shows 3 2 B.
+- CORE-9: with `createOsInjector("darwin")` returning a dummy injector, both new tests fail (61 pass, 2 fail); with `null` restored, 63 pass, 0 fail.
+- Weakenings: `src/injector.test.ts` reason updated (206 chars); `node scripts/test-changes.mjs` now marks it `test-edited` (import lines only).
+- Findings: R3.1 appended to `docs/findings/build-002-engine-runtime.md` (234-char note).
+
+What the runs showed:
+- `node --test src/engine.test.ts src/injector.test.ts`: 63 pass, 0 fail.
+- `node scripts/merge-pr.mjs --check --fast`: all 11 checks pass, test skipped (runs at merge), weakenings pass, risk high.
+- `docs/verify.md` practice recipe on port 4333 over the page WebSocket (with an allowed Origin): "three two bleeding" sent 3 2 B, "twelve" 1 2, "back" ⌫; server log had no error; stopped with `kill <PID>`.
+- Product commit `7d73c41`: `parseVerified` reports `{"kinds":["ran","tests","checks"],"none":false}`.
+
+Not done: the full non-fast `merge-pr.mjs --check` (slot-bound test run).
+
+Handoff:
+- Files: `src/injector.ts`, `src/injector.test.ts`, `src/engine.ts`, `src/engine.test.ts`, `docs/weakenings/build-002-engine-runtime.md`, `docs/findings/build-002-engine-runtime.md`, the plan's Decision log, this note.
+- Proposed (head agent only): `docs/architecture.md` line 13 still lists the Injector platform as "Windows (SendKeys through PowerShell) or macOS (osascript)"; it should read Windows only, with macOS Live refused until Slice 009.
+- Traps: a first verify run started through `pnpm start` left the child `node src/server.ts` running after `kill` of the pnpm PID; it was found by port and stopped by its own PID. Start the verify server with `node src/server.ts` directly so `$!` is the server. The page WebSocket at `/ws` refuses clients without an allowed `Origin` header.
+- Left: round 4 dual blind review (`Task: 002-1`).
