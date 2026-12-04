@@ -1,6 +1,6 @@
 ---
 id: 5
-status: in_review
+status: in_progress
 depends_on: [4]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -22,8 +22,8 @@ Upgrade the keymap, focus, and OS typing layers for modifier combos, function ke
 
 ## Done when
 
-- [ ] `src/keymap.ts` supports modifier combos (`ctrl+...`, `alt+...`, `shift+...`, multi-modifier chords, literal `+` and `shift++`), `f1` to `f12` in `NAMED_KEYS`, expanded `TEN_TO_FIFTEEN_STYLES` (`plus_then_digit`, `shift_digit`, `alt_digit`, `custom` with `ten_to_fifteen_keys`), comma-separated `program_match` (`parseProgramMatch`), and per-key `verified` flags (`VERIFIABLE_KEYS`, `isKeyVerified`, `unverifiedKeysForActions`), tested in `src/keymap.test.ts` against real `profiles/*.json` files.
-- [ ] `profiles/eaglesoft.json` and `profiles/generic.json` declare explicit `verified` flags (`eaglesoft.json` marks only `window_match: true` and keeps `program_match`, `ten_to_fifteen`, `after_each_depth`, `bleeding`, `undo`, `skip`, `prev_tooth` as `false`), and `README.md` documents the new key formats while keeping unchecked Eaglesoft keys marked unverified (`CL-1`).
+- [x] `src/keymap.ts` supports modifier combos (`ctrl+...`, `alt+...`, `shift+...`, multi-modifier chords, literal `+` and `shift++`), `f1` to `f12` in `NAMED_KEYS`, expanded `TEN_TO_FIFTEEN_STYLES` (`plus_then_digit`, `shift_digit`, `alt_digit`, `custom` with `ten_to_fifteen_keys`), comma-separated `program_match` (`parseProgramMatch`), and per-key `verified` flags (`VERIFIABLE_KEYS`, `isKeyVerified`, `unverifiedKeysForActions`), tested in `src/keymap.test.ts` against real `profiles/*.json` files.
+- [x] `profiles/eaglesoft.json` and `profiles/generic.json` declare explicit `verified` flags (`eaglesoft.json` marks only `window_match: true` and keeps `program_match`, `ten_to_fifteen`, `after_each_depth`, `bleeding`, `undo`, `skip`, `prev_tooth` as `false`), and `README.md` documents the new key formats while keeping unchecked Eaglesoft keys marked unverified (`CL-1`).
 - [ ] `src/injector.ts` (`SENDKEYS_NAMED`, `MAC_KEY_CODES`) and `src-tauri/src/keys.rs` (`named_vk` + `SendInput`) support `f1` to `f12` and modifier combos, and `src-tauri/src/keys.rs` `program_is` matches comma-separated multi-executable `program_match` (`chrome.exe, msedge.exe`) by exact case-insensitive file name, with passing Node and Rust unit tests.
 - [ ] `src/engine.ts` enforces `unverifiedKeysForActions` in Live mode (all-or-nothing refusal with buzz and zero keys typed while Practice still fills the chart and single digits 1 to 9 with `after_each_depth: "none"` still type), and uses `parseProgramMatch` so blank or comma-only `program_match` blocks Live mode.
 - [ ] Focus, desktop warning, engine refusal, pill `noProgramNote`, and Settings key heading and `unverified` badges (`src/focus.ts`, `src/injector.ts`, `src/engine.ts`, `src/desktop/pill.ts`, `src/desktop/settings.ts`, `desktop/settings.html`, `src/desktop/host.ts`) are software-agnostic, merge/reset `verified` flags safely in `profilesWith`, and pass `pnpm test`, `pnpm run build:desktop`, `cargo test` in `src-tauri/`, and `node scripts/merge-pr.mjs --check`.
@@ -73,3 +73,4 @@ Upgrade the keymap, focus, and OS typing layers for modifier combos, function ke
 
 Task 1 (`005-1`, PR #45):
 Round 1 (2026-12-04): reviewed 5e59144, changes needed, 2 important (Astra receipt 005-1-192a2c76.json) and 0 important, 1 nit (Neon High approve).
+Round 2 (2026-12-04): reviewed 2cf6dcc, approve, 0 findings (Astra receipt 005-1-bdb8e300.json + Neon High, LEVEL deep, CL-1 ok, weakening allowed). Merged PR #45 at 6991bc0.
