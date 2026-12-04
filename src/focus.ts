@@ -10,7 +10,7 @@ export type Injector = {
     windowMatch?: string,
     programMatch?: string,
   ): Promise<void>;
-  // why: returns a status, never a title; Eaglesoft titles hold patient names.
+  // why: returns a status, never a title; dental software titles hold patient names.
   focusCheck(windowMatch: string, programMatch?: string): Promise<FocusStatus>;
   // why: Stop must reach keys that are already being typed, not only the next phrase.
   stop?(): void;
@@ -19,10 +19,15 @@ export type Injector = {
   close(): void;
 };
 
-export function focusProblem(status: FocusStatus, windowMatch: string): string {
+export function focusProblem(
+  status: FocusStatus,
+  windowMatch: string,
+  profileLabel?: string,
+): string {
+  const software = profileLabel?.trim() || "Dental software";
   return status === "empty"
     ? "Paused: no active window detected on this desktop (check you didn't start PerioKey from a sandboxed terminal)."
-    : `Paused: Eaglesoft Perio Exam window is not focused (looking for "${windowMatch}").`;
+    : `Paused: ${software} window is not focused (looking for "${windowMatch}").`;
 }
 
 // why: console lines carry only counts and helper error text, never titles or words.

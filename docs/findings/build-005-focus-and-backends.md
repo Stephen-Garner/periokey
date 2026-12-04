@@ -1,0 +1,9 @@
+- R1.1 Important: fixed: Live needs program_match on both hosts; injector sends it base64 on F and K; win-helper.ps1 checks program file name and title before typing and before every key. Tests cover refusal, commands, and mismatch pause.
+- R1.2 Important: fixed: profilesWith treats a bleeding_steps_back_first change as a bleeding change, so verified.bleeding resets unless the edit sets it; test shows Live then reports bleeding unchecked.
+- R1.3 Important: fixed: saveForm keeps saved profile values and checks for fields the Settings page has no input for; test with the 8 real page fields keeps after_each_depth, stepping back, its check, and the keys.
+- R1.4 Important: fixed: a verified value that is null, an array, or text reads as no checks, so Save repairs the file instead of crashing; tests cover all three.
+- R1.5 Nit: fixed: mergeVerified keeps any non-undefined edit check, so a non-boolean value reaches validateProfile and is refused; test covers a changed window_match with "yes".
+- R2.1 Important: fixed: saveForm keeps a hidden profile value only if it validates and drops its check if dropped, so Save recovers to the shipped default; tests cover invalid after_each_depth, stepping back, and 10 to 15 keys.
+- R2.2 Important: fixed: PkWin.ProgramMatchesPath and PkWin.RunKeys hold the program and per-key guards; tests read the real script on every OS (removing any guard fails) and run its new -SelfTest live on Windows.
+- R3.1 Important: fixed: keptFromEdit compares each check against the shipped profile plus old edit vs. what Save writes, including bleeding_steps_back_first and ten_to_fifteen_keys; tests cover fallback defaults on eaglesoft and dropped companions.
+- R4.1 Important: fixed: sameChecked compares the value and its companion separately with a strict deep compare (null is not missing, key order ignored); tests cover null ten_to_fifteen_keys and bleeding_steps_back_first on eaglesoft.

@@ -1,13 +1,15 @@
-import type { Profile } from "../keymap.ts";
+import { VERIFIABLE_KEYS, type Profile } from "../keymap.ts";
 import {
   cleanKey,
   loadKeyStatus,
   profilesWith,
+  sameChecked,
   saveKey,
   saveSettings,
   type Invoke,
   type KeyName,
   type KeyStatus,
+  type ProfileEdits,
   type Settings,
 } from "./host.ts";
 
@@ -49,6 +51,57 @@ function edits(form: SettingsForm): Partial<Profile> {
   return out as Partial<Profile>;
 }
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const passes = (candidate: ProfileEdits): boolean => {
+  try {
+    profilesWith(candidate);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// why: Save keeps saved values the form cannot show; a check stays only if the saved value it covers, with its companion fields, is unchanged.
+// why: a hidden value the form cannot fix is dropped when invalid, so Save falls back to the shipped default instead of failing forever.
+function keptFromEdit(
+  profile: string,
+  previous: Partial<Profile> | undefined,
+  fresh: Partial<Profile>,
+  onForm: Set<string>,
+): Partial<Profile> {
+  const old: Record<string, unknown> = isPlainObject(previous) ? previous : {};
+  const hidden = Object.entries(old).filter(
+    ([name]) => name !== "verified" && !onForm.has(name),
+  );
+  const kept: Record<string, unknown> = passes({
+    [profile]: { ...Object.fromEntries(hidden), ...fresh },
+  })
+    ? Object.fromEntries(hidden)
+    : Object.fromEntries(
+        hidden.filter(([name, value]) =>
+          passes({ [profile]: { ...fresh, [name]: value } }),
+        ),
+      );
+  // why: a hand-edited "verified": null or [] reads as no checks, so Save can still repair the file.
+  const verified = old.verified;
+  // why: compare against the shipped profile, not the fallback Settings shows when the saved edit is invalid.
+  const base = profilesWith({}).get(profile) as
+    Record<string, unknown> | undefined;
+  if (!isPlainObject(verified) || !base) return kept as Partial<Profile>;
+  const before = { ...base, ...old };
+  const after = { ...base, ...kept, ...fresh };
+  kept.verified = Object.fromEntries(
+    VERIFIABLE_KEYS.filter(
+      (field) =>
+        typeof verified[field] === "boolean" &&
+        sameChecked(before, after, field),
+    ).map((field) => [field, verified[field]]),
+  );
+  return kept as Partial<Profile>;
+}
+
 export type SaveDeps = {
   form: SettingsForm;
   settings: Settings;
@@ -77,10 +130,22 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
   env.PERIOKEY_HOTKEY = form.field("hotkey").value.trim() || "F9";
   const profile = form.field("profile").value;
   env.PMS_PROFILE = profile;
+  const fresh = edits(form);
   const next: Settings = {
     env,
     mic: form.field("mic").value,
-    profileEdits: { ...settings.profileEdits, [profile]: edits(form) },
+    profileEdits: {
+      ...settings.profileEdits,
+      [profile]: {
+        ...fresh,
+        ...keptFromEdit(
+          profile,
+          settings.profileEdits[profile],
+          fresh,
+          new Set(form.keyFields().map((field) => field.dataset.key ?? "")),
+        ),
+      },
+    },
   };
   try {
     profilesWith(next.profileEdits);

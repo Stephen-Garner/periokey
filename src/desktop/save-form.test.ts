@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { settingsFrom, type KeyStatus, type Settings } from "./host.ts";
+import { encodeActions } from "../keymap.ts";
+import {
+  profilesSafe,
+  profilesWith,
+  settingsFrom,
+  type KeyStatus,
+  type Settings,
+} from "./host.ts";
 import {
   saveForm,
   showKeyStatus,
@@ -142,3 +149,271 @@ test("when the second key fails after the first saved, the pill is told and only
   assert.equal(fields.deepgramKey.value, "dg-new");
   assert.equal(commands.includes("save_settings"), false);
 });
+
+function keyForm(
+  values: Record<string, string>,
+  profile = "eaglesoft",
+): SettingsForm {
+  const { form } = fakeForm({
+    provider: "deepgram",
+    openaiKey: "",
+    deepgramKey: "",
+    hotkey: "F9",
+    profile,
+    mic: "",
+  });
+  return {
+    ...form,
+    keyFields: () =>
+      Object.entries(values).map(([key, value]) => ({
+        value,
+        dataset: { key },
+      })),
+  };
+}
+
+async function saveEdit(
+  settings: Settings,
+  values: Record<string, string>,
+  profile?: string,
+): Promise<{ note: string; next: Settings | null }> {
+  let next: Settings | null = null;
+  const note = await saveForm({
+    form: keyForm(values, profile),
+    settings,
+    invoke: async <T>() => null as T,
+    keysSaved: () => {},
+    refill: (saved) => {
+      next = saved;
+    },
+    announce: async () => {},
+  });
+  return { note, next };
+}
+
+// why: the form has no field for checks or the 10 to 15 key list, so Save must not wipe them.
+test("Save keeps a key's check and the 10 to 15 key list when the form leaves them alone", async () => {
+  const keys = {
+    "10": "f10",
+    "11": "alt+1",
+    "12": "alt+2",
+    "13": "alt+3",
+    "14": "alt+4",
+    "15": "alt+5",
+  };
+  const settings = settingsFrom(
+    JSON.stringify({
+      profileEdits: {
+        eaglesoft: {
+          bleeding: "alt+g",
+          ten_to_fifteen: "custom",
+          ten_to_fifteen_keys: keys,
+          verified: { bleeding: true, ten_to_fifteen: true },
+        },
+      },
+    }),
+  );
+  const { note, next } = await saveEdit(settings, {
+    bleeding: "alt+g",
+    ten_to_fifteen: "custom",
+    skip: "right",
+  });
+  assert.equal(note, "Saved.");
+  const edit = next?.profileEdits.eaglesoft;
+  assert.deepEqual(edit?.ten_to_fifteen_keys, keys);
+  assert.deepEqual(edit?.verified, { ten_to_fifteen: true, bleeding: true });
+});
+
+test("Save drops a key's check when the form changes that key", async () => {
+  const settings = settingsFrom(
+    JSON.stringify({
+      profileEdits: {
+        eaglesoft: { bleeding: "alt+g", verified: { bleeding: true } },
+      },
+    }),
+  );
+  const { next } = await saveEdit(settings, { bleeding: "g" });
+  const edit = next?.profileEdits.eaglesoft;
+  assert.deepEqual(edit?.verified, {});
+  assert.equal(
+    profilesWith(next?.profileEdits ?? {}).get("eaglesoft")?.verified?.bleeding,
+    false,
+  );
+});
+
+// why: these are the 8 key fields desktop/settings.html shows; it has none for after_each_depth or stepping back.
+const SETTINGS_PAGE_FIELDS = {
+  window_match: "Perio Exam",
+  program_match: "Eaglesoft.exe",
+  bleeding: "b",
+  undo: "backspace",
+  skip: "right",
+  prev_tooth: "left",
+  ten_to_fifteen: "two_digits",
+  inter_key_delay_ms: "40",
+};
+
+test("Save from the real Settings page keeps saved values and checks it has no field for", async () => {
+  const settings = settingsFrom(
+    JSON.stringify({
+      profileEdits: {
+        generic: {
+          after_each_depth: "tab",
+          bleeding_steps_back_first: true,
+          verified: { after_each_depth: true, bleeding: true },
+        },
+      },
+    }),
+  );
+  let next: Settings | null = null;
+  const note = await saveForm({
+    form: keyForm(SETTINGS_PAGE_FIELDS, "generic"),
+    settings,
+    invoke: async <T>() => null as T,
+    keysSaved: () => {},
+    refill: (saved) => {
+      next = saved;
+    },
+    announce: async () => {},
+  });
+  assert.equal(note, "Saved.");
+  const saved = (next as Settings | null)?.profileEdits.generic;
+  assert.equal(saved?.after_each_depth, "tab");
+  assert.equal(saved?.bleeding_steps_back_first, true);
+  assert.equal(saved?.verified?.after_each_depth, true);
+  const profile = profilesWith(
+    (next as Settings | null)?.profileEdits ?? {},
+  ).get("generic");
+  assert.ok(profile);
+  assert.equal(profile.verified?.after_each_depth, true);
+  assert.deepEqual(
+    encodeActions([{ type: "depth", value: 3 }, { type: "bleeding" }], profile),
+    [
+      { key: "3", mods: [] },
+      { key: "tab", mods: [] },
+      { key: "left", mods: [] },
+      { key: "b", mods: [] },
+      { key: "right", mods: [] },
+    ],
+  );
+});
+
+for (const verified of [null, [], "yes"]) {
+  test(`Save repairs a settings file whose saved checks are ${JSON.stringify(verified)} instead of crashing`, async () => {
+    const settings = settingsFrom(
+      JSON.stringify({ profileEdits: { eaglesoft: { verified } } }),
+    );
+    const { note, next } = await saveEdit(settings, SETTINGS_PAGE_FIELDS);
+    assert.equal(note, "Saved.");
+    assert.equal(next?.profileEdits.eaglesoft?.verified, undefined);
+    assert.ok(profilesWith(next?.profileEdits ?? {}).get("eaglesoft"));
+  });
+}
+
+// why: Settings has no field for these, so an invalid saved value must not block every later Save; a check on a dropped value or companion goes too.
+for (const [field, bad, check] of [
+  ["after_each_depth", "invalid", "after_each_depth"],
+  ["bleeding_steps_back_first", "yes", "bleeding"],
+  ["ten_to_fifteen_keys", { "10": "not a key!" }, "ten_to_fifteen"],
+  ["ten_to_fifteen_keys", null, "ten_to_fifteen"],
+  ["bleeding_steps_back_first", null, "bleeding"],
+] as const) {
+  test(`Save drops an invalid hidden ${field} (${JSON.stringify(bad)}) and its check, and keeps the valid hidden values`, async () => {
+    const settings = settingsFrom(
+      JSON.stringify({
+        profileEdits: {
+          eaglesoft: {
+            ten_to_fifteen: "two_digits",
+            after_each_depth: "tab",
+            bleeding_steps_back_first: true,
+            [field]: bad,
+            verified: {
+              ten_to_fifteen: true,
+              after_each_depth: true,
+              bleeding: true,
+            },
+          },
+        },
+      }),
+    );
+    const { note, next } = await saveEdit(settings, SETTINGS_PAGE_FIELDS);
+    assert.equal(note, "Saved.");
+    const saved = next?.profileEdits.eaglesoft;
+    assert.ok(saved);
+    assert.equal(Object.hasOwn(saved, field), false);
+    for (const [name, value] of [
+      ["after_each_depth", "tab"],
+      ["bleeding_steps_back_first", true],
+    ] as const)
+      if (name !== field) assert.equal(saved[name], value);
+    const profile = profilesWith(next?.profileEdits ?? {}).get("eaglesoft");
+    const shipped = profilesWith({}).get("eaglesoft");
+    assert.ok(profile && shipped);
+    assert.deepEqual(profile[field], shipped[field]);
+    for (const key of [
+      "ten_to_fifteen",
+      "after_each_depth",
+      "bleeding",
+    ] as const) {
+      assert.equal(saved.verified?.[key], key === check ? undefined : true);
+      assert.equal(profile.verified?.[key], key !== check);
+    }
+  });
+}
+
+// why: an invalid saved edit makes Settings show shipped defaults; saving them must not move the office's check onto a value nobody checked.
+for (const [field, checkedValue, extra] of [
+  ["bleeding", "alt+g", {}],
+  [
+    "ten_to_fifteen",
+    "custom",
+    {
+      ten_to_fifteen_keys: {
+        "10": "f10",
+        "11": "alt+1",
+        "12": "alt+2",
+        "13": "alt+3",
+        "14": "alt+4",
+        "15": "alt+5",
+      },
+    },
+  ],
+] as const) {
+  test(`Save from shipped defaults shown after an invalid edit does not keep the ${field} check`, async () => {
+    const settings = settingsFrom(
+      JSON.stringify({
+        profileEdits: {
+          eaglesoft: {
+            [field]: checkedValue,
+            ...extra,
+            after_each_depth: "invalid",
+            verified: { [field]: true },
+          },
+        },
+      }),
+    );
+    const shown = profilesSafe(settings.profileEdits).get("eaglesoft");
+    const shipped = profilesWith({}).get("eaglesoft");
+    assert.ok(shown && shipped);
+    assert.equal(shown[field], shipped[field]);
+    const values = Object.fromEntries(
+      Object.keys(SETTINGS_PAGE_FIELDS).map((name) => [
+        name,
+        String((shown as Record<string, unknown>)[name] ?? ""),
+      ]),
+    );
+    const { note, next } = await saveEdit(settings, values);
+    assert.equal(note, "Saved.");
+    const saved = next?.profileEdits.eaglesoft;
+    assert.ok(saved);
+    assert.equal(Object.hasOwn(saved, "after_each_depth"), false);
+    assert.equal(saved[field], shipped[field]);
+    assert.equal(saved.verified?.[field], undefined);
+    assert.equal(
+      profilesWith(next?.profileEdits ?? {}).get("eaglesoft")?.verified?.[
+        field
+      ],
+      false,
+    );
+  });
+}

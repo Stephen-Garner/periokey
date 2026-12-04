@@ -27,6 +27,18 @@ const SENDKEYS_NAMED: Record<string, string> = {
   tab: "{TAB}",
   enter: "{ENTER}",
   space: " ",
+  f1: "{F1}",
+  f2: "{F2}",
+  f3: "{F3}",
+  f4: "{F4}",
+  f5: "{F5}",
+  f6: "{F6}",
+  f7: "{F7}",
+  f8: "{F8}",
+  f9: "{F9}",
+  f10: "{F10}",
+  f11: "{F11}",
+  f12: "{F12}",
 };
 
 export function toSendKeys(stroke: Keystroke): string {
@@ -50,6 +62,18 @@ const MAC_KEY_CODES: Record<string, number> = {
   tab: 48,
   enter: 36,
   space: 49,
+  f1: 122,
+  f2: 120,
+  f3: 99,
+  f4: 118,
+  f5: 96,
+  f6: 97,
+  f7: 98,
+  f8: 100,
+  f9: 101,
+  f10: 109,
+  f11: 103,
+  f12: 111,
 };
 
 export function toAppleScript(stroke: Keystroke): string {
@@ -73,17 +97,27 @@ export function hotkeyCommand(hotkey: string): string {
   return `H\t${hotkeyToVirtualKey(hotkey) ?? 0}`;
 }
 
+function base64(text: string): string {
+  return Buffer.from(text, "utf8").toString("base64");
+}
+
 export function typeCommand(
   keys: Keystroke[],
   delayMs: number,
   windowMatch = "",
+  programMatch = "",
 ): string {
-  const match = Buffer.from(windowMatch, "utf8").toString("base64");
-  return ["K", String(delayMs), match, ...keys.map(toSendKeys)].join("\t");
+  return [
+    "K",
+    String(delayMs),
+    base64(windowMatch),
+    base64(programMatch),
+    ...keys.map(toSendKeys),
+  ].join("\t");
 }
 
-export function focusCommand(windowMatch: string): string {
-  return `F\t${Buffer.from(windowMatch, "utf8").toString("base64")}`;
+export function focusCommand(windowMatch: string, programMatch = ""): string {
+  return `F\t${base64(windowMatch)}\t${base64(programMatch)}`;
 }
 
 export function parseFocusReply(reply: string): FocusStatus {
@@ -117,7 +151,7 @@ export function routeHelperLine(
 
 export function isolatedDesktopWarning(desktop: string): string | null {
   if (desktop.toLowerCase() === "default") return null;
-  return `Running on isolated Windows desktop "${desktop}" (not "Default"). Keystrokes and the floating pill will not reach Eaglesoft. Start PerioKey by double-clicking start-periokey.bat on Windows.`;
+  return `Running on isolated Windows desktop "${desktop}" (not "Default"). Keystrokes and the floating pill will not reach the dental software. Start PerioKey by double-clicking start-periokey.bat on Windows.`;
 }
 
 export function statusCommand(status: string): string {
@@ -181,17 +215,21 @@ export function windowsInjectorFromProcess(
   }
   return {
     name: "windows",
-    async type(keys, delayMs, windowMatch) {
+    async type(keys, delayMs, windowMatch, programMatch) {
       if (keys.length === 0) return;
-      const reply = await ask(typeCommand(keys, delayMs, windowMatch));
+      const reply = await ask(
+        typeCommand(keys, delayMs, windowMatch, programMatch),
+      );
       const problem = typeReplyProblem(reply, keys.length);
       if (problem) {
         console.warn(typeReplyLog(reply, keys.length));
         throw new Error(problem);
       }
     },
-    async focusCheck(windowMatch) {
-      return parseFocusReply(await ask(focusCommand(windowMatch)));
+    async focusCheck(windowMatch, programMatch) {
+      return parseFocusReply(
+        await ask(focusCommand(windowMatch, programMatch)),
+      );
     },
     watchHotkey(hotkey, onPress) {
       const vk = hotkeyToVirtualKey(hotkey);
