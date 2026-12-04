@@ -14,3 +14,19 @@ Handoff:
 - Left for Task 2 (head agent, lead-only paths): `.github/workflows/ci.yml`, `.github/workflows/release.yml`, and the `version-sync` entry in `scripts/kit.config.json`. In CI, call `pnpm run check:version` from the repo root; the CLI checks `process.cwd()`.
 - Traps: the CLI reads files relative to the current folder, so run it from the repo root. A lone `--` is ignored, so `pnpm run check:version -- --tag "$TAG"` works. `cargo test` was run on macOS only; the Windows NSIS build itself is first proven by Task 2's `windows-latest` job.
 - Setup: none beyond `pnpm install`.
+
+## 2026-12-04 builder: Task 1 R1 review fixes
+
+- Done R1.1: `checkPubkey` decodes both base64 layers strictly, needs exactly two lines, a 42-byte key starting `Ed`, and a header key ID that matches the key's ID bytes (little-endian). Proof: "a pubkey with a damaged key line is rejected" (`invalid`, a bad character, 41 bytes, wrong prefix, wrong key ID); the real-repo test still passes.
+- Done R1.2: `cargoPackageVersion` reads `version = '...'` as well as `"..."`. Proof: "a Cargo.toml [package] version in single quotes is read like double quotes".
+- Done R1.3: a strict-SemVer `tauri.conf.json` version is literal even if it ends in `.json`. Proof: "a SemVer version ending in .json is a version, not a file path" (`1.2.3-rc.json` in all four files).
+- Done N1.1: CLI guard compares realpaths. Proof: "the CLI runs when started through a symlinked folder".
+- Done N1.2: absolute version and icon paths rejected; `isInside` allows in-tree names starting with `..`. Proof: "absolute paths in tauri.conf.json are rejected even inside the project" and "an in-tree file whose name starts with .. is not treated as outside".
+- CORE-9: with the old `src/version-sync.ts` restored, all 6 new tests fail (tap `not ok 19` to `not ok 24`); with the fix, 24 of 24 pass.
+- Run: `pnpm run check:version` prints "versions and installer metadata are in sync"; `-- --tag v9.9.9` exits 1. No `docs/verify.md` section fits (no UI), so the stamp is `Verified: tests, checks`.
+
+Handoff:
+
+- Files: `src/version-sync.ts` (the five fixes), `src/version-sync.test.ts` (6 new tests), `docs/findings/build-004-version-installer.md` (answers), the plan's Decision log, and this log.
+- Left: re-review (R2). Task 2 is unchanged.
+- Traps: the minisign key's algorithm bytes are `Ed`, which show as `RW` only in base64 text.

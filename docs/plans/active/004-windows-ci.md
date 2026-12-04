@@ -58,5 +58,7 @@ Verify the Windows Tauri desktop build and Rust unit tests automatically in GitH
 - Task 1 builder: a `tauri.conf.json` `version` ending in `.json` is treated as a path relative to `src-tauri/` (Tauri's own rule); anything else is a literal version.
 - Task 1 builder: the CLI ignores a lone `--`, so `pnpm run check:version -- --tag vX.Y.Z` works whether or not pnpm forwards the `--`.
 - Task 1 builder: `shortDescription` is "Speak perio chart numbers into the dental software." and `longDescription` is "PerioKey lets a dental hygienist speak periodontal chart numbers and types them into the dental software as keystrokes." (the plan did not give exact text).
+- Task 1 R1 fix builder: the updater pubkey header's 16-hex key ID is checked against the 8 key ID bytes read little-endian (minisign's own order), confirmed against the real `tauri.conf.json` key (`94D30E9D93CA8634`); the decoded key's algorithm prefix is the bytes `Ed` (which base64-encode to the visible `RW`).
+- Task 1 R1 fix builder: a `tauri.conf.json` `version` that is strict SemVer is always a literal version, even when it ends in `.json`; only non-SemVer values ending in `.json` are paths, and absolute paths are rejected.
 
 ## Review
