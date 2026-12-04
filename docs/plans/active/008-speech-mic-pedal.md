@@ -1,6 +1,6 @@
 ---
 id: 8
-status: in_review
+status: in_progress
 depends_on: [7]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -36,11 +36,8 @@ Keep voice charting running across transient OpenAI or Deepgram drops, USB mic h
 
 ## Tasks
 
-1. **Speech reconnect resilience, USB mic hot-swap detection, and flexible hotkey/foot-pedal support (`build/008-speech-mic-pedal`)**:
-   - `src/stt.ts` and `src/engine.ts`: keep `deepgramProvider` and `openAiProvider` backwards-compatible when `onDisconnect` is omitted (zero test weakenings). Add optional `keepAliveMs` periodic `{"type":"KeepAlive"}` in `deepgramProvider` (cleared on `close()`). Distinguish post-ready drops (`onDisconnect`, deduping paired `error`+`close`) from pre-ready/key/OpenAI protocol `type:"error"` failures (`onError`). Export `withReconnect(provider, opts)` with bounded delays (default `[500, 1500, 3000]` ms, injectable delays/timers for fast deterministic tests), `onReconnecting(attempt, maxAttempts)`, no-op `sendAudio` during reconnect, immediate `close()` cancellation, and safe fixed error when exhausted (`INV-3`, `INV-5`). Wire `withReconnect` into `src/engine.ts` (injectable `reconnectDelays` in `EngineDeps`): show `"Connecting…"` + safe reconnect note, clear note + emit `ready` earcon on recovery, stop listening after max attempts, and cancel retries on Stop, focus loss (`INV-4`), profile/mode switch, reconfigure, or close.
-   - `src/hotkey.ts`, `src/config.ts`, `src/engine.ts`, `src/injector.ts`, `src/win-helper.ps1`, `src-tauri/src/lib.rs`, `src/desktop/pill.ts`: create `src/hotkey.ts` + `src/hotkey.test.ts` exporting `normalizeHotkey`, `formatTauriShortcut`, `hotkeyToWinSpec`, `matchesBrowserHotkey`, and `captureHotkeyFromEvent` (`F1`-`F24`, `Pause`, `ScrollLock`, `Insert`, `MediaPlayPause`, `MediaStop`, `MediaTrackNext`, `MediaTrackPrevious`, plus `Ctrl`/`Alt`/`Shift` combos with `A`-`Z`, `0`-`9`, `Space`, or named keys; reject bare printable keys and bare `Space`). Add `hotkeyMode: "toggle" | "hold"` (`PERIOKEY_HOTKEY_MODE`, default `"toggle"`) to `src/config.ts` and `pressHotkey()`/`releaseHotkey()` (plus `hotkeyPress`/`hotkeyRelease` messages) to `src/engine.ts` (idempotent start on press and stop on release in `hold` mode). Keep `hotkeyToVirtualKey("Space") === null` in `src/injector.ts`; extend `hotkeyCommand`/`win-helper.ps1`/`routeHelperLine` for modifier bitmask (`H\t<vk>\t<mods>`) and release edge (`HR`), keeping `-SelfTest` green. Emit `"hotkey"` on `Pressed` and `"hotkey-release"` on `Released` in `src-tauri/src/lib.rs` with Rust tests (`cargo test`).
-   - `src/desktop/mic-sync.ts`, `src/desktop/mic-sync.test.ts`, `src/desktop/pill.ts`: extend `createMicSync` (backwards-compatible) with optional `onStatus`, `MicHandle.deviceId`, `handleTrackEnded()`, and `handleDeviceChange(availableIds, preferredId)` using `token` serialization: reopen on unplug, switch back to `preferredId` when re-plugged while on fallback, ignore unrelated USB changes when healthy on preferred mic, close late streams after Stop, and call `onBlocked` if no mic opens. Wire `track` `ended`, `devicechange`, `hotkey-release`, and `pressHotkey`/`releaseHotkey` in `src/desktop/pill.ts`.
-   - Run targeted tests, `pnpm test`, `pnpm run build:desktop`, `cargo test --manifest-path src-tauri/Cargo.toml`, and `node scripts/merge-pr.mjs --check --fast`.
+1. **Speech reconnect resilience, USB mic hot-swap detection, and flexible hotkey/foot-pedal support (`build/008-speech-mic-pedal`, PR #99)**:
+   - Implemented `withReconnect` + Deepgram `KeepAlive` + HTTP 401/403 fatal refusal detection (`src/stt.ts`, `src/engine.ts`), `src/hotkey.ts` + `PERIOKEY_HOTKEY_MODE` (`toggle`/`hold`) + exact modifier Windows helper/Tauri release events (`src/config.ts`, `src/injector.ts`, `src/win-helper.ps1`, `src-tauri/src/lib.rs`), and token-guarded USB mic hot-swap + `createLatestRunner` (`src/desktop/mic-sync.ts`, `src/desktop/pill.ts`).
 
 2. **HIPAA BAA provider guidance in Settings, Settings hotkey/mic UI, and full-mouth 32-tooth Practice drill (`build/008-speech-mic-pedal-2`)**:
    - `src/desktop/baa-guidance.ts` + `src/desktop/baa-guidance.test.ts`: pure `baaGuidanceFor(provider)` returning plain-English HIPAA BAA setup guidance for Deepgram (Enterprise/Growth BAA request, built-in `mip_opt_out=true`) and OpenAI (API org BAA/Zero Data Retention request, note on optional AI correction filter), with non-legal-advice disclaimer and `INV-7` Live-mode lock note.
@@ -60,3 +57,4 @@ Keep voice charting running across transient OpenAI or Deepgram drops, USB mic h
 Task 1 (`008-1`, PR #99):
 - R1: 9d3745b, changes needed, 4 imp (Astra `008-1-305028c6.json`); Neon High 3 imp, 2 nit.
 - R2: f470fca, changes needed, 1 imp, 1 nit (Astra `008-1-e9003aeb.json`, SECURITY clear); Neon High approve (0/0, SECURITY clear).
+- R3: 203c016, approve, 0/0 (Astra `008-1-1d59b014.json` + Neon High, deep, SECURITY clear, 3 weakenings allowed).
