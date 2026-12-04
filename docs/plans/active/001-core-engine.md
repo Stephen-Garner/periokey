@@ -1,6 +1,6 @@
 ---
 id: 1
-status: in_progress
+status: in_review
 depends_on: []
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
