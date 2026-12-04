@@ -1,6 +1,6 @@
 ---
 id: 1
-status: in_progress
+status: parked
 depends_on: []
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -57,3 +57,8 @@ Reference code for both tasks exists on `origin/build/000-tauri-desktop` and `do
 
 Task 1 Round 1 (2026-12-04): reviewed 5a7efaf, changes needed, 2 important (Astra receipt 1-ec6b033b.json) and 2 important, 2 nit (Neon High).
 Task 1 Round 2 (2026-12-04): reviewed 39b27ac, approve, 0 findings (Astra receipt 1-25a575cc.json + Neon High). Merged PR #13.
+Task 2 Round 1 (2026-12-04): reviewed 29ecaf3, changes needed, 3 important (Astra, session rollout-2026-12-04T03-43-46) and 2 important, 1 nit (Neon High).
+Task 2 Round 2 (2026-12-04): reviewed 0653fda, changes needed, 2 important (Astra receipt 1-079dd24b.json); Neon High approve (0 important, 1 nit).
+Task 2 Round 3 (2026-12-04): reviewed e1fff7b, changes needed, 1 important (Astra receipt 1-0399d2b7.json, LEVEL deep, SECURITY clear) and 1 important, 1 nit (Neon High, LEVEL deep, SECURITY clear).
+Task 2 Round 4 (2026-12-04): reviewed 312dca0, grace round 5/4 on shared TASK 1: Neon High approve (0 important, 0 nit, SECURITY clear); Astra changes needed (1 important: missing unit test for R3.2 dead-helper guard, receipt 1-44f7f6a5.json).
+Parked per REV-6 on 2026-12-04: Task 1 is merged on main via PR #13 and PR #14; Task 2 closed (PR #17, branch `origin/build/001-core-engine-2` kept on GitHub) and split cleanly into Slice 002 with the dead-helper `watchHotkey` test fixed from day 1 and unique per-task `Task: 002-1` IDs.
