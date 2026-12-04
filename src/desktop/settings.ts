@@ -1,6 +1,7 @@
 import { TEN_TO_FIFTEEN_STYLES, type Profile } from "../keymap.ts";
 import type { Action } from "../parser.ts";
 import { SITES_PER_TOOTH, TEETH, applyToChart, emptyChart } from "../chart.ts";
+import { pickProvider } from "../config.ts";
 import {
   clearKeys,
   cleanKey,
@@ -11,6 +12,7 @@ import {
   profilesSafe,
   profilesWith,
   saveSettings,
+  settingsFrom,
   tauri,
   type KeyName,
   type KeyStatus,
@@ -38,7 +40,7 @@ const el = <T extends HTMLElement = HTMLInputElement>(id: string): T => {
   return found as T;
 };
 
-let settings: Settings = await loadSettings();
+let settings: Settings = await loadSettings().catch(() => settingsFrom(""));
 const UNKNOWN: KeyStatus = { openai: false, deepgram: false };
 let saved: KeyStatus = await loadKeyStatus().catch(() => UNKNOWN);
 let view: View | null = null;
@@ -55,8 +57,9 @@ function keyFields(): HTMLInputElement[] {
 
 function fillForm(): void {
   const config = configOf(settings);
+  // why: same rule as configOf, so the dropdown shows the service the pill will use.
   el<HTMLSelectElement>("provider").value =
-    settings.env.STT_PROVIDER === "deepgram" ? "deepgram" : "openai";
+    pickProvider(settings.env.STT_PROVIDER, saved) ?? "deepgram";
   for (const [id, isSaved] of [
     ["openaiKey", saved.openai],
     ["deepgramKey", saved.deepgram],
@@ -156,11 +159,24 @@ async function save(): Promise<void> {
       "Could not save the key in the computer's password store. Try again.";
     return;
   }
-  await saveSettings(next);
+  try {
+    await saveSettings(next);
+  } catch {
+    if (typedKeys.length) await keysChanged();
+    el("saved").textContent = typedKeys.length
+      ? "Keys saved, but the other settings could not be saved. Try again."
+      : "Could not save the settings. Try again.";
+    return;
+  }
   settings = next;
+  await keysChanged();
+  el("saved").textContent = "Saved.";
+}
+
+// why: keys already in the store must reach the pill even when settings.json fails to save.
+async function keysChanged(): Promise<void> {
   saved = await loadKeyStatus().catch(() => UNKNOWN);
   fillForm();
-  el("saved").textContent = "Saved.";
   await tauri.event.emit("settings-changed");
 }
 
@@ -274,7 +290,9 @@ for (const button of document.querySelectorAll<HTMLElement>("[data-mode]"))
     const mode = button.dataset.mode ?? "practice";
     send({ type: "mode", mode });
     settings = { ...settings, env: { ...settings.env, PERIOKEY_MODE: mode } };
-    void saveSettings(settings);
+    void saveSettings(settings).catch(() => {
+      el("saved").textContent = "Could not save the mode. Try again.";
+    });
   });
 el<HTMLSelectElement>("profile").addEventListener("change", (event) => {
   const name = (event.target as HTMLSelectElement).value;

@@ -14,6 +14,7 @@ import {
   loadKeys,
   loadSettings,
   profilesSafe,
+  settingsFrom,
   tauri,
   type Keys,
   type Settings,
@@ -41,7 +42,7 @@ const el = (id: string): HTMLElement => {
   return found;
 };
 
-let settings: Settings = await loadSettings();
+let settings: Settings = await loadSettings().catch(() => settingsFrom(""));
 // why: a broken credential store must not stop the pill; it runs as if no key is saved.
 const readKeys = (): Promise<Keys> => loadKeys().catch(() => ({}));
 let keys: Keys = await readKeys();

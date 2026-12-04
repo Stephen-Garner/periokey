@@ -63,8 +63,10 @@ fn load_settings_at(path: &std::path::Path, store: &dyn secrets::Store) -> Resul
     match secrets::strip_keys(&raw) {
         Ok((cleaned, true)) => {
             // why: a failed move leaves the old file as it was; the next launch tries again.
+            // A failed rewrite is ignored too: keys are already in the store, and the next
+            // launch tries the cleanup again instead of refusing to open.
             if secrets::move_old_keys(&raw, store).is_ok() {
-                write_settings(path, &cleaned)?;
+                let _ = write_settings(path, &cleaned);
             }
             Ok(cleaned)
         }
@@ -412,6 +414,27 @@ mod tests {
         assert!(save_settings_at(&path, r#"{"mic":"m2"}"#, &Broken).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), OLD);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_settings_file_with_an_old_key_still_loads_after_the_key_moves() {
+        let path = temp_settings("read-only");
+        let dir = path.parent().unwrap().to_path_buf();
+        set_mode(&dir, 0o500);
+        let store = Memory::default();
+        let loaded = load_settings_at(&path, &store);
+        set_mode(&dir, 0o700);
+        let loaded = loaded.unwrap();
+        assert!(!loaded.contains("sk-old") && loaded.contains("m1"));
+        assert_eq!(
+            store.get("OPENAI_API_KEY").unwrap().as_deref(),
+            Some("sk-old")
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), OLD);
+        load_settings_at(&path, &store).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("sk-old"));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(unix)]

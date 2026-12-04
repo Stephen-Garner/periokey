@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { pickProvider } from "../config.ts";
 import {
   clearKeys,
   cleanKey,
@@ -179,4 +180,34 @@ test("setting and clearing keys go to the credential store commands", async () =
     { command: "set_api_key", args: { name: "OPENAI_API_KEY", value: "sk-2" } },
     { command: "clear_api_keys", args: undefined },
   ]);
+});
+
+test("the chosen service in Settings is the one the pill uses, never the other one", () => {
+  const cases = [
+    ["deepgram", { OPENAI_API_KEY: "oa" }],
+    ["openai", { DEEPGRAM_API_KEY: "dg" }],
+    ["", { DEEPGRAM_API_KEY: "dg", OPENAI_API_KEY: "oa" }],
+    ["", { OPENAI_API_KEY: "oa" }],
+  ] as const;
+  for (const [choice, keys] of cases) {
+    const settings = settingsFrom(
+      JSON.stringify({ env: choice ? { STT_PROVIDER: choice } : {} }),
+    );
+    const saved = {
+      deepgram: "DEEPGRAM_API_KEY" in keys,
+      openai: "OPENAI_API_KEY" in keys,
+    };
+    const config = configOf(settings, keys);
+    assert.equal(
+      pickProvider(settings.env.STT_PROVIDER, saved),
+      config.provider,
+    );
+    if (choice) assert.equal(config.provider, choice);
+  }
+  const deepgramOnlyOpenAiKey = configOf(
+    settingsFrom('{"env":{"STT_PROVIDER":"deepgram"}}'),
+    { OPENAI_API_KEY: "oa" },
+  );
+  assert.equal(deepgramOnlyOpenAiKey.keyMissing, true);
+  assert.equal(deepgramOnlyOpenAiKey.aiFilter, false);
 });

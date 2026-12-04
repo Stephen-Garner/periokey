@@ -169,14 +169,27 @@ mod os {
                 _ => Err("could not read a saved key from Windows Credential Manager".into()),
             };
         }
-        // SAFETY: CredReadW succeeded, so found points to a credential with a blob of that size.
+        // SAFETY: CredReadW succeeded, so found points to a credential; an empty one may have
+        // a null blob, which is checked before any slice is made from it.
         let bytes = unsafe {
             let cred = &*found;
-            std::slice::from_raw_parts(cred.CredentialBlob, cred.CredentialBlobSize as usize)
-                .to_vec()
+            if cred.CredentialBlob.is_null() || cred.CredentialBlobSize == 0 {
+                None
+            } else {
+                Some(
+                    std::slice::from_raw_parts(
+                        cred.CredentialBlob,
+                        cred.CredentialBlobSize as usize,
+                    )
+                    .to_vec(),
+                )
+            }
         };
         // SAFETY: found came from CredReadW.
         unsafe { CredFree(found.cast()) };
+        let Some(bytes) = bytes else {
+            return Ok(None);
+        };
         String::from_utf8(bytes)
             .map(Some)
             .map_err(|_| "a saved key in Windows Credential Manager is damaged".into())

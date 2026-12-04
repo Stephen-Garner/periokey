@@ -21,7 +21,7 @@ import {
   type SttProvider,
   type SttSession,
 } from "./stt.ts";
-import { keyStatus, type Config, type Mode } from "./config.ts";
+import { keyStatus, missingKeyNote, type Config, type Mode } from "./config.ts";
 import { createSerialQueue } from "./serial.ts";
 
 export type EngineMessage = Record<string, unknown>;
@@ -54,6 +54,7 @@ export function providerFor(
   config: Config,
   connect: OpenAiConnect = headerConnect,
 ): SttProvider | null {
+  if (config.keyMissing) return null;
   if (config.provider === "deepgram")
     return deepgramProvider(config.deepgramKey);
   if (config.provider === "openai")
@@ -197,6 +198,8 @@ export function createEngine(deps: EngineDeps): Engine {
     // why: live typing waits until the office has checked which program owns the chart window.
     if (state.mode === "live" && deps.noProgramNote && !targetProgram())
       return stopListening(deps.noProgramNote);
+    // why: the chosen service has no key; the mic stays off rather than sending audio elsewhere.
+    if (config.keyMissing) return stopListening(missingKeyNote(config));
     state.listening = true;
     state.note = provider
       ? ""

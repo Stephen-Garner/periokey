@@ -461,3 +461,48 @@ for (const sent of [0, 2]) {
     }
   });
 }
+
+// why: a chosen service with no key must block Start, never send audio or phrases to the other service.
+for (const [chosen, otherKey, name] of [
+  ["deepgram", "OPENAI_API_KEY", "Deepgram"],
+  ["openai", "DEEPGRAM_API_KEY", "OpenAI"],
+] as const) {
+  test(`${name} chosen with only the other key: Start is blocked and nothing connects`, async () => {
+    const sent: EngineMessage[] = [];
+    const connections: string[] = [];
+    const asked: string[] = [];
+    const realSocket = globalThis.WebSocket;
+    Reflect.set(globalThis, "WebSocket", function FakeSocket(url: string) {
+      connections.push(url);
+      throw new Error("no socket in tests");
+    });
+    const engine = createEngine({
+      config: readConfig({ STT_PROVIDER: chosen, [otherKey]: "k" }),
+      profiles,
+      emit: (message) => sent.push(message),
+      makeInjector: () => null,
+      openAiConnect: (url) => {
+        connections.push(url);
+        throw new Error("no socket in tests");
+      },
+      filter: async (_key, _model, text) => {
+        asked.push(text);
+        return { status: "ignore", reason: "conversation" };
+      },
+    });
+    try {
+      engine.toggle();
+      const last = sent.filter((m) => m.type === "state").at(-1);
+      assert.equal(engine.isListening(), false);
+      assert.equal(last?.provider, "none");
+      assert.match(String(last?.note), new RegExp(`no ${name} key is saved`));
+      engine.handle({ type: "simulate", text: "to" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.deepEqual(connections, []);
+      assert.deepEqual(asked, []);
+    } finally {
+      engine.close();
+      Reflect.set(globalThis, "WebSocket", realSocket);
+    }
+  });
+}
