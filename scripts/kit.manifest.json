@@ -1,8 +1,8 @@
 {
   "kit": "starter-kit",
-  "kitVersion": "5.5.1",
-  "kitCommit": "906c30a",
-  "updatedAt": "2026-12-02",
+  "kitVersion": "5.5.2",
+  "kitCommit": "159d3b6",
+  "updatedAt": "2026-12-04",
   "templates": [
     ".claude/settings.json",
     ".env.example",
@@ -96,8 +96,8 @@
     "scripts/checklist.test.mjs": "91ce3de3e28bc57312e225ff871c0022ca157ebbd299e5caa5f3267b22625082",
     "scripts/checks-map.mjs": "a4b9dd65b139f53ec80c38c19c3791e879b8024808889d728e15bba7b1b1ea7d",
     "scripts/checks-map.test.mjs": "ddbdf1aba27b4f9def57052bf55b0bc56b2221c8361a2902307eb5af25c3f4f9",
-    "scripts/clean-worktrees.mjs": "52cdb95a6975908ea4ba2cf252796267459052535cafbf020929b9a52ce4de6c",
-    "scripts/clean-worktrees.test.mjs": "cba94389ee6db6a92eb911796585ed9844e2af703de08c03ce263dde1e123bd4",
+    "scripts/clean-worktrees.mjs": "46c27c0e51117c1d602507a54ccb99f664924381f1595eae53bd5430240d5481",
+    "scripts/clean-worktrees.test.mjs": "b65003e6b19973ee0f4853b77e822736ad7482c8cb8c37415df64363dda7e19d",
     "scripts/commit-msg.mjs": "38f4ad51a666f803efbb561ad83a3960afc6ae94ad15c02a10d016acce7424bb",
     "scripts/commit-msg.test.mjs": "12a861862366e1cc7091831f779a8ab919eafd1fe5fefc1fd45671b4e4ed6f70",
     "scripts/context-map.mjs": "008ab2a96b11fa9bb5614b7a8ef37a2118f30b4977f4ea760213c761e653eebd",

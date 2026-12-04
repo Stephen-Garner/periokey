@@ -191,6 +191,44 @@ test('a target/ folder is rebuildable only when it holds Cargo\'s CACHEDIR.TAG; 
   assert.equal(preciousIgnored('target\0', cargo), 'target');
 });
 
+test('Tauri\'s generated schema files under gen/ stop blocking only when confirmed', () => {
+  const tree = (map) => [
+    (relPath) => (typeof map[relPath] === 'string' ? map[relPath] : null),
+    (relPath) => { if (!Array.isArray(map[relPath])) throw new Error('ENOENT'); return map[relPath]; },
+  ];
+  const app = (over = {}) => tree({
+    'crates/console/tauri.conf.json': '{}',
+    'crates/console/gen': ['schemas/'],
+    'crates/console/gen/schemas': ['acl-manifests.json', 'capabilities.json', 'desktop-schema.json', 'windows-schema.json'],
+    'crates/console/gen/schemas/acl-manifests.json': '{}',
+    'crates/console/gen/schemas/capabilities.json': '{}',
+    'crates/console/gen/schemas/desktop-schema.json': '{}',
+    'crates/console/gen/schemas/windows-schema.json': '{}',
+    ...over,
+  });
+  for (const path of ['crates/console/gen/', 'crates/console/gen/schemas/']) {
+    assert.equal(preciousIgnored(`${path}\0`, ...app()), null, `${path} with a subset of the known files`);
+    assert.equal(preciousIgnored(`${path}\0`, ...app({ 'crates/console/gen/schemas': ['macOS-schema.json'], 'crates/console/gen/schemas/macOS-schema.json': '{}' })), null);
+    for (const [why, over] of [
+      ['an unknown file name', { 'crates/console/gen/schemas': ['capabilities.json', 'notes.md'], 'crates/console/gen/schemas/notes.md': 'mine' }],
+      ['no tauri.conf.json beside gen/', { 'crates/console/tauri.conf.json': undefined }],
+      ['a link or other non-file', { 'crates/console/gen/schemas/capabilities.json': undefined }],
+      ['an unreadable schemas folder', { 'crates/console/gen/schemas': undefined }],
+      ['a schema file one folder deeper', { 'crates/console/gen/schemas': ['deeper/'], 'crates/console/gen/schemas/deeper/capabilities.json': '{}' }],
+    ]) assert.equal(preciousIgnored(`${path}\0`, ...app(over)), path, `${path} with ${why}`);
+    assert.equal(preciousIgnored(`${path}\0`, app()[0]), path, `${path} with no way to list folders`);
+    assert.equal(preciousIgnored(`${path}\0`, () => { throw new Error('EACCES'); }, app()[1]), path, `${path} with unreadable files`);
+    // Any other folder in gen/ keeps the worktree, even when git lists only gen/schemas/.
+    for (const other of ['apple/', 'android/', 'local/']) assert.equal(preciousIgnored(`${path}\0`, ...app({ 'crates/console/gen': ['schemas/', other] })), path, `${path} beside gen/${other}`);
+    assert.equal(preciousIgnored(`${path}\0`, ...app({ 'crates/console/gen': undefined })), path, `${path} with an unreadable gen/`);
+  }
+  assert.equal(preciousIgnored('crates/console/gen/apple/\0', ...app()), 'crates/console/gen/apple/');
+  assert.equal(preciousIgnored('crates/console/gen\0', ...app()), 'crates/console/gen', 'a FILE named gen');
+  // A worktree with confirmed schemas but another reason to stay is still kept.
+  const facts = { ...finished, preciousIgnored: preciousIgnored('crates/console/gen/\0', ...app()), openPr: true };
+  assert.deepEqual(decide(facts, NOW), { action: 'keep', reasons: ['its branch has an open pull request'] });
+});
+
 test('newestChange skips a target/ folder only when it holds Cargo\'s CACHEDIR.TAG', async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'clean-wt-')));
   try {
