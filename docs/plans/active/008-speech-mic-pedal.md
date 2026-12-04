@@ -1,6 +1,6 @@
 ---
 id: 8
-status: in_review
+status: in_progress
 depends_on: [7]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -71,4 +71,7 @@ Keep voice charting running across transient OpenAI or Deepgram drops, USB mic h
 Task 1 (`008-1`, PR #99):
 - R1: 9d3745b, changes needed, 4 imp (Astra `008-1-305028c6.json`); Neon High 3 imp, 2 nit.
 - R2: f470fca, changes needed, 1 imp, 1 nit (Astra `008-1-e9003aeb.json`, SECURITY clear); Neon High approve (0/0, SECURITY clear).
-- R3: 203c016, approve, 0/0 (Astra `008-1-1d59b014.json` + Neon High, deep, SECURITY clear, 3 weakenings allowed).
+- R3: 203c016, approve, 0/0 (Astra `008-1-1d59b014.json` + Neon High, deep, SECURITY clear, 3 weakenings allowed). Merged PR #99 at `07b4843`.
+
+Task 2 (`008-2`, PR #106):
+- R1: 587af83, changes needed, 3 imp (Astra `008-2-ebbd7959.json`); Neon High 2 imp, 2 nit.
