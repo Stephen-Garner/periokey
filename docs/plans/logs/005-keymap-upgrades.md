@@ -116,3 +116,12 @@ index 8439ec7..9ce81af 100644
  
  ## Live mode on Windows
 ```
+
+## 2026-12-04 builder: Task 1 Round 1 review fixes (R1.1, R1.2)
+
+- R1.1 done: merged `origin/main` into the branch (merge commit `22c7b86`), so `README.md` now has the PR #46 text. `README.md` was not edited by the builder.
+- R1.2 done: `programMatchProblems` in `src/keymap.ts` checks the raw `program_match` for control characters before split and trim. New test "program_match refuses control characters anywhere, even at entry edges" in `src/keymap.test.ts` covers `"chart.exe\n,other.exe"`, `"\tchart.exe"`, `"Eaglesoft.exe\n"`, `"chrome.exe,\n,msedge.exe"`, `"\n"`, and DEL, and keeps spaces around commas passing. CORE-9: with the fix reverted the test fails (1 fail); restored, all 26 keymap tests pass.
+- Run: no `docs/verify.md` section fits (validation-only change, no page behavior); the unit tests are the proof.
+- Checks: `node scripts/merge-pr.mjs --check --fast` passed all 12 checks (test skipped by `--fast`). `node --test src/keymap.test.ts`: 26 pass, 0 fail.
+
+Handoff: files changed are `src/keymap.ts` (raw control-char check), `src/keymap.test.ts` (new test), `docs/findings/build-005-keymap-engine.md` (R1.1, R1.2 answers), plus the plan Decision log and this note. Work was on local branch `build/005-keymap-engine-fix1` because `build/005-keymap-engine` is checked out in another worktree; pushed to `origin/build/005-keymap-engine`. Nothing left for this round.
