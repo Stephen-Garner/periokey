@@ -50,24 +50,33 @@ function edits(form: SettingsForm): Partial<Profile> {
   return out as Partial<Profile>;
 }
 
-// why: the form has no fields for these, so Save keeps them; a check stays only on a value the form left alone.
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+// why: Save keeps saved values the form cannot show; a check stays on a value the form left alone or cannot show.
 function keptFromEdit(
   previous: Partial<Profile> | undefined,
   shown: Profile | undefined,
   fresh: Partial<Profile>,
+  onForm: Set<string>,
 ): Partial<Profile> {
-  const kept: Partial<Profile> = {};
-  if (previous?.ten_to_fifteen_keys !== undefined)
-    kept.ten_to_fifteen_keys = previous.ten_to_fifteen_keys;
-  const verified = previous?.verified;
-  if (verified === undefined || !shown) return kept;
+  const old: Record<string, unknown> = isPlainObject(previous) ? previous : {};
+  const kept: Record<string, unknown> = Object.fromEntries(
+    Object.entries(old).filter(
+      ([name]) => name !== "verified" && !onForm.has(name),
+    ),
+  );
+  // why: a hand-edited "verified": null or [] reads as no checks, so Save can still repair the file.
+  const verified = old.verified;
+  if (!isPlainObject(verified) || !shown) return kept as Partial<Profile>;
   kept.verified = Object.fromEntries(
     VERIFIABLE_KEYS.filter(
       (field) =>
-        typeof verified[field] === "boolean" && fresh[field] === shown[field],
+        typeof verified[field] === "boolean" &&
+        (!onForm.has(field) || fresh[field] === shown[field]),
     ).map((field) => [field, verified[field]]),
   );
-  return kept;
+  return kept as Partial<Profile>;
 }
 
 export type SaveDeps = {
@@ -110,6 +119,7 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
           settings.profileEdits[profile],
           profilesSafe(settings.profileEdits).get(profile),
           fresh,
+          new Set(form.keyFields().map((field) => field.dataset.key ?? "")),
         ),
       },
     },

@@ -87,17 +87,22 @@ test("the Windows typing command carries the window match as base64 so spaces ar
     { key: "3", mods: [] },
     { key: "b", mods: ["shift"] },
   ];
-  const [cmd, delay, match, ...sent] = typeCommand(
+  const [cmd, delay, match, program, ...sent] = typeCommand(
     keys,
     40,
     "Perio Exam",
+    "chrome.exe, msedge.exe",
   ).split("\t");
   assert.deepEqual([cmd, delay, sent], ["K", "40", ["3", "+b"]]);
   assert.equal(
     Buffer.from(match ?? "", "base64").toString("utf8"),
     "Perio Exam",
   );
-  assert.equal(typeCommand(keys, 40).split("\t")[2], "");
+  assert.equal(
+    Buffer.from(program ?? "", "base64").toString("utf8"),
+    "chrome.exe, msedge.exe",
+  );
+  assert.deepEqual(typeCommand(keys, 40).split("\t").slice(2, 4), ["", ""]);
 });
 
 test("the Windows pill status command is plain ASCII on one line", () => {
@@ -106,11 +111,18 @@ test("the Windows pill status command is plain ASCII on one line", () => {
 });
 
 test("the Windows focus check sends the window match as base64 and reads back a status only", () => {
-  const [cmd, match] = focusCommand("Perio Exam").split("\t");
+  const [cmd, match, program] = focusCommand(
+    "Perio Exam",
+    "chrome.exe, msedge.exe",
+  ).split("\t");
   assert.equal(cmd, "F");
   assert.equal(
     Buffer.from(match ?? "", "base64").toString("utf8"),
     "Perio Exam",
+  );
+  assert.equal(
+    Buffer.from(program ?? "", "base64").toString("utf8"),
+    "chrome.exe, msedge.exe",
   );
   assert.equal(parseFocusReply("F\tMATCH"), "match");
   assert.equal(parseFocusReply("F\tEMPTY"), "empty");
@@ -309,4 +321,34 @@ test("a hotkey that was active stops counting presses once the helper exits", as
 test("macOS and Linux get no typing injector, so Live mode is refused there", () => {
   assert.equal(createOsInjector("darwin"), null);
   assert.equal(createOsInjector("linux"), null);
+});
+
+const decode = (b64: string | undefined): string =>
+  Buffer.from(b64 ?? "", "base64").toString("utf8");
+
+test("the Windows helper gets the program file name on every focus check and typed phrase", async () => {
+  const { proc, helper, written } = fakeHelper();
+  const injector = windowsInjectorFromProcess(helper);
+  const focus = injector.focusCheck("Perio Exam", "Eaglesoft.exe");
+  await settle();
+  proc.stdout.write("F\tMISMATCH\n");
+  assert.equal(await focus, "mismatch");
+  const typing = injector.type(
+    [{ key: "3", mods: [] }],
+    10,
+    "Perio Exam",
+    "Eaglesoft.exe",
+  );
+  await settle();
+  proc.stdout.write("LOST_FOCUS 0\n");
+  await assert.rejects(typing, /lost focus after 0 of 1 keys/);
+  const [f, k] = written.map((line) => line.trimEnd().split("\t"));
+  assert.deepEqual(
+    [f?.[0], decode(f?.[1]), decode(f?.[2])],
+    ["F", "Perio Exam", "Eaglesoft.exe"],
+  );
+  assert.deepEqual(
+    [k?.[0], decode(k?.[2]), decode(k?.[3]), k?.[4]],
+    ["K", "Perio Exam", "Eaglesoft.exe", "3"],
+  );
 });

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pickProvider } from "../config.ts";
+import { unverifiedKeysForActions } from "../keymap.ts";
 import { createEngine, type EngineMessage } from "../engine.ts";
 import {
   clearKeys,
@@ -75,6 +76,40 @@ test("a new 10 to 15 key list makes the 10 to 15 setting unchecked even when the
     },
   }).get("generic");
   assert.equal(custom?.verified?.ten_to_fifteen, true);
+});
+
+test("stepping back before bleeding changes what bleeding types, so bleeding needs a new check", () => {
+  const bleed = [{ type: "bleeding" as const }];
+  const shipped = profilesWith({}).get("generic");
+  assert.ok(shipped);
+  assert.equal(shipped.verified?.bleeding, true);
+  assert.deepEqual(unverifiedKeysForActions(bleed, shipped), []);
+  const stepped = profilesWith({
+    generic: { bleeding_steps_back_first: true },
+  }).get("generic");
+  assert.ok(stepped);
+  assert.equal(stepped.verified?.bleeding, false);
+  assert.deepEqual(unverifiedKeysForActions(bleed, stepped), ["bleeding"]);
+  const rechecked = profilesWith({
+    generic: { bleeding_steps_back_first: true, verified: { bleeding: true } },
+  }).get("generic");
+  assert.equal(rechecked?.verified?.bleeding, true);
+});
+
+test("a check that is not true or false is refused even when the edit also changes that key", () => {
+  assert.throws(
+    () =>
+      profilesWith({
+        eaglesoft: {
+          window_match: "Perio Chart",
+          verified: { window_match: "yes" } as unknown as Record<
+            string,
+            boolean
+          >,
+        },
+      }),
+    /verified/,
+  );
 });
 
 test("a verified edit that is not an object is refused, not merged", () => {

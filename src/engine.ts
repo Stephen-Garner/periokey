@@ -246,8 +246,11 @@ export function createEngine(deps: EngineDeps): Engine {
       );
     }
     // why: live typing waits until the office has checked which program owns the chart window.
-    if (state.mode === "live" && deps.noProgramNote && !targetProgram())
-      return stopListening(deps.noProgramNote);
+    if (state.mode === "live" && !targetProgram())
+      return stopListening(
+        deps.noProgramNote ??
+          'Set "program_match" in the active profile (for example Eaglesoft.exe, or chrome.exe, msedge.exe) to use Live mode.',
+      );
     // why: the chosen service has no key, or the setting names no service; the mic stays off rather than sending audio elsewhere.
     if (config.keyMissing || config.providerInvalid)
       return stopListening(missingKeyNote(config));

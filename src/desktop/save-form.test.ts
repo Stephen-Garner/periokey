@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { encodeActions } from "../keymap.ts";
 import {
   profilesWith,
   settingsFrom,
@@ -237,3 +238,72 @@ test("Save drops a key's check when the form changes that key", async () => {
     false,
   );
 });
+
+// why: these are the 8 key fields desktop/settings.html shows; it has none for after_each_depth or stepping back.
+const SETTINGS_PAGE_FIELDS = {
+  window_match: "Perio Exam",
+  program_match: "Eaglesoft.exe",
+  bleeding: "b",
+  undo: "backspace",
+  skip: "right",
+  prev_tooth: "left",
+  ten_to_fifteen: "two_digits",
+  inter_key_delay_ms: "40",
+};
+
+test("Save from the real Settings page keeps saved values and checks it has no field for", async () => {
+  const settings = settingsFrom(
+    JSON.stringify({
+      profileEdits: {
+        generic: {
+          after_each_depth: "tab",
+          bleeding_steps_back_first: true,
+          verified: { after_each_depth: true, bleeding: true },
+        },
+      },
+    }),
+  );
+  let next: Settings | null = null;
+  const note = await saveForm({
+    form: keyForm(SETTINGS_PAGE_FIELDS, "generic"),
+    settings,
+    invoke: async <T>() => null as T,
+    keysSaved: () => {},
+    refill: (saved) => {
+      next = saved;
+    },
+    announce: async () => {},
+  });
+  assert.equal(note, "Saved.");
+  const saved = (next as Settings | null)?.profileEdits.generic;
+  assert.equal(saved?.after_each_depth, "tab");
+  assert.equal(saved?.bleeding_steps_back_first, true);
+  assert.equal(saved?.verified?.after_each_depth, true);
+  const profile = profilesWith(
+    (next as Settings | null)?.profileEdits ?? {},
+  ).get("generic");
+  assert.ok(profile);
+  assert.equal(profile.verified?.after_each_depth, true);
+  assert.deepEqual(
+    encodeActions([{ type: "depth", value: 3 }, { type: "bleeding" }], profile),
+    [
+      { key: "3", mods: [] },
+      { key: "tab", mods: [] },
+      { key: "left", mods: [] },
+      { key: "b", mods: [] },
+      { key: "right", mods: [] },
+    ],
+  );
+});
+
+for (const verified of [null, [], "yes"]) {
+  test(`Save repairs a settings file whose saved checks are ${JSON.stringify(verified)} instead of crashing`, async () => {
+    const settings = settingsFrom(
+      JSON.stringify({ profileEdits: { eaglesoft: { verified } } }),
+    );
+    const { note, next } = await saveEdit(settings, SETTINGS_PAGE_FIELDS);
+    assert.equal(note, "Saved.");
+    assert.equal(next?.profileEdits.eaglesoft?.verified, undefined);
+    assert.ok(profilesWith(next?.profileEdits ?? {}).get("eaglesoft"));
+  });
+}

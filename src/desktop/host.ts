@@ -93,14 +93,16 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 const sameValue = (a: unknown, b: unknown): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 
-// why: the 10 to 15 key list is part of the 10 to 15 setting, so changing it also needs a new check.
+// why: the 10 to 15 key list and stepping back before bleeding change what those keys type, so they need a new check.
 function valueOf(
   profile: Record<string, unknown>,
   field: VerifiableKey,
 ): unknown {
-  return field === "ten_to_fifteen"
-    ? [profile.ten_to_fifteen, profile.ten_to_fifteen_keys]
-    : profile[field];
+  if (field === "ten_to_fifteen")
+    return [profile.ten_to_fifteen, profile.ten_to_fifteen_keys];
+  if (field === "bleeding")
+    return [profile.bleeding, profile.bleeding_steps_back_first];
+  return profile[field];
 }
 
 // why: a check holds only for the tested value; an edit that changes it is unchecked unless the edit says otherwise.
@@ -117,7 +119,9 @@ function mergeVerified(
     ...editVerified,
   };
   for (const field of VERIFIABLE_KEYS) {
-    if (typeof editVerified[field] === "boolean") continue;
+    // why: a non-boolean value is kept so validateProfile rejects it, not silently replaced.
+    if (Object.hasOwn(editVerified, field) && editVerified[field] !== undefined)
+      continue;
     if (!sameValue(valueOf(base, field), valueOf(merged, field)))
       verified[field] = false;
   }

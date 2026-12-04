@@ -1,13 +1,17 @@
 # PerioKey Windows helper. Reads one command per line on stdin:
 # On start it prints DESKTOP<TAB>name of this thread's desktop ("Default" is the one the user sees).
-#   K<TAB>delayMs<TAB>matchB64<TAB>keys1...  types each SendKeys string, waits delayMs between.
+#   K<TAB>delayMs<TAB>matchB64<TAB>programB64<TAB>keys1...
+#                                          types each SendKeys string, waits delayMs between.
 #                                          matchB64 is base64 UTF-8 text the front window title, or a
 #                                          visible child (MDI) window title, must contain.
-#                                          Replies OK, LOST_FOCUS <sentCount> if the front window
-#                                          changed mid-phrase, or ERR <message>
-#   F<TAB>matchB64                         replies F<TAB>MATCH, F<TAB>EMPTY (no front window or no
-#                                          title), or F<TAB>MISMATCH. Titles hold patient names, so
-#                                          they never leave this helper.
+#                                          programB64 is base64 UTF-8 program file names split by
+#                                          commas (Eaglesoft.exe, or chrome.exe, msedge.exe); the
+#                                          front window's program must be one of them. Both are
+#                                          checked before every key. Replies OK, LOST_FOCUS
+#                                          <sentCount> if the target stopped matching, or ERR <message>
+#   F<TAB>matchB64<TAB>programB64          replies F<TAB>MATCH, F<TAB>EMPTY (no front window or no
+#                                          title), or F<TAB>MISMATCH. Titles and program paths hold
+#                                          or hint at patient data, so they never leave this helper.
 #   H<TAB>virtualKeyCode                   watches that key everywhere; prints H when it goes down
 #   P<TAB>status                           shows an always-on-top pill with that status
 #                                          (Listening, Paused, Connecting, Repeat). Clicking the
@@ -22,6 +26,10 @@ public static class PkWin {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder path, ref uint size);
+  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr l);
   [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
@@ -31,15 +39,44 @@ public static class PkWin {
   static bool Has(IntPtr h, string needle) { return Title(h).IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0; }
   // Eaglesoft's perio exam can be a visible MDI child inside the outer Chart window.
   public static bool WindowMatches(IntPtr h, string needle) {
-    if (string.IsNullOrEmpty(needle) || Has(h, needle)) return true;
+    if (string.IsNullOrEmpty(needle)) return false;
+    if (Has(h, needle)) return true;
     bool found = false;
     EnumChildWindows(h, (c, l) => { if (IsWindowVisible(c) && Has(c, needle)) { found = true; return false; } return true; }, IntPtr.Zero);
     return found;
   }
-  public static string Focus(string needle) {
+  // PROCESS_QUERY_LIMITED_INFORMATION = 0x1000. The path is compared here, never returned or logged.
+  static string ProgramPath(IntPtr h) {
+    uint pid;
+    GetWindowThreadProcessId(h, out pid);
+    if (pid == 0) return null;
+    var process = OpenProcess(0x1000, false, pid);
+    if (process == IntPtr.Zero) return null;
+    try {
+      var sb = new StringBuilder(1024); uint size = (uint)sb.Capacity;
+      return QueryFullProcessImageNameW(process, 0, sb, ref size) ? sb.ToString(0, (int)size) : null;
+    } finally { CloseHandle(process); }
+  }
+  // Any program can copy a window title, so the program that owns the window must match too, by
+  // file name. An empty or comma-only list means the office has not checked it yet: no match.
+  public static bool ProgramMatches(IntPtr h, string programMatch) {
+    if (string.IsNullOrEmpty(programMatch)) return false;
+    var path = ProgramPath(h);
+    if (string.IsNullOrEmpty(path)) return false;
+    var name = System.IO.Path.GetFileName(path);
+    foreach (var entry in programMatch.Split(',')) {
+      var wanted = entry.Trim();
+      if (wanted.Length > 0 && string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase)) return true;
+    }
+    return false;
+  }
+  public static bool TargetMatches(IntPtr h, string windowMatch, string programMatch) {
+    return ProgramMatches(h, programMatch) && WindowMatches(h, windowMatch);
+  }
+  public static string Focus(string needle, string programMatch) {
     var h = GetForegroundWindow();
     if (h == IntPtr.Zero || Title(h).Length == 0) return "EMPTY";
-    return WindowMatches(h, needle) ? "MATCH" : "MISMATCH";
+    return TargetMatches(h, needle, programMatch) ? "MATCH" : "MISMATCH";
   }
   // UOI_NAME = 2. A sandboxed shell runs on its own desktop, where keys and the pill never show.
   public static string DesktopName() {
@@ -94,14 +131,17 @@ while ($true) {
       $parts = $line.Split("`t")
       $delay = [int]$parts[1]
       $match = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[2]))
+      $program = ""
+      if ($parts.Length -gt 3) { $program = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[3])) }
       $window = [PkWin]::GetForegroundWindow()
       $sent = 0
       $reply = "OK"
       try {
-        $first = 3
-        if (-not [PkWin]::WindowMatches($window, $match)) { $first = $parts.Length; $reply = "LOST_FOCUS 0" }
+        $first = 4
+        if (-not [PkWin]::TargetMatches($window, $match, $program)) { $first = $parts.Length; $reply = "LOST_FOCUS 0" }
         for ($i = $first; $i -lt $parts.Length; $i++) {
-          if ([PkWin]::GetForegroundWindow() -ne $window) { $reply = "LOST_FOCUS $sent"; break }
+          $front = [PkWin]::GetForegroundWindow()
+          if ($front -ne $window -or -not [PkWin]::TargetMatches($front, $match, $program)) { $reply = "LOST_FOCUS $sent"; break }
           [System.Windows.Forms.SendKeys]::SendWait($parts[$i])
           $sent++
           Start-Sleep -Milliseconds $delay
@@ -111,9 +151,12 @@ while ($true) {
       }
       [Console]::Out.WriteLine($reply)
     } elseif ($line -eq "F" -or $line.StartsWith("F`t")) {
+      $fparts = $line.Split("`t")
       $match = ""
-      if ($line.Length -gt 2) { $match = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line.Substring(2))) }
-      [Console]::Out.WriteLine("F`t" + [PkWin]::Focus($match))
+      $program = ""
+      if ($fparts.Length -gt 1) { $match = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($fparts[1])) }
+      if ($fparts.Length -gt 2) { $program = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($fparts[2])) }
+      [Console]::Out.WriteLine("F`t" + [PkWin]::Focus($match, $program))
     } elseif ($line.StartsWith("H`t")) {
       $hotkey = [int]$line.Substring(2)
     } elseif ($line.StartsWith("P`t")) {

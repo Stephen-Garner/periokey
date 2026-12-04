@@ -3,15 +3,28 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { INVALID_PROVIDER_NOTE, readConfig } from "./config.ts";
 import { createEngine, type EngineMessage } from "./engine.ts";
-import { createOsInjector } from "./injector.ts";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import {
+  createOsInjector,
+  windowsInjectorFromProcess,
+  type HelperProcess,
+} from "./injector.ts";
 import type { Injector } from "./focus.ts";
 import type { Keystroke, Profile } from "./keymap.ts";
 import { loadProfiles } from "./load-profiles.ts";
 import type { Action, ParseResult } from "./parser.ts";
 import type { OpenAiConnect } from "./stt.ts";
 
-const profiles = loadProfiles(
+const shipped = loadProfiles(
   fileURLToPath(new URL("../profiles", import.meta.url)),
+);
+// why: Live mode refuses to start without a program file name, so most tests name one.
+const profiles = new Map(
+  [...shipped].map(([name, profile]) => [
+    name,
+    { ...profile, program_match: "Eaglesoft.exe" },
+  ]),
 );
 
 type Listener = (event: { data?: unknown }) => void;
@@ -251,7 +264,7 @@ test("desktop live: refuses to start until the office sets the program file name
       PERIOKEY_MODE: "live",
       TARGET_WINDOW: "Perio Exam",
     }),
-    profiles,
+    profiles: shipped,
     emit: (message) => sent.push(message),
     makeInjector: () => fakeInjector([]),
     noProgramNote: "check the program first",
@@ -1541,6 +1554,30 @@ for (const programMatch of [",", " , , ", "   "]) {
   });
 }
 
+for (const programMatch of [undefined, ",", " , "]) {
+  test(`server live: a program file name of ${JSON.stringify(programMatch)} refuses Start even with no host note`, () => {
+    const sent: EngineMessage[] = [];
+    const typed: Keystroke[][] = [];
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, PMS_PROFILE: "eaglesoft" }),
+      profiles: eaglesoftWith({ program_match: programMatch }),
+      emit: (message) => sent.push(message),
+      makeInjector: () => fakeInjector(typed),
+    });
+    try {
+      engine.toggle();
+      assert.equal(engine.isListening(), false);
+      assert.match(
+        String(lastState(sent)?.note),
+        /Set "program_match" in the active profile .* to use Live mode\./,
+      );
+      assert.equal(typed.length, 0);
+    } finally {
+      engine.close();
+    }
+  });
+}
+
 test("desktop live: several program file names go to every check as one clean list", async () => {
   const programs: (string | undefined)[] = [];
   const run = await liveRun(
@@ -1562,4 +1599,73 @@ test("desktop live: several program file names go to every check as one clean li
   assert.equal(run.typed.length, 1);
   assert.ok(programs.length >= 2);
   assert.ok(programs.every((program) => program === "chrome.exe,msedge.exe"));
+});
+
+// why: stands in for win-helper.ps1 with the right title in front but a different program.
+function helperWithFrontProgram(front: string) {
+  const proc = new EventEmitter() as EventEmitter & {
+    stdin: PassThrough;
+    stdout: PassThrough;
+    kill(): boolean;
+  };
+  proc.stdin = new PassThrough();
+  proc.stdout = new PassThrough();
+  proc.kill = () => true;
+  const commands: string[] = [];
+  proc.stdin.on("data", (chunk: Buffer) => {
+    for (const line of chunk.toString().split("\n").filter(Boolean)) {
+      commands.push(line[0] ?? "");
+      const parts = line.split("\t");
+      const program = Buffer.from(
+        parts[parts[0] === "K" ? 3 : 2] ?? "",
+        "base64",
+      )
+        .toString("utf8")
+        .split(",")
+        .map((entry) => entry.trim().toLowerCase());
+      const ok = program.includes(front.toLowerCase());
+      if (parts[0] === "F")
+        proc.stdout.write(`F\t${ok ? "MATCH" : "MISMATCH"}\n`);
+      if (parts[0] === "K") proc.stdout.write(ok ? "OK\n" : "LOST_FOCUS 0\n");
+    }
+  });
+  return { helper: proc as unknown as HelperProcess, commands };
+}
+
+// why: records only phrases the helper answered OK, so a refused phrase counts as untyped.
+function recordingWindowsInjector(
+  helper: HelperProcess,
+  typed: Keystroke[][],
+): Injector {
+  const injector = windowsInjectorFromProcess(helper);
+  const type = injector.type.bind(injector);
+  injector.type = async (keys, delayMs, windowMatch, programMatch) => {
+    await type(keys, delayMs, windowMatch, programMatch);
+    typed.push(keys);
+  };
+  return injector;
+}
+
+test("server live: the title matches but another program is in front, so Live pauses and types nothing", async () => {
+  const fake = helperWithFrontProgram("notepad.exe");
+  const run = await liveRun(
+    eaglesoftWith({ program_match: "Eaglesoft.exe" }),
+    [{ type: "depth", value: 3 }],
+    (typed) => recordingWindowsInjector(fake.helper, typed),
+  );
+  assert.equal(fake.commands.includes("K"), false);
+  assert.equal(run.typed.length, 0);
+  assert.match(run.note, /not focused/);
+});
+
+test("server live: the checked program in front lets the same phrase through", async () => {
+  const fake = helperWithFrontProgram("Eaglesoft.exe");
+  const run = await liveRun(
+    eaglesoftWith({ program_match: "Eaglesoft.exe" }),
+    [{ type: "depth", value: 3 }],
+    (typed) => recordingWindowsInjector(fake.helper, typed),
+  );
+  assert.equal(fake.commands.includes("K"), true);
+  assert.deepEqual(run.typed, [[{ key: "3", mods: [] }]]);
+  assert.equal(run.note.includes("not focused"), false);
 });
