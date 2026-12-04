@@ -13,7 +13,9 @@ import {
   openAiSessionUpdate,
   KEYTERMS,
   browserConnect,
+  headerConnect,
   toBase64,
+  type SttProvider,
 } from "./stt.ts";
 
 function result(transcript: string, isFinal: boolean, speechFinal: boolean) {
@@ -266,6 +268,73 @@ test("OpenAI in the desktop app signs in with the browser subprotocol", async ()
     assert.equal(seen.protocol, "realtime, openai-insecure-api-key.abc");
     session.close();
   });
+});
+
+const BAD_KEYS: [string, (key: string) => SttProvider, RegExp][] = [
+  [
+    "Deepgram",
+    (key) => deepgramProvider(key, "ws://127.0.0.1:9"),
+    /Deepgram key has characters/,
+  ],
+  [
+    "OpenAI browser",
+    (key) => openAiProvider(key, "m", "ws://127.0.0.1:9", 300, browserConnect),
+    /OpenAI key has characters/,
+  ],
+];
+
+function badKeyCases(): [string, SttProvider, RegExp][] {
+  return [
+    ...BAD_KEYS.map(([name, make, note]): [string, SttProvider, RegExp] => [
+      name,
+      make("bad key secret123"),
+      note,
+    ]),
+    [
+      "OpenAI header",
+      openAiProvider(
+        "bad\r\nkey secret123",
+        "m",
+        "ws://127.0.0.1:9",
+        300,
+        headerConnect,
+      ),
+      /OpenAI key has characters/,
+    ],
+  ];
+}
+
+test("a malformed key never throws, and the error names no part of the key", async () => {
+  for (const [name, provider, note] of badKeyCases()) {
+    const errors: string[] = [];
+    const session = provider.start({
+      onReady: () => assert.fail(`${name} should not open`),
+      onPhrase: () => assert.fail(`${name} should hear nothing`),
+      onError: (message) => errors.push(message),
+    });
+    session.sendAudio(new Uint8Array(4));
+    await new Promise((done) => setTimeout(done, 5));
+    assert.equal(errors.length, 1, name);
+    assert.match(errors[0], note, name);
+    assert.ok(!errors[0].includes("secret123"), name);
+    session.close();
+    session.sendAudio(new Uint8Array(4));
+  }
+});
+
+test("closing a malformed-key session before the next tick silences its error", async () => {
+  for (const [name, provider] of badKeyCases()) {
+    const errors: string[] = [];
+    provider
+      .start({
+        onReady: () => {},
+        onPhrase: () => {},
+        onError: (message) => errors.push(message),
+      })
+      .close();
+    await new Promise((done) => setTimeout(done, 5));
+    assert.deepEqual(errors, [], name);
+  }
 });
 
 test("audio is base64 encoded the same way Buffer does it", () => {

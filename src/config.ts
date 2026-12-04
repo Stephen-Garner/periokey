@@ -5,6 +5,7 @@ export type Provider = "deepgram" | "openai";
 export type Config = {
   provider: Provider | null;
   keyMissing: boolean;
+  providerInvalid: boolean;
   deepgramKey: string;
   openAiKey: string;
   openAiModel: string;
@@ -23,13 +24,18 @@ const NAMES: Record<Provider, string> = {
   openai: "OpenAI",
 };
 
-// why: a chosen service never falls back to the other, so audio goes only where the office chose.
+function isProvider(choice: string): choice is Provider {
+  return choice === "deepgram" || choice === "openai";
+}
+
+// why: a chosen or misspelled service never falls back, so audio goes only where the office chose; only a blank choice lets a saved key decide.
 export function pickProvider(
   wanted: string | undefined,
   saved: Record<Provider, boolean>,
 ): Provider | null {
-  const choice = wanted?.trim().toLowerCase();
-  if (choice === "deepgram" || choice === "openai") return choice;
+  const choice = wanted?.trim().toLowerCase() ?? "";
+  if (isProvider(choice)) return choice;
+  if (choice) return null;
   if (saved.deepgram) return "deepgram";
   if (saved.openai) return "openai";
   return null;
@@ -42,6 +48,8 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     deepgram: Boolean(deepgramKey),
     openai: Boolean(openAiKey),
   });
+  const choice = env.STT_PROVIDER?.trim().toLowerCase() ?? "";
+  const providerInvalid = choice !== "" && !isProvider(choice);
   const keyMissing =
     (provider === "deepgram" && !deepgramKey) ||
     (provider === "openai" && !openAiKey);
@@ -49,6 +57,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   return {
     provider,
     keyMissing,
+    providerInvalid,
     deepgramKey,
     openAiKey,
     openAiModel: env.OPENAI_STT_MODEL?.trim() || "gpt-4o-transcribe",
@@ -68,14 +77,19 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   };
 }
 
+export const INVALID_PROVIDER_NOTE =
+  "STT_PROVIDER is set to a speech service PerioKey does not know, so the mic stays off. Set it to deepgram or openai, or leave it blank.";
+
 export function missingKeyNote(config: Config): string {
+  if (config.providerInvalid) return INVALID_PROVIDER_NOTE;
   if (!config.keyMissing || !config.provider) return "";
   const name = NAMES[config.provider];
   return `${name} is the chosen speech service, but no ${name} key is saved, so the mic stays off. Add the key in Settings or choose the other service.`;
 }
 
 export function keyStatus(config: Config): string {
-  if (config.keyMissing) return missingKeyNote(config);
+  if (config.providerInvalid || config.keyMissing)
+    return missingKeyNote(config);
   if (config.provider === "deepgram") return "Deepgram key set";
   if (config.provider === "openai") return "OpenAI key set";
   return "No API key: type phrases below to practice";

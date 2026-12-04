@@ -33,7 +33,7 @@ export function applyToChart(chart: Chart, actions: Action[]): string {
     } else if (action.type === "skip") {
       chart.cursor = Math.min(chart.cursor + 1, end);
     } else if (action.type === "prev_tooth") {
-      // why: matches Eaglesoft's Left key, which jumps back one 3-site tooth group.
+      // why: simulates the profile's Left key as a jump back one 3-site tooth group; unverified until checked in real Eaglesoft, so Live mode refuses it.
       chart.cursor = Math.max(
         Math.floor((chart.cursor - 1) / GROUP) * GROUP,
         0,

@@ -46,7 +46,8 @@ if (!profiles.has(config.profile)) {
 
 let provider: SttProvider | null = null;
 // why: a chosen service with no key stays off; it never falls back to the other service.
-if (config.keyMissing) console.log(`[config] ${missingKeyNote(config)}`);
+if (config.keyMissing || config.providerInvalid)
+  console.log(`[config] ${missingKeyNote(config)}`);
 else if (config.provider === "deepgram")
   provider = deepgramProvider(config.deepgramKey);
 else if (config.provider === "openai")
@@ -151,7 +152,8 @@ function startListening(): void {
   state.listening = true;
   state.note = provider
     ? ""
-    : "No API key, so the mic is off. Type phrases below.";
+    : missingKeyNote(config) ||
+      "No API key, so the mic is off. Type phrases below.";
   targetSeen = false;
   state.connecting = provider !== null;
   const id = ++sessionId;

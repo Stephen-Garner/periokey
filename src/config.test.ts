@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  INVALID_PROVIDER_NOTE,
   keyStatus,
   missingKeyNote,
   pickProvider,
@@ -102,4 +103,34 @@ test("the gpt-5-nano filter is on only with an OpenAI key, and AI_FILTER=off tur
       .openAiFilterModel,
     "m",
   );
+});
+
+test("a misspelled STT_PROVIDER picks no service, even with keys saved, and keeps the mic off", () => {
+  for (const wanted of ["opneai", "deepgarm", "whisper", " none "]) {
+    assert.equal(
+      pickProvider(wanted, { deepgram: true, openai: true }),
+      null,
+      wanted,
+    );
+    const config = readConfig({
+      STT_PROVIDER: wanted,
+      DEEPGRAM_API_KEY: "dg-secret-1",
+      OPENAI_API_KEY: "oa-secret-2",
+    });
+    assert.equal(config.provider, null, wanted);
+    assert.equal(config.providerInvalid, true, wanted);
+    assert.equal(config.aiFilter, false, wanted);
+    assert.equal(keyStatus(config), INVALID_PROVIDER_NOTE, wanted);
+    assert.equal(missingKeyNote(config), INVALID_PROVIDER_NOTE, wanted);
+    assert.ok(!keyStatus(config).includes("secret"), wanted);
+  }
+});
+
+test("a blank STT_PROVIDER is not an error, so a saved key still decides", () => {
+  for (const wanted of [undefined, "", "   "]) {
+    const config = readConfig({ STT_PROVIDER: wanted, DEEPGRAM_API_KEY: "dg" });
+    assert.equal(config.provider, "deepgram");
+    assert.equal(config.providerInvalid, false);
+    assert.equal(missingKeyNote(config), "");
+  }
 });

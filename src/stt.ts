@@ -43,19 +43,17 @@ export const CLOSED_MESSAGE =
   "Speech connection closed. Press F9 to reconnect.";
 export type SttSession = { sendAudio(pcm16: Uint8Array): void; close(): void };
 
-const DEAD_SESSION: SttSession = { sendAudio() {}, close() {} };
-
-// why: a bad key makes WebSocket throw an error quoting the key, so only a fixed message is sent.
+// why: a bad key makes WebSocket throw an error quoting the key, so only a fixed message is sent, and close() cancels it like a live session.
 function openSafely<T>(
   open: () => T,
   handlers: SttHandlers,
   message: string,
-): T | null {
+): { socket: T } | { dead: SttSession } {
   try {
-    return open();
+    return { socket: open() };
   } catch {
-    setTimeout(() => handlers.onError(message), 0);
-    return null;
+    const timer = setTimeout(() => handlers.onError(message), 0);
+    return { dead: { sendAudio() {}, close: () => clearTimeout(timer) } };
   }
 }
 export type SttProvider = {
@@ -121,12 +119,13 @@ export function deepgramProvider(
   return {
     name: "deepgram",
     start(handlers) {
-      const socket = openSafely(
+      const opened = openSafely(
         () => new WebSocket(url, ["token", apiKey]),
         handlers,
         "The Deepgram key has characters a key cannot have. Paste it again.",
       );
-      if (!socket) return DEAD_SESSION;
+      if ("dead" in opened) return opened.dead;
+      const socket = opened.socket;
       const collector = createDeepgramCollector();
       let closing = false;
       socket.addEventListener("open", () => handlers.onReady());
@@ -313,12 +312,13 @@ export function openAiProvider(
   return {
     name: "openai",
     start(handlers) {
-      const socket = openSafely(
+      const opened = openSafely(
         () => connect(url, apiKey),
         handlers,
         "The OpenAI key has characters a key cannot have. Paste it again.",
       );
-      if (!socket) return DEAD_SESSION;
+      if ("dead" in opened) return opened.dead;
+      const socket = opened.socket;
       const collector = createOpenAiCollector(silenceMs);
       let closing = false;
       socket.addEventListener("open", () => {
