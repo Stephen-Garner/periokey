@@ -85,3 +85,4 @@ Task 1 (`008-1`, PR #99):
 Task 2 (`008-2`, PR #106):
 - R1: 587af83, changes needed, 3 imp (Astra `008-2-ebbd7959.json`); Neon High 2 imp, 2 nit.
 - R2: 3a1dc71, changes needed, 1 imp (Astra `008-2-f6f6372c.json`); Neon High approve (0 imp, 1 nit).
+- R3: bd1a276, changes needed, 1 imp (Astra `008-2-aa3fc165.json`); Neon High approve (0/0).
