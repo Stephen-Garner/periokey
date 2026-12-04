@@ -36,6 +36,13 @@
       "misses": "Wrong values of the right type, and data from outside the program that is never checked."
     },
     {
+      "name": "version-sync",
+      "run": "pnpm run check:version",
+      "fast": true,
+      "protects": "package.json, src-tauri/Cargo.toml, src-tauri/Cargo.lock, and src-tauri/tauri.conf.json stay on the same SemVer version and keep safe NSIS/updater metadata.",
+      "misses": "Whether the Windows NSIS installer builds cleanly; GitHub Actions ci.yml checks that on windows-latest."
+    },
+    {
       "name": "test",
       "run": "pnpm test",
       "slot": true,

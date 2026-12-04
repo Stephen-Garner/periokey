@@ -49,6 +49,11 @@
     "active": true,
     "targets": ["nsis"],
     "createUpdaterArtifacts": true,
+    "publisher": "PerioKey",
+    "shortDescription": "Speak perio chart numbers into the dental software.",
+    "longDescription": "PerioKey lets a dental hygienist speak periodontal chart numbers and types them into the dental software as keystrokes.",
+    "copyright": "Copyright (c) 2026 PerioKey",
+    "category": "Medical",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -57,8 +62,15 @@
       "icons/icon.ico"
     ],
     "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "displayLanguageSelector": false,
+        "languages": ["English"]
       }
     }
   },
