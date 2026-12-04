@@ -102,7 +102,11 @@ export function duplicateProfile(
     settings.customProfiles,
   ).get(sourceName);
   if (!source) return "That profile no longer exists.";
-  const text = cleanLabel(newLabel ?? `${source.label} copy`);
+  // why: a long label still fits once " copy" is added.
+  const text = cleanLabel(
+    newLabel ??
+      `${source.label.slice(0, LABEL_MAX - " copy".length).trimEnd()} copy`,
+  );
   if (!text) return LABEL_PROBLEM;
   return addCustom(settings, {
     ...source,

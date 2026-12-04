@@ -3,6 +3,7 @@ import { VERIFIABLE_KEYS, type Profile } from "../keymap.ts";
 import {
   cleanKey,
   foldCustomEdits,
+  isShippedProfile,
   loadKeyStatus,
   profilesSafe,
   profilesWith,
@@ -100,9 +101,32 @@ export function keptFromEdit(
   const base = profilesSafe({}, custom).get(profile) as
     Record<string, unknown> | undefined;
   // why: a custom profile keeps its checks in itself, not in an edit, so a target change must clear those too.
-  const isCustom = !!custom && Object.hasOwn(custom, profile);
+  const isCustom =
+    !!custom && Object.hasOwn(custom, profile) && !isShippedProfile(profile);
+  // why: a blank target on a custom profile means "type anywhere", not "keep the old target", so it is saved empty and its checks go (INV-4, INV-6).
+  if (isCustom)
+    for (const field of TARGET_KEYS)
+      if (onForm.has(field) && !Object.hasOwn(fresh, field)) kept[field] = "";
+  const before = { ...base, ...old };
+  // why: a saved edit that already moved a key or target leaves the profile's own check for it unproven (INV-6).
+  const editMovedTarget =
+    !sameChecked(base ?? {}, before, "program_match") ||
+    !sameChecked(base ?? {}, before, "window_match");
   const ownChecks =
-    isCustom && isPlainObject(base?.verified) ? base.verified : {};
+    isCustom && base && isPlainObject(base.verified)
+      ? Object.fromEntries(
+          VERIFIABLE_KEYS.filter(
+            (field) =>
+              Object.hasOwn(base.verified as object, field) &&
+              sameChecked(base, before, field),
+          ).map((field) => [
+            field,
+            editMovedTarget && !TARGET_KEYS.includes(field)
+              ? false
+              : (base.verified as Record<string, unknown>)[field],
+          ]),
+        )
+      : {};
   // why: a hand-edited "verified": null or [] reads as no checks, so Save can still repair the file.
   const verified = isPlainObject(old.verified)
     ? { ...ownChecks, ...old.verified }
@@ -110,7 +134,6 @@ export function keptFromEdit(
       ? ownChecks
       : old.verified;
   if (!isPlainObject(verified) || !base) return kept as Partial<Profile>;
-  const before = { ...base, ...old };
   const after = { ...base, ...kept, ...fresh };
   // why: a key check says the key typed right into one program and window; a new target needs every key tested again.
   const targetMoved =

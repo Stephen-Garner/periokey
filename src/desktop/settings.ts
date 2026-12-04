@@ -589,7 +589,8 @@ async function saveCheck(
   }
   settings = next;
   settingsState.set(next);
-  fillKeys(allProfiles().get(profileName()));
+  // why: a label edited before Mark verified must show in the dropdown at once.
+  fillProfiles(profileName());
   await tauri.event.emit("settings-changed");
   return verified ? MARKED : "Unmarked.";
 }
@@ -654,6 +655,7 @@ el("deleteProfile").addEventListener("click", () => {
     return;
   }
   deleteArmed = "";
+  el("deleteProfile").textContent = "delete";
   void oneWrite(() =>
     profileWrite(
       (current) => deleteCustomProfile(current, name),

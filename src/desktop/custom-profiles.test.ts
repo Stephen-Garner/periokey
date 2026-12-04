@@ -9,6 +9,7 @@ import {
 } from "./host.ts";
 import {
   IMPORT_MAX_BYTES,
+  LABEL_MAX,
   createCustomProfile,
   deleteCustomProfile,
   duplicateProfile,
@@ -158,6 +159,24 @@ test("INV-6: duplicate copies the profile as it is now and resets every check", 
   assert.equal(mine?.bleeding, "x");
   assert.deepEqual(mine?.verified, allFalse);
   assert.equal(typeof duplicateProfile(settings, "missing"), "string");
+});
+
+test("duplicate of a custom profile with a long label still fits the label limit", () => {
+  for (const length of [76, 78, 80]) {
+    const label = "L".repeat(length);
+    const settings = settingsFrom(
+      JSON.stringify({
+        env: {},
+        profileEdits: {},
+        customProfiles: { office_one: { ...office, label } },
+      }),
+    );
+    const copy = ok(duplicateProfile(settings, "office_one"));
+    const made = Object.values(copy.customProfiles ?? {}).find(
+      (profile) => profile.name !== "office_one",
+    );
+    assert.equal(made?.label, `${"L".repeat(LABEL_MAX - 5)} copy`);
+  }
 });
 
 test("delete refuses shipped and missing names and falls back to eaglesoft when the active one goes", () => {

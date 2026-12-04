@@ -24,7 +24,7 @@ import {
 import type { Config } from "../config.ts";
 import type { Profile } from "../keymap.ts";
 import { createMicSync, type MicHandle } from "./mic-sync.ts";
-import { createReloadRunner } from "./reload.ts";
+import { createPendingProfile, createReloadRunner } from "./reload.ts";
 
 const COLS = 13;
 const ROWS = 5;
@@ -82,7 +82,7 @@ function engineSetup(): { config: Config; profiles: Map<string, Profile> } {
 }
 
 // why: Settings picks a new custom profile right after saving it; that pick can arrive before this window has read the new file.
-let pendingProfile = "";
+const pendingProfile = createPendingProfile();
 const firstSetup = engineSetup();
 let knownProfiles = firstSetup.profiles;
 
@@ -245,12 +245,7 @@ void tauri.event.listen("hotkey", () => {
   engine.toggle();
 });
 void tauri.event.listen<Record<string, unknown>>("engine-in", ({ payload }) => {
-  if (
-    payload.type === "profile" &&
-    typeof payload.name === "string" &&
-    !knownProfiles.has(payload.name)
-  )
-    pendingProfile = payload.name;
+  pendingProfile.note(payload, knownProfiles);
   engine.handle(payload);
 });
 const reloadSettings = createReloadRunner(
@@ -265,9 +260,8 @@ const reloadSettings = createReloadRunner(
     const setup = engineSetup();
     knownProfiles = setup.profiles;
     engine.reconfigure(setup.config, setup.profiles);
-    if (pendingProfile && setup.profiles.has(pendingProfile))
-      engine.handle({ type: "profile", name: pendingProfile });
-    pendingProfile = "";
+    const picked = pendingProfile.take(setup.profiles);
+    if (picked) engine.handle({ type: "profile", name: picked });
     engine.setConfigBlock(read.block);
     await applyHotkey();
   },
