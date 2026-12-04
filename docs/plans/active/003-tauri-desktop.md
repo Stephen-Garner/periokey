@@ -45,5 +45,7 @@ Reference code for this slice lives on `origin/build/000-tauri-desktop` (previou
 ## Decision log
 
 - Split the Tauri v2 desktop app from parked Slice 000 (`origin/build/000-tauri-desktop`) into two focused tasks (Task 1: Rust backend + R4.1; Task 2: Desktop TypeScript/HTML/CSS UI + build tooling + R4.2) so each PR is small, cohesive, and converges cleanly within `maxTaskReviewRounds` (4) with unique `Task: 003-1` and `Task: 003-2` review IDs.
+- Task 1 (builder): `tauri.conf.json` points `frontendDist` at `../desktop`, and `tauri::generate_context!` refuses to compile when that folder is missing. Task 2 adds the real `desktop/` files, so Task 1 adds an empty `desktop/.gitkeep` so `cargo check` and `cargo test` pass on this branch alone. Task 2 may delete it once real files land.
+- Task 1 (builder): R4.1: an existing zero-byte or blank `settings.json` fails `load_settings_at` with a fixed message ("the saved settings file is empty or damaged") and leaves the file as it is. `save_settings_at` still overwrites a blank existing file (it holds no keys to move), and `clear_api_keys_at` treats a missing or blank file as nothing to strip.
 
 ## Review
