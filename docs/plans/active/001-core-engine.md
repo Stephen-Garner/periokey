@@ -1,11 +1,11 @@
 ---
 id: 1
-status: in_review
+status: in_progress
 depends_on: []
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
-tests: [src/config.test.ts, src/stt.test.ts, src/ai-filter.test.ts, src/keymap.test.ts, src/injector.test.ts]
-code: [src/config.ts, src/stt.ts, src/ai-filter.ts, src/parser.ts, src/keymap.ts, src/injector.ts, src/server.ts, profiles/eaglesoft.json, profiles/generic.json, public/app.js]
+tests: [src/config.test.ts, src/stt.test.ts, src/ai-filter.test.ts, src/keymap.test.ts, src/injector.test.ts, src/chart.test.ts, src/audio.test.ts]
+code: [src/config.ts, src/stt.ts, src/ai-filter.ts, src/parser.ts, src/keymap.ts, src/load-profiles.ts, src/focus.ts, src/injector.ts, src/chart.ts, src/audio.ts, src/server.ts, profiles/eaglesoft.json, profiles/generic.json, public/app.js]
 log: docs/plans/logs/001-core-engine.md
 invariants: [INV-1, INV-2, INV-3, INV-4, INV-5, INV-6]
 risk: high
@@ -22,10 +22,10 @@ Extract PerioKey's runtime-agnostic core engine and shared chart, audio, focus, 
 
 ## Done when
 
-- [ ] `src/config.ts` enforces strict provider selection (`pickProvider`, `keyMissing`, `missingKeyNote`) so an explicitly chosen speech provider with a missing key never falls back to another provider, proven by `src/config.test.ts`.
-- [ ] `src/stt.ts` supports injectable WebSocket connection (`OpenAiConnect`, `headerConnect`, `browserConnect`), safe invalid-key handling (`openSafely`), and runtime-agnostic base64 encoding (`toBase64`), proven by `src/stt.test.ts`.
-- [ ] `src/parser.ts`, `src/ai-filter.ts`, `src/keymap.ts`, `src/load-profiles.ts`, `profiles/eaglesoft.json`, `profiles/generic.json`, and `public/app.js` support `prev_tooth`, optional `program_match`, runtime-agnostic `profilesFrom`, and Decision 002 clean-phrase routing, with `README.md` documenting `prev_tooth` as unverified and Practice-only (`CL-1`), proven by `src/ai-filter.test.ts` and `src/keymap.test.ts`.
-- [ ] Shared `src/focus.ts`, `src/chart.ts`, and `src/audio.ts` modules exist with passing unit tests in `src/chart.test.ts`, `src/audio.test.ts`, and `src/injector.test.ts`.
+- [x] `src/config.ts` enforces strict provider selection (`pickProvider`, `keyMissing`, `missingKeyNote`) so an explicitly chosen speech provider with a missing key never falls back to another provider, proven by `src/config.test.ts`.
+- [x] `src/stt.ts` supports injectable WebSocket connection (`OpenAiConnect`, `headerConnect`, `browserConnect`), safe invalid-key handling (`openSafely`), and runtime-agnostic base64 encoding (`toBase64`), proven by `src/stt.test.ts`.
+- [x] `src/parser.ts`, `src/ai-filter.ts`, `src/keymap.ts`, `src/load-profiles.ts`, `profiles/eaglesoft.json`, `profiles/generic.json`, and `public/app.js` support `prev_tooth`, optional `program_match`, runtime-agnostic `profilesFrom`, and Decision 002 clean-phrase routing, with `README.md` documenting `prev_tooth` as unverified and Practice-only (`CL-1`), proven by `src/ai-filter.test.ts` and `src/keymap.test.ts`.
+- [x] Shared `src/focus.ts`, `src/chart.ts`, and `src/audio.ts` modules exist with passing unit tests in `src/chart.test.ts`, `src/audio.test.ts`, and `src/injector.test.ts`.
 - [ ] `src/engine.ts` owns session state, strict provider/config-block checks, focus and mid-phrase Stop guards, Live vs Practice safety (including blocking unverified `prev_tooth` and tooth jumps in Live mode), and zero PHI emission in Live mode, wired cleanly into `src/server.ts` and proven by `src/engine.test.ts`.
 - [ ] `node scripts/merge-pr.mjs --check` passes and Practice mode works per `docs/verify.md`.
 
@@ -39,7 +39,7 @@ Extract PerioKey's runtime-agnostic core engine and shared chart, audio, focus, 
 Reference code for both tasks exists on `origin/build/000-tauri-desktop` and `docs/drafts/readme-prev-tooth.patch` (port cleanly without bringing in any Tauri/desktop files). Keep each task small and record any weakening reason required by `node scripts/test-changes.mjs`.
 
 1. Port shared core modules, strict provider safety, `prev_tooth` profile/chart support, and README unverified note (`build/001-core-engine`): update `src/config.ts`, `src/config.test.ts`, `src/stt.ts`, `src/stt.test.ts`, `src/parser.ts`, `src/ai-filter.ts`, `src/ai-filter.test.ts`, `src/keymap.ts`, `src/keymap.test.ts`, `src/injector.ts`, `profiles/eaglesoft.json`, `profiles/generic.json`, `public/app.js`, and `README.md`; add `src/load-profiles.ts`, `src/focus.ts`, `src/chart.ts`, `src/chart.test.ts`, `src/audio.ts`, and `src/audio.test.ts`; update `src/server.ts` import of `loadProfiles` so the server stays green.
-2. Extract runtime-agnostic `src/engine.ts` with comprehensive tests (`src/engine.test.ts`) and wire `src/server.ts` to `createEngine` (`build/001-core-engine-2`), covering strict `keyMissing` and `configBlock` refusal, Live focus-loss and mid-phrase Stop races (including stale `stoppedCount === 0`), Live vs Practice PHI and unverified-action guards (`prev_tooth`, tooth jumps, `not_set` 10 to 15), `noProgramNote`, `reconfigure`, and `close`.
+2. Extract runtime-agnostic `src/engine.ts` with comprehensive tests (`src/engine.test.ts`) and wire `src/server.ts` to `createEngine` (`build/001-core-engine-2`), covering strict `keyMissing`, `providerInvalid`, and `configBlock` refusal, Live focus-loss and mid-phrase Stop races (including stale `stoppedCount === 0`), Live vs Practice PHI and unverified-action guards (`prev_tooth`, tooth jumps, `not_set` 10 to 15), `noProgramNote`, `reconfigure`, and `close`.
 
 ## Decision log
 
@@ -54,3 +54,6 @@ Reference code for both tasks exists on `origin/build/000-tauri-desktop` and `do
 - Task 1 fix round 1 (builder): `openSafely` returns either the socket or a dead session with its own timer, replacing the shared `DEAD_SESSION`.
 
 ## Review
+
+Task 1 Round 1 (2026-12-04): reviewed 5a7efaf, changes needed, 2 important (Astra receipt 1-ec6b033b.json) and 2 important, 2 nit (Neon High).
+Task 1 Round 2 (2026-12-04): reviewed 39b27ac, approve, 0 findings (Astra receipt 1-25a575cc.json + Neon High). Merged PR #13.
