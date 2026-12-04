@@ -58,3 +58,31 @@ Handoff:
 - Files: `src/engine.ts`, `src/engine.test.ts`, `src/injector.ts`, `src/injector.test.ts`, `docs/weakenings/build-002-engine-runtime.md`, `docs/findings/build-002-engine-runtime-fix1.md`, the plan's Decision log, this note.
 - Traps: Windows typing errors no longer show the helper's `ERR` text on the page (console only). The macOS typer now runs one osascript per key plus one per focus check, so it is slower per key than the old single script.
 - Left: round 2 dual blind review (`Task: 002-1`).
+
+## 2026-12-04 review: task 1 round 2 (R2.1)
+
+Round 2 dual blind review of `3687a1d` (`Task: 002-1`):
+- Codex Astra: `changes needed` (1 important, 0 nit, 0 pre-existing, LEVEL deep, SECURITY open; receipt `docs/receipts/002-1-80d62d67.json`; R1.1 and R1.3 accepted; both weakenings allowed).
+- Gemini 4 Neon High: `approve` (0 important, 0 nit, 0 pre-existing, LEVEL deep, SECURITY clear; R1.1, R1.2, R1.3 accepted; both weakenings allowed).
+
+Fix R2.1 below on a fresh builder branch (`build/002-engine-runtime-fix2`, starting from this commit), append `- R2.1 Important: fixed: <note>` directly to `docs/findings/build-002-engine-runtime.md` (keeping R1.1 to R1.3 intact; do NOT create a separate `-fix2` findings file), update `docs/weakenings/build-002-engine-runtime.md` if `node scripts/test-changes.mjs` spots any new import or top-level line (under 300 chars), prove R2.1 per CORE-9 (commit, remove the fix, watch the new test fail, restore), run `node scripts/merge-pr.mjs --check --fast`, `node --test src/engine.test.ts src/injector.test.ts`, and `docs/verify.md` (stopping the server by PID only), and put `Verified: ran, tests, checks` in the final trailer paragraph of the product commit (confirming `parseVerified` returns `none: false`):
+
+- **R2.1 [Important, Astra]** `src/injector.ts:309`, a focus change between the separate focus-check script and the keystroke script can send a live chart reading to another app: In `macInjectorFromRunner.type()`, calling `frontStatus(windowMatch)` as one `osascript` process and then calling `run("tell application \"System Events\" to ...")` as a second `osascript` process leaves a gap where switching from Eaglesoft to Notes after the check delivers the key to Notes and reports success. Fix:
+  1. Export `macKeyScript(key: Keystroke): string` in `src/injector.ts` that puts the frontmost-app check and keystroke delivery in ONE single `System Events` AppleScript using `on run argv`:
+     - Reads `set needle to item 1 of argv`
+     - Inside `tell application "System Events"`, reads `set frontApp to name of first application process whose frontmost is true`
+     - `if frontApp is "" or frontApp does not contain needle then return "LOST_FOCUS"`
+     - Runs `${toAppleScript(key)}` and returns `"OK"`.
+  2. Update `runOsascript(script, args = [], exec = execFile)` (and `MacRunner = (script: string, args?: readonly string[]) => Promise<string>`) to pass `args` safely after `"--"` (`["-e", script, "--", ...args]` when `args.length > 0`, else `["-e", script]`) so `windowMatch` is never interpolated into AppleScript source and cannot be parsed as an `osascript` flag.
+  3. In `macInjectorFromRunner.type(keys, delayMs, windowMatch = "")`:
+     - Require a non-empty `windowMatch.trim()`; if blank, throw `halt("LOST_FOCUS")` immediately before calling `run`.
+     - For each key, run ONE `run(macKeyScript(key), [windowMatch])` call (no separate `frontStatus` call before it!).
+     - Check `checkStop()` after `run` (and before `run` and around `pause`).
+     - If the reply is `"LOST_FOCUS"`, throw `halt("LOST_FOCUS")` without incrementing `sent`.
+     - If the reply is anything other than `"OK"`, throw a safe count-only failure error (`The macOS typing command failed after ${sent} of ${keys.length} keys.`) without incrementing `sent`.
+     - Only increment `sent += 1` when the reply is `"OK"`.
+  4. Update the new macOS tests in `src/injector.test.ts` (never weaken or alter pre-branch tests) and add explicit tests proving:
+     - Switching the simulated front app from Eaglesoft to Notes right after `focusCheck` returns `"match"` and before delivery of key 1 (and between key 1 and key 2) causes the single atomic key script to return `"LOST_FOCUS"`, delivers zero keys to Notes, and throws `Paused: the dental software lost focus after 0 of 3 keys. Check the chart.` (and `after 1 of 3 keys` when switching after key 1).
+     - Calling `type()` with an empty or blank `windowMatch` throws `Paused: the dental software lost focus after 0 of 3 keys. Check the chart.` and calls `run` zero times.
+     - An unexpected reply (neither `"OK"` nor `"LOST_FOCUS"`) throws a safe count-only error without incrementing `sent`.
+     - `runOsascript` passes `args` after `"--"` and never echoes script or args on error.
