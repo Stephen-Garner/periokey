@@ -61,9 +61,11 @@ Keep voice charting running across transient OpenAI or Deepgram drops, USB mic h
 - Task 1 (builder): the engine turns Deepgram `KeepAlive` on every 5 seconds, so a short mic gap (USB swap) does not trip Deepgram's roughly 10-second idle close.
 - Task 1 (builder): `readConfig` gives a known hotkey one spelling (`Ctrl+Shift+F9`) and keeps an unknown one as typed, so the pill can say it cannot be used instead of silently picking F9.
 - Task 1 (builder): `hotkeyToVirtualKey` now returns the key code for every valid hotkey (not only F-keys), still `null` for bare `Space`, F25, and bare letters.
-- Task 1 (builder): a device change that arrives while a mic is still opening is ignored; the open already asks for the saved mic as `ideal`, so it lands on it if present.
+- Task 1 (builder, R1 fix): a device change while a mic opens is rechecked once it opens.
 - Task 1 (builder): toggle mode ignores the release event; Tauri registers with `MOD_NOREPEAT` and the helper is edge-triggered, so a held key never toggles twice.
 - Task 1 (builder): the pill keeps the mic swap note in its own `micNote`, so clearing it never wipes a hotkey or update note.
+- Task 1 (builder, R1 fix): `onError` has a `fatal` flag that `withReconnect` never retries (see plan log).
+- Task 1 (builder, R1 fix): `stop()` clears the swap note; virtual mic ids never force a swap.
 
 ## Review
 

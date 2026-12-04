@@ -22,3 +22,16 @@ Handoff:
 - Left for Task 2: `public/app.js` still matches `event.key === state.hotkey`; switch it to `matchesBrowserHotkey` and add keyup for hold mode. Settings has no hotkey mode select or capture button yet.
 - Traps: the pill calls `set_hotkey` with the Tauri spelling (`Control+Shift+F9`), not the config spelling. A hotkey that `formatTauriShortcut` rejects shows a pill note and registers nothing.
 - Architecture proposal: add `src/hotkey.ts` to the Settings or Injector row, and "retries a dropped connection" to the Speech row.
+
+## 2026-12-04 builder: Task 1 Round 1 fixes (R1.1 to R1.7)
+
+- R1.1 done: `src/win-helper.ps1` `HotkeyDown` needs exact modifiers. Four new `-SelfTest` cases. Not run here: this Mac has no PowerShell; the Windows CI job runs `-SelfTest` through `src/injector.test.ts`.
+- R1.2 done: `src/hotkey.ts` lookups use an `own()` helper built on `Object.hasOwn`. New test in `src/hotkey.test.ts`; with the fix removed it fails (`hotkeyToWinSpec("constructor+A")` gave `{ vk: 65, mods: 0 }`).
+- R1.3 done: `src/stt.ts` `onError(message, fatal)`; the loss reporter's `fail` sets it; `withReconnect` does not retry a fatal error. Two new tests in `src/stt.test.ts`; with the fix removed, 2 fail, 30 pass.
+- R1.4, R1.5, R1.7 done: `src/desktop/mic-sync.ts`. Three new tests in `src/desktop/mic-sync.test.ts`; removing each fix alone makes its test fail (R1.5 also fails the existing blocked-note test, since `blocked()` now relies on `stop()`).
+- R1.6 done: `src/desktop/pill.ts` numbers `onDeviceChange` calls. No unit test: the pill has no test harness (it is a Nit).
+- Verify recipe: no section covers the desktop pill, mic swap, or Windows helper, so it was not run; commits are stamped `Verified: tests, checks`.
+
+Handoff: files changed are the six above plus `docs/findings/build-008-speech-mic-pedal.md` and the plan's Decision log. Left: a reviewer pass, and Windows CI for the PowerShell self-test. Trap: an `stt.test.ts` server test that fails before `session.close()` hangs the run, so the new one closes in `finally`. Setup: `pnpm install` in a fresh worktree before running tests.
+
+Decision details: the `fatal` flag on `onError` is set only when the service itself refuses (OpenAI `type:"error"`). A Deepgram key refused at the WebSocket handshake still looks like a network failure (the browser WebSocket gives no status code), so on a reconnect it uses the retries and ends with the fixed reconnect message. The virtual mic ids are `"default"` and `"communications"`; the open still asks for them, so that saved choice still picks the system mic.
