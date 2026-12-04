@@ -5,3 +5,6 @@
 - R1.5 Nit: fixed: switching profile cancels a running test and detect (`testCancelled`, `testRun`, `detectCancelled`, `detectRun`), and detect checks `stale()` after the reply, so late replies change nothing.
 - R1.6 Nit: fixed: `sendTest` calls `keyTestRefusal` (filters and key plan) before the 3-second countdown; `runKeyTest` keeps the same guard.
 - R1.7 Nit: fixed: the detect status tone is cleared at the start of detect, on Cancel, on use detected program, on a successful window and program mark, and on profile switch.
+- R2.1 Important: fixed: tester and window check logic moved to `createOnboarding`; new tests cover profile switch (R1.5), refusal before countdown (R1.6), and tone clears (R1.7), each failing when its fix is removed.
+- R2.2 Nit: fixed: Cancel during a pending window check sets "Cancelled.", hides Cancel, and drops the late reply; test `R2.2: cancel while the window check waits for a reply...` fails without it.
+- R2.3 Nit: fixed: `testerPreview` shows "custom (not testable here)" for a custom 10 to 15 list; test `R2.3: a custom 10 to 15 list previews as custom, not as not set` fails without it.

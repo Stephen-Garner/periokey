@@ -65,6 +65,7 @@ Add a PHI-free foreground window/program and Windows admin-elevation (UIPI) dete
 - Task 2 R1 fixes: a window or program change sets saved action key checks to false (not just dropped), so a shipped check can never stand in for one; a `custom` 10 to 15 list stays unverified in the tester. Details in the plan log.
 
 - Split Slice 006 into Task 1 (`build/006-uipi-and-baa-gate`) and Task 2 (`build/006-onboarding-wizard`) so Rust/engine security logic and Settings UI/tester logic are reviewed independently.
+- Task 2 R2: tester and window check state moved into `createOnboarding` (DOM-free, in `onboarding.ts`) with an injected view, invoke, and wait, so tests drive it with held fakes, no timers. Switching profile also clears the test status line.
 
 ## Review
 

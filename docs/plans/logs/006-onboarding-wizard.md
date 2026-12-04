@@ -113,3 +113,23 @@ Handoff:
 
 - Files: `src/desktop/onboarding.ts` (`testerProfile`, `keyTestRefusal`, custom guard, raw control check), `src/desktop/save-form.ts` (target change clears checks), `src/desktop/settings.ts` (page wiring), tests in `src/desktop/onboarding.test.ts` and `src/desktop/save-form.test.ts`, `docs/findings/` and `docs/weakenings/` for this branch.
 - Left: Round 2 review. No new traps.
+
+## 2026-12-04 builder: Task 2 Round 2 review fixes (R2.1 to R2.3)
+
+Done (on `build/006-onboarding-wizard`, after merging `origin/main` for receipt `006-2-b1895ea8.json`):
+
+- R2.1: done. `createOnboarding` in `src/desktop/onboarding.ts` now holds the tester and window check state (runs, cancel flags, `tested`, `detected`) and talks to the page through a small view object; `settings.ts` only wires the view to the DOM. New tests in `src/desktop/onboarding.test.ts` use a held fake `wait` and a held fake `invoke` (no timers): `R1.5: a profile switch during a test countdown...`, `R1.5: a test reply arriving after a profile switch...`, `R1.5: a window check reply arriving after a profile switch...`, `R1.5: a profile switch during the window check countdown...`, `R1.6: an invalid test refuses at once...` (zero waits, zero `test_send_keys`; blank window, blank program, custom 10 to 15, unset key), `R1.7: the warning tone clears on...` (new check, cancel, use program, mark, profile switch; a failed mark keeps it).
+- R2.2: done. `cancelDetect` sets "Cancelled.", clears the tone, hides Cancel. Test: `R2.2: cancel while the window check waits for a reply says Cancelled and drops the reply`.
+- R2.3: done. `testerPreview` shows "custom (not testable here)". Test: `R2.3: a custom 10 to 15 list previews as custom, not as not set`.
+- Small change: a profile switch also clears the test status line and the "use program" button, and a test countdown cancelled by a profile switch no longer writes "Cancelled. Nothing was typed." for the old profile.
+
+CORE-9: 11 fixes removed one at a time (3 R1.5 guards, R1.6 refusal, 5 R1.7 tone clears, R2.2 text, R2.3 preview); each made `onboarding.test.ts` fail, then restored.
+
+What the runs showed: the six test files 166 pass, 0 fail; `pnpm run build:desktop` built; `node scripts/test-changes.mjs` lists only the Round 1 `save-form.test.ts` weakening already accepted; `merge-pr.mjs --check --fast` result in the builder report.
+
+Not run: the Settings page in a browser (no `docs/verify.md` section fits; see Round 0 proposal), Windows CI, real Eaglesoft.
+
+Handoff:
+
+- Files: `src/desktop/onboarding.ts` (`createOnboarding`, `testerPreview`, `MARKED`), `src/desktop/settings.ts` (uses the controller), `src/desktop/onboarding.test.ts` (controller tests), `docs/findings/build-006-onboarding-wizard.md`.
+- Left: Round 3 review. No new traps. Builder worked from local branch `build/006-onboarding-wizard-r2` because the main branch name was checked out in another worktree; pushed to `build/006-onboarding-wizard`.
