@@ -60,3 +60,14 @@ Fix builder instructions:
 - Not run: `docs/verify.md` practice page recipe; no TypeScript or page code changed.
 
 Handoff: only `src-tauri/src/lib.rs`, `docs/findings/build-003-tauri-desktop.md`, the plan Decision log, and this note changed. Nothing left for this round.
+
+## 2026-12-04 builder: Task 2 (desktop TypeScript, windows, build, R4.2)
+
+- Done: ported `src/desktop/` (`host.ts`, `mic-sync.ts`, `save-form.ts`, `pill.ts`, `settings.ts` and tests), `desktop/` (`pill.html`, `settings.html`, `style.css`), `package.json` (`build:desktop`, `tauri`, `@tauri-apps/cli`, `esbuild`), `pnpm-lock.yaml` (additions only), `pnpm-workspace.yaml`, and `tsconfig.json` from `origin/build/000-tauri-desktop`. Removed `desktop/.gitkeep`.
+- Done: `src/engine.ts` gets only `micBlockedNote?`, `noTargetNote?` (web text kept when omitted) and a `hello` reply. All Slice 001 and 002 engine changes on `main` are kept; the reference engine was not copied.
+- Done: R4.2. New `src/desktop/reload.ts` (`createReloadRunner`), used by `pill.ts`. `src/desktop/reload.test.ts`: reload 1 starts, reload 2 starts, reload 2 finishes, then reload 1 finishes; only reload 2's settings, keys, and block apply. With the `mine !== seq` line removed, 2 of 3 tests fail; restored, 3 pass.
+- Proof: `host.test.ts` 18 pass (two new tests fail when `deps.noTargetNote ??` and `deps.micBlockedNote ??` are removed). `engine.test.ts` 45 pass (the hello test fails without the hello line). `mic-sync.test.ts` 4 pass, `save-form.test.ts` 1 pass.
+- Run: `pnpm run build:desktop` built `desktop/js/pill.js` (53.8 kb) and `settings.js` (18.2 kb); `desktop/js/` stays gitignored. `docs/verify.md` practice recipe on port 4321, driven over the page's WebSocket: keys `3 2 B`, `1 2`, `⌫`; no server errors; server stopped by PID. `node scripts/merge-pr.mjs --check --fast`: all pass.
+- Not run: the Tauri app itself (`pnpm tauri dev`) and a full `pnpm test` run (builders run single files).
+
+Handoff: files above. Nothing left for Task 2. Trap: `pill.ts` and `settings.ts` use top-level `await` and `window.__TAURI__`, so tests import only `host.ts`, `mic-sync.ts`, `save-form.ts`, and `reload.ts`, never the window scripts.
