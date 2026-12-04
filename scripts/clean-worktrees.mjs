@@ -40,7 +40,10 @@
 //     cannot be checked, or there are more than 20,000 entries, the folder is kept. Folder times are
 //     not read: watchman resets them.
 // A worktree with commits that are not in the base branch is always "left alone", whatever its age:
-// the human decides about unmerged work. A fresh folder that never committed sits on the base
+// the human decides about unmerged work. The one exception is a read-only reviewer folder (detached,
+// or on a t3/* or worktree-* branch) whose HEAD history shows only its creation, no-op moves, and
+// checkouts, and whose every named commit is also on a remote branch, a tag, or another branch: it
+// made no commit, so it goes through every check above like a merged one. A fresh folder that never committed sits on the base
 // branch's version, so it looks merged; the evidence above is what protects it (2026-11-04 incident).
 // With --delete, each folder is checked once more just before it is removed, and a fresh lsof list
 // is the very last check, after every git check. A few milliseconds still remain between that list
@@ -94,7 +97,7 @@ export function isCargoTargetTag(text) {
 export const REBUILDABLE_FILES = new Set(['.DS_Store']);
 
 // The schema files Tauri writes in gen/schemas/. Any subset may be present.
-const TAURI_SCHEMAS = new Set(['acl-manifests.json', 'capabilities.json', 'desktop-schema.json', 'macOS-schema.json', 'windows-schema.json']);
+const TAURI_SCHEMAS = new Set(['acl-manifests.json', 'capabilities.json', 'desktop-schema.json', 'linux-schema.json', 'macOS-schema.json', 'windows-schema.json']);
 const USAGE = 'Usage: node scripts/clean-worktrees.mjs [--delete] [--fetch|--no-fetch] [--in-use <path> ...] [--merged-branch <name> ...] [--merged-commit <sha>] [--ignore-pid <pid> ...] [--base origin/main] [--idle-hours 0.25]';
 
 // Parses `git worktree list --porcelain`. The first entry is the main checkout (the project root).
@@ -139,12 +142,24 @@ export function lsofProblem(stdout, stderr, selfPid) {
   return null;
 }
 
+// Background file watchers that hold folders open but never use a worktree.
+export const IGNORED_COMMANDS = new Set(['watchman']);
+const inside = (dir, path) => path === dir || path.startsWith(dir + sep);
+
 // The programs with a folder or file open at this folder or inside it, one entry per program,
-// leaving out the program ids in `ignorePids`.
-export function processesIn(dir, files, ignorePids = new Set()) {
+// leaving out the program ids in `ignorePids` and the program names in `ignoreCommands`.
+export function processesIn(dir, files, ignorePids = new Set(), ignoreCommands = IGNORED_COMMANDS) {
   const seen = new Map();
-  for (const f of files) if ((f.path === dir || f.path.startsWith(dir + sep)) && !ignorePids.has(f.pid) && !seen.has(f.pid)) seen.set(f.pid, { pid: f.pid, command: f.command });
+  for (const f of files) if (inside(dir, f.path) && !ignorePids.has(f.pid) && !ignoreCommands.has(f.command) && !seen.has(f.pid)) seen.set(f.pid, { pid: f.pid, command: f.command });
   return [...seen.values()];
+}
+
+// Before a worktree is removed, asks watchman to stop watching it, so it does not keep memory
+// for a folder that is gone. Best effort: a missing or failing watchman never stops the cleanup.
+export function dropWatchmanWatch(dir, files, runFn = spawnSync) {
+  if (!files.some((f) => f.command === 'watchman' && inside(dir, f.path))) return false;
+  try { runFn('watchman', ['watch-del', dir], { stdio: 'ignore', timeout: 5_000 }); } catch { /* best effort */ }
+  return true;
 }
 
 // The T3 Code threads to ask about: every unsettled one, however old.
@@ -262,6 +277,34 @@ export function lastReflogCommit(text) {
   return VALID_SHA(newSha) ? newSha : null;
 }
 
+// True only for a read-only reviewer folder's branch: detached (null), t3/*, or worktree-*. A name
+// with a glob character is refused, since it is passed to git's --exclude, which reads globs.
+export function isReadOnlyBranch(branch) {
+  if (branch === null) return true;
+  return typeof branch === 'string' && /^(t3\/|worktree-)/.test(branch) && !/[*?[\\]/.test(branch);
+}
+
+// True only when a HEAD history (logs/HEAD) has at least one entry and every entry has git's full
+// header (old, new, name, <email>, time, zone) and is the folder's creation (old side all zeros, no
+// reason), a no-op (old and new sides the same, with a reason that is not blank), or a checkout or
+// switch. A commit, merge, cherry-pick, revert, rebase, pull, or am is refused first, even on a
+// creation or no-op line.
+// Anything else (a reset that moves, unknown, or malformed) is false.
+const REFLOG_HEADER = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) .+ <[^>\r\n]+> \d+ [+-]\d{4}$/;
+const WRITES_COMMITS = /^(commit|merge|cherry-pick|revert|rebase|pull|am)\b/;
+export function isReadOnlyReflog(text) {
+  const lines = String(text).split('\n').filter(Boolean);
+  return lines.length > 0 && lines.every((line) => {
+    const tab = line.indexOf('\t');
+    const reason = tab < 0 ? null : line.slice(tab + 1);
+    const [, oldSha = '', newSha = ''] = REFLOG_HEADER.exec(tab < 0 ? line : line.slice(0, tab)) ?? [];
+    const created = /^0{40,64}$/.test(oldSha);
+    if (!(created || VALID_SHA(oldSha)) || !VALID_SHA(newSha) || WRITES_COMMITS.test(reason ?? '')) return false;
+    if (reason !== null && /^(checkout|switch):/.test(reason)) return true;
+    return created ? !reason : Boolean(reason?.trim()) && oldSha === newSha;
+  });
+}
+
 // "12 minutes", "3 hours", "2 days".
 export function ago(ms) {
   const minutes = Math.floor(ms / 60000);
@@ -329,9 +372,10 @@ export function decide(f, now = Date.now(), quietMs = IDLE_MS) {
   if (f.filesUnchecked) keep.push(f.filesUnchecked);
   const quiet = now - (f.lastChangeMs ?? now);
   if (!f.error && quiet < quietMs) keep.push(`a file changed ${ago(quiet)} ago${f.changedFile ? ` (${f.changedFile})` : ''}`);
-  if (!f.isMain && !f.isSelf && !f.error && !f.merged) return { action: 'leave', reasons: [`it has commits that are not in ${f.base || DEFAULT_BASE}`, ...keep] };
+  if (!f.isMain && !f.isSelf && !f.error && !f.merged && !f.readOnlyZeroCommit) return { action: 'leave', reasons: [`it has commits that are not in ${f.base || DEFAULT_BASE}`, ...keep] };
   if (keep.length) return { action: 'keep', reasons: keep };
-  return { action: 'remove', reasons: [`merged into ${f.base || DEFAULT_BASE}, nothing running, no file changed for ${ago(quiet)} (ignored build and package folders are treated as rebuildable)`] };
+  const safe = f.merged ? `merged into ${f.base || DEFAULT_BASE}` : 'read-only worktree with no new commits, every commit in its history is also on a remote branch, a tag, or another branch';
+  return { action: 'remove', reasons: [`${safe}, nothing running, no file changed for ${ago(quiet)} (ignored build and package folders are treated as rebuildable)`] };
 }
 
 const usageError = (message) => Object.assign(new Error(message), { usage: true });
@@ -451,6 +495,28 @@ function staleRefCommit(dir, gitDir, liveHead, liveBranch, base, historyUnreadab
   }
 }
 
+const IN_PROGRESS = ['BISECT_START', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'sequencer', 'rebase-merge', 'rebase-apply'];
+
+// True only when a read-only reviewer folder made no commit and every commit its HEAD history names
+// (both sides), and its HEAD, is also on a remote branch, a tag, or a branch other than its own.
+// git matches --exclude before --branches against the short name, so both forms are excluded.
+// Any error or doubt is false.
+function readOnlyZeroCommit(dir, gitDir, liveHead, liveBranch) {
+  if (!isReadOnlyBranch(liveBranch) || !VALID_SHA(liveHead)) return false;
+  // A paused bisect, merge, cherry-pick, revert, or rebase keeps its state in gitDir (a stopped
+  // multi-commit cherry-pick or revert keeps sequencer/ even with clean files): removal erases it.
+  if (IN_PROGRESS.some((f) => existsSync(join(gitDir, f)))) return false;
+  try {
+    const text = readFileSync(join(gitDir, 'logs', 'HEAD'), 'utf8');
+    if (!isReadOnlyReflog(text)) return false;
+    const commits = [...new Set([...reflogCommits(text, () => false), liveHead])];
+    const own = liveBranch === null ? [] : [`--exclude=${liveBranch}`, `--exclude=refs/heads/${liveBranch}`];
+    return git(['rev-list', '--max-count=1', '--stdin', '--not', '--remotes', '--tags', ...own, '--branches'], dir, commits.join('\n') + '\n') === '';
+  } catch {
+    return false;
+  }
+}
+
 // The cheap facts. The costly ones come later, only for a folder that might be removed.
 function gatherFacts(entry, ctx) {
   const dir = real(entry.path);
@@ -469,6 +535,7 @@ function gatherFacts(entry, ctx) {
     // --no-optional-locks keeps status from rewriting the index, so a dry run writes nothing.
     facts.dirty = git(['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'], dir) !== '';
     try { git(['merge-base', '--is-ancestor', liveHead, ctx.base], dir); facts.merged = true; } catch { facts.merged = false; }
+    facts.readOnlyZeroCommit = !facts.merged && !ctx.historyUnreadable && readOnlyZeroCommit(dir, facts.gitDir, liveHead, liveBranch);
     if (facts.dirty && facts.merged) {
       facts.staleRef = staleRefCommit(dir, facts.gitDir, liveHead, liveBranch, ctx.base, ctx.historyUnreadable);
       if (facts.staleRef) facts.dirty = false;
@@ -584,6 +651,7 @@ export function run(argv, io = {}) {
       if (again.error) { out(`  not removed: lsof could not check it again (${again.error})\n`); failed++; return; }
       const users = processesIn(real(entry.path), again.files, ignorePids);
       if (users.length) { out(`  not removed: it was checked again just before removal: ${decide({ processes: users, merged: true, lastChangeMs: 0 }).reasons.join('; ')}\n`); return; }
+      dropWatchmanWatch(real(entry.path), again.files);
       // No --force: git itself refuses if a file appeared since the check.
       // For a stale-ref worktree (its branch moved in another checkout, while this folder's files
       // and index still match its own already-merged last reflog commit), detach only this

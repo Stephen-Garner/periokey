@@ -168,6 +168,53 @@ test('Node test runner: a changed assert line is expectation-changed, a removed 
   assert.equal(sort('scripts/math.test.mjs', NODE, `${NODE}test('multiplies', () => {\n  assert.equal(mul(2, 2), 4);\n});\n`).kind, 'added');
 });
 
+test('kit scripts without the typescript preset: a new test is free; a removed, renamed, or skipped test, a changed assert, and a stray line are weakenings', () => {
+  const tips = {
+    added: `${NODE}test('multiplies', () => {\n  assert.equal(mul(2, 2), 4);\n});\n`,
+    'test-removed': [NODE.replace("test('adds', () => {\n  assert.equal(add(1, 2), 3);\n});\n", ''), NODE.replace("test('adds'", "test('sums'")],
+    'test-skipped': [NODE.replace("test('subtracts'", "test.skip('subtracts'"), NODE.replace('  assert.deepEqual(sub(3, 1), 2);', '  t.skip();\n  assert.deepEqual(sub(3, 1), 2);'), NODE.replace("test('adds', () => {", "test('adds', { skip: true }, () => {")],
+    'expectation-changed': [NODE.replace('add(1, 2), 3', 'add(1, 2), 4'), NODE.replace('  assert.equal(add(1, 2), 3);\n', '')],
+    'test-edited': `${NODE}const helper = () => 1;\n`,
+    unclear: [NODE.replace("import test from 'node:test';", "import { test } from 'node:test';"), `${NODE}test('cheats', () => {\n  assert.equal = () => {};\n});\n`],
+  };
+  for (const [name, presets] of Object.entries({ rust: loadPresets(join(HERE, '..'), { presets: ['rust'] }), none: loadPresets(join(HERE, '..'), { presets: [] }) })) {
+    for (const file of ['scripts/math.test.mjs', 'scripts/sub/helper.test.js']) {
+      for (const [kind, list] of Object.entries(tips)) {
+        for (const tip of [list].flat()) {
+          assert.notEqual(tip, NODE);
+          assert.equal(sortTestChange({ file, baseText: NODE, tipText: tip, patterns: patternsFor(file, presets) }).kind, kind, `${name} ${file}: ${tip}`);
+        }
+      }
+    }
+  }
+});
+
+test('kit scripts without the typescript preset: only scripts/*.mjs and scripts/*.js get patterns; JS files outside scripts/ and other files in scripts/ get none', () => {
+  const none = { testNames: [], skippedTests: [], assertions: [], flaky: [] };
+  for (const presets of Object.values({ rust: loadPresets(join(HERE, '..'), { presets: ['rust'] }), none: loadPresets(join(HERE, '..'), { presets: [] }) })) {
+    const kit = patternsFor('scripts/math.test.mjs', presets);
+    assert.ok(kit.testNames.length > 0 && kit.assertions.length > 0, 'scripts/math.test.mjs gets the JS test patterns');
+    assert.equal(sortTestChange({ file: 'scripts/math.test.mjs', baseText: NODE, tipText: `${NODE}test('multiplies', () => {\n  assert.equal(mul(2, 2), 4);\n});\n`, patterns: kit }).kind, 'added', 'scripts/math.test.mjs');
+    for (const file of ['src/math.test.mjs', 'scripts/fixture.txt', 'scripts/math.test.cjs', 'lib/scripts/math.test.mjs']) {
+      assert.deepEqual(patternsFor(file, presets), none, file);
+      assert.equal(sortTestChange({ file, baseText: NODE, tipText: `${NODE}test('multiplies', () => {\n  assert.equal(mul(2, 2), 4);\n});\n`, patterns: patternsFor(file, presets) }).kind, 'test-edited', file);
+    }
+  }
+});
+
+test('kit scripts without the typescript preset: the built-in patterns are the typescript preset\'s, and are not added twice when it is loaded', () => {
+  const ts = JSON.parse(readFileSync(join(HERE, 'presets', 'typescript.json'), 'utf8'));
+  const sources = (list) => list.map((re) => re.source);
+  for (const presets of Object.values({ rust: loadPresets(join(HERE, '..'), { presets: ['rust'] }), none: loadPresets(join(HERE, '..'), { presets: [] }) })) {
+    const mine = patternsFor('scripts/math.test.mjs', presets);
+    for (const field of ['testNames', 'skippedTests', 'assertions']) assert.deepEqual(sources(mine[field]), ts[field].map((e) => new RegExp(e.pattern).source), field);
+    assert.deepEqual(mine.flaky, [], 'no flaky patterns: a kit timing test on a Rust project is not flagged');
+  }
+  const loaded = patternsFor('scripts/math.test.mjs', PRESETS);
+  for (const field of ['testNames', 'skippedTests', 'assertions']) assert.equal(loaded[field].length, ts[field].length, `${field} once, from the loaded preset`);
+  assert.ok(loaded.flaky.length > 0, 'the loaded preset keeps its flaky patterns');
+});
+
 // ---------- pytest ----------
 
 const PYTEST = text(
@@ -1620,4 +1667,51 @@ test('collect: the kit test files copied on install pass as whole new files (bac
     commit(r.dir, 'Install');
     assert.deepEqual(r.read().items, []);
   } finally { r.cleanup(); }
+});
+
+test('collect on a Rust project (no typescript preset): a new test in a kit script test is free; a skip, a removed test, or a changed assert needs a reason; Prettier never runs', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'test-changes-rust-'));
+  const file = 'scripts/clean-worktrees.test.mjs';
+  const original = readFileSync(join(HERE, 'clean-worktrees.test.mjs'), 'utf8');
+  const first = "test('a finished worktree is removed, and the output says why', () => {";
+  const assertLine = "  assert.deepEqual(decide(finished, NOW), { action: 'remove', reasons: ['merged into origin/main";
+  assert.ok(original.includes(first) && original.includes(assertLine), 'the anchors are still in clean-worktrees.test.mjs');
+  const run = (args) => {
+    const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
+    return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
+  const formatted = [];
+  const format = (jobs) => { formatted.push(...jobs); return jobs.map(() => true); };
+  try {
+    git(dir, 'init', '-q', '-b', 'main');
+    for (const [k, v] of [['user.email', 'test@example.com'], ['user.name', 'Test'], ['commit.gpgsign', 'false']]) git(dir, 'config', k, v);
+    for (const name of ['any', 'rust']) write(dir, `scripts/presets/${name}.json`, readFileSync(join(HERE, 'presets', `${name}.json`), 'utf8'));
+    write(dir, file, original);
+    commit(dir, 'Start');
+    const branches = {
+      added: `${original}\ntest('a new kit test', () => {\n  assert.equal(1 + 1, 2);\n});\n`,
+      'test-skipped': original.replace(first, first.replace('test(', 'test.skip(')),
+      'test-removed': original.replace(first, "test('a finished worktree is removed', () => {"),
+      'expectation-changed': original.replace(assertLine, assertLine.replace("'remove'", "'keep'")),
+      layout: original.replace(first, first.replaceAll("'", '"')),
+    };
+    const kinds = {};
+    for (const [name, body] of Object.entries(branches)) {
+      git(dir, 'switch', '-q', '-c', `build/${name}`, 'main');
+      assert.notEqual(body, original, name);
+      write(dir, file, body);
+      commit(dir, name);
+      const out = collect({ baseRef: 'main', git: run, isTest, presetNames: ['rust'], root: dir, branch: `build/${name}`, format });
+      assert.equal(out.fail, undefined, name);
+      kinds[name] = out.items.map((i) => `${i.file} ${i.kind}`);
+    }
+    assert.deepEqual(kinds, {
+      added: [],
+      'test-skipped': [`${file} test-skipped`],
+      'test-removed': [`${file} test-removed`],
+      'expectation-changed': [`${file} expectation-changed`],
+      layout: [`${file} unclear`],
+    });
+    assert.deepEqual(formatted, [], 'no formatter is named for a Rust project, so Prettier is never run');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

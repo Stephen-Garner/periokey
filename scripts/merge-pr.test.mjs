@@ -144,6 +144,14 @@ test('findDuplicateNumbers: two different files with one number in one numbered 
   assert.deepEqual(findDuplicateNumbers(['docs/plans/090-a.md', 'docs/plans/090-b.md'], []), [], 'no numbered folders, nothing checked');
 });
 
+test('findDuplicateNumbers: letter-first head note files never clash; date-first ones do', () => {
+  const plan = ['docs/plans/active/090-sync.md', 'docs/plans/logs/090-sync.md'];
+  const letterFirst = ['docs/plans/logs/090-sync/head-t2-r1-findings.md', 'docs/plans/logs/090-sync/head-t2-r2-findings.md'];
+  assert.deepEqual(findDuplicateNumbers([...plan, ...letterFirst], ['docs/plans/']), []);
+  const dateFirst = ['docs/plans/logs/090-sync/2026-12-01-findings.md', 'docs/plans/logs/090-sync/2026-12-02-findings.md'];
+  assert.deepEqual(findDuplicateNumbers([...plan, ...dateFirst], ['docs/plans/']), [{ folder: 'docs/plans/', number: '2026', files: dateFirst }]);
+});
+
 test('findDuplicateNumbers: only an .up/.down pair or one name in two folders is one item; other dots still make two names', () => {
   const dir = ['db/migrations/'];
   assert.deepEqual(findDuplicateNumbers(['db/migrations/0026_add.users.sql', 'db/migrations/0026_add.orders.sql'], dir)[0]?.files,
@@ -4170,6 +4178,34 @@ test('runPostMergeCleanup passes expected flags and reports success, partial fai
   assert.equal(skipped.line, 'note  worktree cleanup skipped: Could not list open pull requests');
 });
 
+test('runPostMergeCleanup adds non-main kept and left-alone counts and the top blocker, with dynamic details ignored', () => {
+  const DONE = 'Done. Removed 1 worktrees. No branch was deleted.';
+  const run = (body, code = 0, done = DONE) => runPostMergeCleanup({ baseRef: 'origin/main', branch: 'b', root: '/r', scriptPath: SCRIPT, execFn: () => ({ code, stdout: `${body}${done}\n`, stderr: '' }) }).line;
+  const MAIN = '/r [main]\n  kept: it is the main checkout; this script runs from it\n';
+  assert.equal(run(MAIN), `note  worktrees: ${DONE}`, 'the main checkout alone adds nothing');
+  assert.equal(run('/r [main]\n  kept: it is the main checkout; this script runs from it; it has unsaved or new files; a file changed 2 minutes ago (a.txt)\n'), `note  worktrees: ${DONE}`, 'the main checkout never counts, whatever else holds it');
+  const KEPT = MAIN
+    + '/w/a [x]\n  kept: it holds ignored files that may be the only copy (crates/a/gen (old); b.txt)\n'
+    + '/w/b [y]\n  kept: a program is using it (node, pid 1234; zsh, pid 99); it holds ignored files that may be the only copy (crates/b/gen/)\n'
+    + '/w/c [z]\n  kept: a program is using it (node, pid 7); T3 Code thread "fix (a; b" works in it; a file changed 5 hours ago (x.ts)\n'
+    + '/w/d [q]\n  removed.\n';
+  assert.equal(run(KEPT), `note  worktrees: ${DONE} (3 kept, top: a program is using it)`, '2 against 2: a tie goes to the reason first in code-unit order');
+  assert.equal(run(KEPT + '/w/e [e]\n  kept: it holds ignored files that may be the only copy (z/)\n'), `note  worktrees: ${DONE} (4 kept, top: it holds ignored files that may be the only copy)`);
+  assert.equal(run('/w/c [z]\n  kept: T3 Code thread "one" works in it\n/w/d [y]\n  kept: T3 Code thread "two" works in it\n'), `note  worktrees: ${DONE} (2 kept, top: T3 Code thread works in it)`, 'thread titles are details');
+  assert.equal(run('/w/c [z]\n  kept: it is locked; a file changed 5 hours ago\n/w/d [y]\n  kept: it is locked; a file changed 1 minute ago (y)\n/w/e [e]\n  kept: a file changed less than a minute ago\n'), `note  worktrees: ${DONE} (3 kept, top: a file changed recently)`, 'times are details');
+  const LEFT = '/w/f [f]\n  left alone: it has commits that are not in origin/main\n/w/g [g]\n  left alone: it has commits that are not in origin/main; it has unsaved or new files\n';
+  assert.equal(run(MAIN + LEFT), `note  worktrees: ${DONE} (2 left alone)`);
+  const PARTIAL = 'Done. Removed 0 worktrees; 1 could not be removed. No branch was deleted.';
+  assert.equal(run(`${KEPT}${LEFT}/w/h [h]\n  could not remove it: busy\n`, 1, PARTIAL), `note  worktrees (partial): ${PARTIAL} (could not remove it: busy) (3 kept, top: a program is using it; 2 left alone)`);
+});
+
+test('runPostMergeCleanup keeps the kept and left-alone counts when cleanup times out or fails before Done.', () => {
+  const run = (r) => runPostMergeCleanup({ baseRef: 'origin/main', branch: 'b', root: '/r', scriptPath: SCRIPT, execFn: () => r }).line;
+  const BODY = '/r [main]\n  kept: it is the main checkout; this script runs from it\n/w/a [x]\n  kept: it is locked\n/w/b [y]\n  left alone: it has commits that are not in origin/main\n';
+  assert.equal(run({ code: 124, stdout: BODY, stderr: 'ETIMEDOUT', timedOut: true }), 'note  worktrees: cleanup timed out after 120 s (some finished worktrees may already have been removed). (1 kept, top: it is locked; 1 left alone)');
+  assert.equal(run({ code: 1, stdout: BODY, stderr: 'git worktree remove crashed' }), 'note  worktree cleanup skipped: git worktree remove crashed (1 kept, top: it is locked; 1 left alone)');
+});
+
 test('mainCheckout reads the first worktree git lists, and falls back to root when git cannot say', () => {
   const list = 'worktree /Users/me/dev/app\nHEAD aaa\nbranch refs/heads/main\n\nworktree /Users/me/dev/app-000\nHEAD bbb\nbranch refs/heads/lead/000-foundation\n';
   const calls = [];
@@ -4261,7 +4297,7 @@ test('merging from inside a linked worktree via a one-shot shell removes that wo
     const out = JSON.parse(r.stdout.trim().split('\n').at(-1));
     assert.equal(out.mainRoot, s.repo, 'the main checkout is found from inside the linked worktree');
     assert.deepEqual(out.ignorePids, [out.pid, out.ppid], 'the merge script and its one-shot shell are passed');
-    assert.equal(out.line, 'note  worktrees: Done. Removed 1 worktrees. No branch was deleted. Log: ' + join(s.repo, '.git', 'worktree-cleanup.log'));
+    assert.equal(out.line, 'note  worktrees: Done. Removed 1 worktrees. No branch was deleted. Log: ' + join(s.repo, '.git', 'worktree-cleanup.log') + ' (3 kept, top: T3 Code thread works in it)', 'one reason each: the tie goes to the reason first in code-unit order');
     assert.equal(existsSync(s.merged), false, 'the just-merged worktree is removed right away');
     for (const p of [s.repo, s.dirty, s.busy, s.threaded]) assert.ok(existsSync(p), `${p} is kept`);
   } finally { busyKid.kill(); s.cleanup(); }

@@ -6,12 +6,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_GRACE_REVIEW_ROUND, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_TASK_REVIEW_ROUNDS, OPTIONAL_FIELDS, RECEIPT_DIR, RECHECK_HEAD, REV6_WARN_ROUND, approvals, baseReceiptSlicesFromGit, branchSlice, buildReceipt, checkReceipts, checkWeakenings, countBranchReceipts, countSliceReceipts, countTaskReceipts, evaluateGraceRound, formatFingerprints, neededCommits, normalizeTaskId, parseSession, receiptMatches, receiptPath, recheckLinks, roundKey, subjectSlice } from './receipt.mjs';
+import { DEFAULT_GRACE_REVIEW_ROUND, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_TASK_REVIEW_ROUNDS, OPTIONAL_FIELDS, RECEIPT_DIR, RECHECK_HEAD, REV6_WARN_ROUND, approvals, archivedSessionPath, baseReceiptSlicesFromGit, branchSlice, buildReceipt, checkReceipts, checkWeakenings, countBranchReceipts, countSliceReceipts, countTaskReceipts, evaluateGraceRound, formatFingerprints, neededCommits, normalizeTaskId, parseSession, receiptMatches, receiptPath, readSessionFile, recheckLinks, roundKey, subjectSlice, verifyReceiptRecord } from './receipt.mjs';
 import { findingsFor } from './findings.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'receipt.mjs');
@@ -2092,5 +2092,108 @@ test('old and missing links still work', () => {
     assert.doesNotMatch(broken.stdout, /kit-recheck/);
     assert.match(broken.stdout, /^kit-fingerprint /m);
     assert.match(broken.stderr, /Note: .*084-broken00\.json is not valid JSON/);
+  } finally { r.cleanup(); }
+});
+
+// ---------- Session records Codex archived ----------
+
+// A Codex record under .codex/sessions/YYYY/MM/DD; move() archives it the way Codex does.
+function archivable(dir, text) {
+  const day = join(dir, '.codex', 'sessions', '2026', '12', '03');
+  mkdirSync(day, { recursive: true });
+  mkdirSync(join(dir, '.codex', 'archived_sessions'), { recursive: true });
+  const session = join(day, 'rollout-abc.jsonl');
+  const archived = join(dir, '.codex', 'archived_sessions', 'rollout-abc.jsonl');
+  writeFileSync(session, text);
+  return { session, archived, move: () => renameSync(session, archived) };
+}
+
+test('archivedSessionPath: a dated Codex session path maps to archived_sessions; any other path is null', () => {
+  assert.equal(archivedSessionPath('/Users/x/.codex/sessions/2026/12/03/rollout-abc.jsonl'), '/Users/x/.codex/archived_sessions/rollout-abc.jsonl');
+  for (const p of ['/tmp/reviewer.jsonl', '/Users/x/.codex/sessions/2026/1/03/r.jsonl', '/Users/x/.codex/sessions/2026/12/03/sub/r.jsonl', '/Users/x/.codex/sessions/2026/12/03/..jsonl', '/Users/x/.codex/sessions/2026/12/03/r.json', 'C:\\x\\.codex\\sessions\\2026\\12\\03\\r.jsonl', null, 42]) {
+    assert.equal(archivedSessionPath(p), null, String(p));
+  }
+});
+
+test('readSessionFile: the written path first, the archived copy only on ENOENT, never through a symlink on disk', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'receipt-archive-'));
+  try {
+    const s = archivable(dir, 'one\n');
+    assert.deepEqual(readSessionFile(s.session), { text: 'one\n', path: s.session });
+    s.move();
+    assert.deepEqual(readSessionFile(s.session), { text: 'one\n', path: s.archived });
+    renameSync(s.archived, join(dir, 'elsewhere.jsonl'));
+    symlinkSync(join(dir, 'elsewhere.jsonl'), s.archived);
+    assert.throws(() => readSessionFile(s.session), /not a plain file/);
+    rmSync(s.archived);
+    assert.throws(() => readSessionFile(s.session), (e) => e.code === 'ENOENT' && e.path === s.session);
+    const gone = Object.assign(new Error('gone'), { code: 'ENOENT' });
+    const reader = (files, miss = gone) => (p) => { if (Object.hasOwn(files, p)) return files[p]; throw miss; };
+    assert.deepEqual(readSessionFile(s.session, reader({ [s.archived]: 'two' })), { text: 'two', path: s.archived });
+    assert.throws(() => readSessionFile(s.session, reader({ [s.archived]: 'two' }, new Error('denied'))), /denied/);
+    assert.throws(() => readSessionFile('/tmp/reviewer.jsonl', reader({ [s.archived]: 'two' })), /gone/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('archivedSessionPath: a path with a .. segment anywhere is null', () => {
+  assert.equal(archivedSessionPath('/tmp/x/../y/sessions/2026/12/03/review.jsonl'), null);
+});
+
+test('readSessionFile and verifyReceiptRecord: a symlink at the written path is never followed, and the archived copy is not tried instead', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'receipt-direct-link-'));
+  try {
+    const text = codexRecord();
+    const s = archivable(dir, text);
+    const atSession = buildReceipt(text, s.session);
+    assert.equal(verifyReceiptRecord(atSession), true);
+    // The written path is a symlink to a real record; a plain archived copy sits where the fallback would look.
+    renameSync(s.session, join(dir, 'elsewhere.jsonl'));
+    symlinkSync(join(dir, 'elsewhere.jsonl'), s.session);
+    writeFileSync(s.archived, text);
+    assert.throws(() => readSessionFile(s.session), /not a plain file/);
+    assert.equal(verifyReceiptRecord(atSession), false);
+    // A receipt that names the archived path directly, as make writes it.
+    const atArchived = buildReceipt(text, s.archived);
+    assert.equal(verifyReceiptRecord(atArchived), true);
+    rmSync(s.archived);
+    symlinkSync(join(dir, 'elsewhere.jsonl'), s.archived);
+    assert.throws(() => readSessionFile(s.archived), /not a plain file/);
+    assert.equal(verifyReceiptRecord(atArchived), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a Codex record moved to archived_sessions still counts in approvals, checkWeakenings, and verifyReceiptRecord; tampered or missing it does not', () => {
+  const r = repo();
+  try {
+    commitFile(r.work, 'src/app.js', 'export const one = 11;\n', 'Change app');
+    const s = archivable(r.dir, codexRecord({ output: formatFingerprints(need(r, 'origin/main').list, [W1]), text: reply({ rulings: ['- src/price.spec.ts: allowed'] }) }));
+    const receipt = buildReceipt(readFileSync(s.session, 'utf8'), s.session);
+    commitFile(r.work, receiptPath(receipt), `${JSON.stringify(receipt, null, 2)}\n`, 'Receipt');
+    s.move();
+    const gates = () => [
+      approvals({ baseRef: 'origin/main', git: r.run, models: MODELS, isPaperwork: PAPER, protectedTests: GUARDED }).usable.length,
+      checkWeakenings({ items: [W1], git: r.run, models: MODELS }).rulings[0].ruling,
+      verifyReceiptRecord(receipt),
+    ];
+    assert.deepEqual(gates(), [1, 'allowed', true]);
+    writeFileSync(s.archived, readFileSync(s.archived, 'utf8').replace('VERDICT: approve', 'VERDICT: changes needed'));
+    assert.deepEqual(gates(), [0, null, false]);
+    rmSync(s.archived);
+    assert.deepEqual(gates(), [0, null, false]);
+  } finally { r.cleanup(); }
+});
+
+test('command line: make given a Codex path that was archived reads the archived copy and writes that path into the receipt', () => {
+  const r = repo();
+  try {
+    commitFile(r.work, 'src/app.js', 'export const one = 11;\n', 'Change app');
+    const s = archivable(r.dir, codexRecord({ output: cli(r.work, 'fingerprints').stdout, text: reply({ rulings: [] }) }));
+    s.move();
+    const made = cli(r.work, 'make', s.session);
+    assert.equal(made.status, 0, made.stderr);
+    const [file] = readdirSync(join(r.work, RECEIPT_DIR));
+    assert.equal(JSON.parse(readFileSync(join(r.work, RECEIPT_DIR, file), 'utf8')).session, s.archived);
+    rmSync(s.archived);
+    assert.match(cli(r.work, 'make', s.session).stderr, /No receipt: .*sessions\/2026\/12\/03\/rollout-abc\.jsonl does not exist/);
   } finally { r.cleanup(); }
 });

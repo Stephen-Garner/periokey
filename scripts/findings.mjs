@@ -36,11 +36,10 @@
 // 2 wrong usage.
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { baseCandidates, loadConfig } from './check-plans.mjs';
-import { RECEIPT_DIR, branchSlice, buildReceipt, receiptMatches, roundKey } from './receipt.mjs';
+import { RECEIPT_DIR, branchSlice, buildReceipt, readSessionFile, receiptMatches, roundKey } from './receipt.mjs';
 import { REASON_DIR, reasonFile } from './test-changes.mjs';
 
 export const FINDINGS_DIR = 'docs/findings/';
@@ -133,7 +132,7 @@ const gitIn = (root) => (args) => {
 //   vouch for them: the merge gate stops on these.
 // Throws, with a plain message, when git cannot find the branch, the base, or where they parted, or
 // when a receipt cannot be read.
-export function findingsFor(root, { base, branch = 'HEAD', name, readFile = (p) => readFileSync(p, 'utf8') } = {}) {
+export function findingsFor(root, { base, branch = 'HEAD', name, readFile } = {}) {
   const git = gitIn(root);
   const exists = (ref) => git(['rev-parse', '-q', '--verify', `${ref}^{commit}`]).code === 0;
   if (!exists(branch)) throw new Error(`git has no branch or commit named ${branch} here. Check the name, and fetch first if it is on the shared copy.`);
@@ -169,7 +168,7 @@ export function findingsFor(root, { base, branch = 'HEAD', name, readFile = (p) 
       let checked = true;
       try {
         if (typeof written.session !== 'string' || !written.session) throw new Error('it names no session record');
-        receipt = buildReceipt(readFile(written.session), written.session);
+        receipt = buildReceipt(readSessionFile(written.session, readFile).text, written.session);
         if (!receiptMatches(receipt, written, expectedSlice)) notes.push(`${path} does not match its session record, so its counts are taken from the record. Make it again: node scripts/receipt.mjs make ${written.session}`);
       } catch (e) {
         checked = false;

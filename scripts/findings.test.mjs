@@ -513,3 +513,23 @@ test('Astra #2 + Opus #5: a receipt with a tampered slice field is flagged by fi
     assert.deepEqual(tampered.owed, [{ round: 1, missing: [1] }]);
   } finally { r.cleanup(); }
 });
+
+test('a receipt naming a dated Codex record still has its counts checked after Codex archives it, and is unchecked when neither copy is there', () => {
+  const r = repo();
+  try {
+    r.receipt('T1-00000001', '2026-11-19T09:00:00.000Z', counts(1));
+    const codex = dirname(r.sessionOf('x'));
+    const dated = join(codex, 'sessions', '2026', '12', '03', 'rollout-abc.jsonl');
+    const archived = join(codex, 'archived_sessions', 'rollout-abc.jsonl');
+    mkdirSync(dirname(dated), { recursive: true });
+    mkdirSync(dirname(archived));
+    renameSync(r.sessionOf('T1-00000001'), dated);
+    r.write(ROUND_1, `${JSON.stringify(buildReceipt(readFileSync(dated, 'utf8'), dated), null, 2)}\n`);
+    r.commit('The receipt names the dated Codex path');
+    renameSync(dated, archived);
+    const found = findingsFor(r.dir, { base: 'main' });
+    assert.deepEqual([found.unchecked, found.notes, found.owed], [[], [], [{ round: 1, missing: [1] }]]);
+    rmSync(archived);
+    assert.deepEqual(findingsFor(r.dir, { base: 'main' }).unchecked, [ROUND_1]);
+  } finally { r.cleanup(); }
+});

@@ -258,11 +258,30 @@ export function isCheckSettings(file, entries) {
   return entries.some((e) => (e.includes('/') ? (e.endsWith('/') ? file.startsWith(e) : file === e) : name === e || name.startsWith(`${e}.`)));
 }
 
+// The kit's own Node scripts, and the typescript preset's test patterns for them (see patternsFor).
+const KIT_SCRIPT_JS = /^scripts\/.*\.(?:mjs|js)$/;
+const KIT_JS_PATTERNS = Object.freeze({
+  testNames: ["\\b(?:x|f)?(?:describe|it|test|suite)(?:\\s*\\.\\s*\\w+|\\s*\\[\\s*['\"`]\\w+['\"`]\\s*\\])*(?:\\s*\\([^()]*\\))?\\s*\\(\\s*(['\"`])(?<name>.*?)\\1"],
+  skippedTests: [
+    "\\b(describe|it|test|suite|bench)\\s*(?:\\.\\s*|\\[\\s*['\"`])(skip|only|todo|fails|skipIf|runIf)\\b",
+    '\\b(xit|xdescribe|xtest|fit|fdescribe)\\s*\\(',
+    "\\b(skip|only|todo)['\"`]?\\s*:\\s*(true|['\"`])",
+    "\\bt\\s*(?:\\.\\s*(skip|todo)|\\[\\s*['\"`](skip|todo)['\"`]\\s*\\])\\s*\\(",
+  ],
+  assertions: ['\\bexpect\\s*\\(', '\\bassert(\\.\\w+)*\\s*\\('],
+});
+
 // The presets' patterns for one file, picked by its ending: { testNames, skippedTests, assertions },
 // each a list of regular expressions, and flaky: [{ kind, re }] from "flakyWorkarounds".
-// presets: the loaded preset objects.
+// presets: the loaded preset objects. The kit's own scripts (scripts/*.mjs, scripts/*.js) are Node, so
+// when no loaded preset covers one, as on a Rust project, the typescript preset's test patterns are
+// used from KIT_JS_PATTERNS: no flaky patterns and no formatter. A test keeps it the same as the preset.
 export function patternsFor(file, presets) {
   const mine = presets.filter((p) => p.extensions.some((e) => file.endsWith(e)));
+  if (mine.length === 0 && KIT_SCRIPT_JS.test(file)) {
+    const kit = (field) => KIT_JS_PATTERNS[field].map((e) => new RegExp(e));
+    return { testNames: kit('testNames'), skippedTests: kit('skippedTests'), assertions: kit('assertions'), flaky: [] };
+  }
   const pick = (field) => mine.flatMap((p) => p[field].map((e) => new RegExp(e.pattern)));
   return { testNames: pick('testNames'), skippedTests: pick('skippedTests'), assertions: pick('assertions'), flaky: flakyOf(mine, 'tests') };
 }
