@@ -36,13 +36,14 @@ export type CheckCommitSteps = {
   save(next: Settings): Promise<void>;
   keep(next: Settings): void;
   refreshProfiles(wanted: string): void;
+  currentProfile(): string;
   announce(): Promise<void>;
 };
 
 // why: a label edited before Mark verified must show in the dropdown at once, so the whole list is rebuilt, not just the keys.
+// why: the profile is read after the save, so a dropdown change made while saving is kept, not undone.
 export async function commitCheck(
   next: Settings,
-  wanted: string,
   done: string,
   steps: CheckCommitSteps,
 ): Promise<string> {
@@ -52,7 +53,7 @@ export async function commitCheck(
     return CHECK_SAVE_ERROR;
   }
   steps.keep(next);
-  steps.refreshProfiles(wanted);
+  steps.refreshProfiles(steps.currentProfile());
   await steps.announce();
   return done;
 }

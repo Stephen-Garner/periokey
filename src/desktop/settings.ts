@@ -584,13 +584,14 @@ async function saveCheck(
     verified,
   );
   if (typeof next === "string") return next;
-  return commitCheck(next, profileName(), verified ? MARKED : "Unmarked.", {
+  return commitCheck(next, verified ? MARKED : "Unmarked.", {
     save: saveSettings,
     keep: (kept) => {
       settings = kept;
       settingsState.set(kept);
     },
     refreshProfiles: fillProfiles,
+    currentProfile: profileName,
     announce: () => tauri.event.emit("settings-changed"),
   });
 }

@@ -110,7 +110,8 @@ test("Mark verified after a rename refreshes the profile dropdown with the new l
   let kept = clinicSettings();
   let dropdown: string[] = [];
   const order: string[] = [];
-  const note = await commitCheck(renamedCheck(), "clinic", "Marked.", {
+  const note = await commitCheck(renamedCheck(), "Marked.", {
+    currentProfile: () => "clinic",
     save: async () => {
       order.push("save");
     },
@@ -134,9 +135,34 @@ test("Mark verified after a rename refreshes the profile dropdown with the new l
   assert.ok(!dropdown.includes("Clinic"), dropdown.join(", "));
 });
 
+test("a profile picked while Mark verified saves stays picked after the save", async () => {
+  let selected = "clinic";
+  let finishSave: (() => void) | undefined;
+  const refreshed: string[] = [];
+  const pending = commitCheck(renamedCheck(), "Marked.", {
+    save: () =>
+      new Promise<void>((resolve) => {
+        finishSave = resolve;
+      }),
+    keep: () => {},
+    currentProfile: () => selected,
+    refreshProfiles: (wanted) => {
+      refreshed.push(wanted);
+      selected = wanted;
+    },
+    announce: async () => {},
+  });
+  selected = "generic";
+  finishSave?.();
+  assert.equal(await pending, "Marked.");
+  assert.deepEqual(refreshed, ["generic"]);
+  assert.equal(selected, "generic");
+});
+
 test("a failed check save keeps the old settings and leaves the dropdown alone", async () => {
   const calls: string[] = [];
-  const note = await commitCheck(renamedCheck(), "clinic", "Marked.", {
+  const note = await commitCheck(renamedCheck(), "Marked.", {
+    currentProfile: () => "clinic",
     save: () => Promise.reject(new Error("disk full")),
     keep: () => calls.push("keep"),
     refreshProfiles: () => calls.push("refresh"),
