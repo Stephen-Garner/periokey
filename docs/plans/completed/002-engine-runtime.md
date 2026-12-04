@@ -1,17 +1,18 @@
 ---
 id: 2
-status: in_review
+status: done
 depends_on: []
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
-tests: [src/injector.test.ts]
-code: [src/server.ts, src/injector.ts]
+tests: [src/injector.test.ts, src/engine.test.ts]
+code: [src/server.ts, src/injector.ts, src/engine.ts]
 log: docs/plans/logs/002-engine-runtime.md
 invariants: [INV-1, INV-2, INV-3, INV-4, INV-5, INV-6]
 risk: high
 undo: revert the slice 002 merge commit on main
 owns: [src/engine.ts, src/engine.test.ts, src/server.ts, src/injector.ts, src/injector.test.ts]
 proof: run node scripts/merge-pr.mjs --check, node --test src/engine.test.ts src/injector.test.ts, and the practice mode recipe in docs/verify.md
+matched_plan: no, also hardened live typing error sanitization and disabled untargeted macOS AppleScript Live typing until Slice 009 native PID-bound delivery lands
 ---
 
 # 002: Runtime-agnostic core engine and injector hardening
@@ -22,10 +23,10 @@ Extract PerioKey's runtime-agnostic core engine (`src/engine.ts`) from the Node 
 
 ## Done when
 
-- [ ] `src/engine.ts` owns session state, strict `keyMissing` / `providerInvalid` / `configBlock` refusal, Live focus-loss and mid-phrase Stop guards (including stale `stoppedCount === 0` and late calls after `close()`), Live vs Practice safety (blocking unverified `prev_tooth`, tooth jumps, and `not_set` 10 to 15 in Live mode), zero PHI / live reading emission in Live mode, `noProgramNote`, and `reconfigure`, proven by `src/engine.test.ts`.
-- [ ] `src/server.ts` delegates charting session state and phrase processing to `createEngine` from `src/engine.ts` while preserving local WebSocket, mic audio, practice mode, and hotkey wiring.
-- [ ] `src/injector.ts` clears the previous Windows global hotkey when switching to an unsupported key (`hotkeyCommand`), never routes keyboard `"H"` lines to pending command waiters (`routeHelperLine`), and returns `false` without writing to `stdin` when `watchHotkey` is called on a dead helper, proven by unit tests in `src/injector.test.ts` that run on macOS (including a CORE-9 dead-helper `watchHotkey` test that fails if `!dead` is removed).
-- [ ] `node scripts/merge-pr.mjs --check` passes (with any `src/injector.test.ts` weakening reason recorded in `docs/weakenings/build-002-engine-runtime.md`) and Practice mode works per `docs/verify.md`.
+- [x] `src/engine.ts` owns session state, strict `keyMissing` / `providerInvalid` / `configBlock` refusal, Live focus-loss and mid-phrase Stop guards (including stale `stoppedCount === 0` and late calls after `close()`), Live vs Practice safety (blocking unverified `prev_tooth`, tooth jumps, and `not_set` 10 to 15 in Live mode), zero PHI / live reading emission in Live mode, `noProgramNote`, and `reconfigure`, proven by `src/engine.test.ts`.
+- [x] `src/server.ts` delegates charting session state and phrase processing to `createEngine` from `src/engine.ts` while preserving local WebSocket, mic audio, practice mode, and hotkey wiring.
+- [x] `src/injector.ts` clears the previous Windows global hotkey when switching to an unsupported key (`hotkeyCommand`), never routes keyboard `"H"` lines to pending command waiters (`routeHelperLine`), and returns `false` without writing to `stdin` when `watchHotkey` is called on a dead helper, proven by unit tests in `src/injector.test.ts` that run on macOS (including a CORE-9 dead-helper `watchHotkey` test that fails if `!dead` is removed).
+- [x] `node scripts/merge-pr.mjs --check` passes (with any `src/injector.test.ts` weakening reason recorded in `docs/weakenings/build-002-engine-runtime.md`) and Practice mode works per `docs/verify.md`.
 
 ## Not in this slice
 
@@ -55,3 +56,9 @@ Reference code for this slice already exists on `origin/build/001-core-engine-2`
 - 2026-12-04 builder (fix 3): the branch-added macOS typer tests and the `THREE`, `fakeMac`, `held`, `untilTrue`, `untilSettled` and `READING` helpers were removed with the code they tested; no pre-branch test changed.
 
 ## Review
+
+Round 1 (2026-12-04): reviewed 67363f2, changes needed, 2 important (Astra receipt 002-1-d43437aa.json, LEVEL deep, SECURITY open) and 0 important, 1 nit (Neon High, LEVEL deep, SECURITY clear).
+Round 2 (2026-12-04): reviewed 3687a1d, changes needed, 1 important (Astra receipt 002-1-80d62d67.json, LEVEL deep, SECURITY open); Neon High approve (0/0, SECURITY clear).
+Round 3 (2026-12-04): reviewed dce875f, changes needed, 1 important (Astra receipt 002-1-341a6ccc.json, LEVEL deep, SECURITY open); Neon High approve (0/0, SECURITY clear).
+Round 4 (2026-12-04): reviewed 43fb822 / f3a8e69, approve, 0 findings (Astra receipt 002-1-34ff3477.json + Neon High, LEVEL deep, SECURITY clear). Merged PR #21 at c76028d.
+Review: approved by codex/gpt-6.2-astra on 2026-12-04
