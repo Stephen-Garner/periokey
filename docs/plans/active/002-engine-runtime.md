@@ -1,0 +1,45 @@
+---
+id: 2
+status: in_progress
+depends_on: []
+builder: "claude/claude-opus-5-5"
+reviewer: "codex/gpt-6.2-astra"
+tests: [src/injector.test.ts]
+code: [src/server.ts, src/injector.ts]
+log: docs/plans/logs/002-engine-runtime.md
+invariants: [INV-1, INV-2, INV-3, INV-4, INV-5, INV-6]
+risk: high
+undo: revert the slice 002 merge commit on main
+owns: [src/engine.ts, src/engine.test.ts, src/server.ts, src/injector.ts, src/injector.test.ts]
+proof: run node scripts/merge-pr.mjs --check, node --test src/engine.test.ts src/injector.test.ts, and the practice mode recipe in docs/verify.md
+---
+
+# 002: Runtime-agnostic core engine and injector hardening
+
+## Goal
+
+Extract PerioKey's runtime-agnostic core engine (`src/engine.ts`) from the Node server (`src/server.ts`) and harden Windows injector hotkey clearing, helper stdout line routing, and dead-helper `watchHotkey` behavior with full unit test coverage on macOS.
+
+## Done when
+
+- [ ] `src/engine.ts` owns session state, strict `keyMissing` / `providerInvalid` / `configBlock` refusal, Live focus-loss and mid-phrase Stop guards (including stale `stoppedCount === 0` and late calls after `close()`), Live vs Practice safety (blocking unverified `prev_tooth`, tooth jumps, and `not_set` 10 to 15 in Live mode), zero PHI / live reading emission in Live mode, `noProgramNote`, and `reconfigure`, proven by `src/engine.test.ts`.
+- [ ] `src/server.ts` delegates charting session state and phrase processing to `createEngine` from `src/engine.ts` while preserving local WebSocket, mic audio, practice mode, and hotkey wiring.
+- [ ] `src/injector.ts` clears the previous Windows global hotkey when switching to an unsupported key (`hotkeyCommand`), never routes keyboard `"H"` lines to pending command waiters (`routeHelperLine`), and returns `false` without writing to `stdin` when `watchHotkey` is called on a dead helper, proven by unit tests in `src/injector.test.ts` that run on macOS (including a CORE-9 dead-helper `watchHotkey` test that fails if `!dead` is removed).
+- [ ] `node scripts/merge-pr.mjs --check` passes (with any `src/injector.test.ts` weakening reason recorded in `docs/weakenings/build-002-engine-runtime.md`) and Practice mode works per `docs/verify.md`.
+
+## Not in this slice
+
+- Tauri v2 desktop app shell, Rust backend (`src-tauri/`), desktop windows (`desktop/`, `src/desktop/`), icons, and desktop build config: Slice 003.
+- Windows CI verification and NSIS installer hardening: Slice 004.
+
+## Tasks
+
+Reference code for this slice already exists on `origin/build/001-core-engine-2` (commit `312dca0`) and passed 3+ rounds of dual review except for one missing unit test for the dead-helper `watchHotkey` guard. Port only the product and test files (`src/engine.ts`, `src/engine.test.ts`, `src/server.ts`, `src/injector.ts`, `src/injector.test.ts`); do not copy any `docs/` files from Slice 001.
+
+1. Port `src/engine.ts`, `src/engine.test.ts`, `src/server.ts`, `src/injector.ts`, and `src/injector.test.ts` from `origin/build/001-core-engine-2` (`build/002-engine-runtime`), refactor `windowsInjector` in `src/injector.ts` so its helper process is injectable/unit-testable on macOS (for example via an exported `windowsInjectorFromProcess` helper), add a unit test in `src/injector.test.ts` proving `watchHotkey` returns `false`, writes nothing to `stdin`, and ignores late `"H"` lines once the helper process has exited or errored (verified per CORE-9 by temporarily removing `!dead`), record any weakening reason required by `node scripts/test-changes.mjs` in `docs/weakenings/build-002-engine-runtime.md`, run `docs/verify.md` (stopping the server by PID only), and stamp the final commit `Verified: ran, tests, checks`.
+
+## Decision log
+
+- Split cleanly from parked Slice 001 Task 2 (`origin/build/001-core-engine-2`) into a 1-task slice with `depends_on: []` (Slice 001 Task 1 is already merged on `main`) so the engine and injector changes land with full macOS unit-test coverage of the dead-helper `watchHotkey` guard and a clean per-task review budget (`Task: 002-1`).
+
+## Review
