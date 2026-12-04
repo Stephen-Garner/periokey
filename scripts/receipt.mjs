@@ -20,7 +20,9 @@
 //      reason. With features.changeChecklist on it prints one "kit-checklist <id> <check this>"
 //      line per row of the change checklist that fits the change (scripts/checklist.mjs). With
 //      features.reviewLevels or features.securityReview on it prints one "kit-level <level> <why>"
-//      line: how deep this review must go (scripts/review-level.mjs). The session record keeps
+//      line: how deep this review must go (scripts/review-level.mjs). From round 2 it prints one
+//      "kit-recheck <task> <receipt> <commits or none>" line per task: the latest receipt committed
+//      on the branch for that task, and the commits it did not cover. The session record keeps
 //      that output.
 //   2. The reviewer ends with the reply shape in docs/agents/reviewer.md: a VERDICT line, a TASK
 //      line, and one ruling line per listed file, by name: "- <file>: allowed" or
@@ -74,6 +76,8 @@
 //                 "does not apply", or "finding".
 //                 Each of these four is left out when the reply has no such line, never written
 //                 empty, for the same reason: a receipt from before they existed still matches.
+//   recheck       { receipt, uncovered }: the kit-recheck line for this TASK (round markers dropped)
+//                 in that same fingerprints output. Left out when there is none. Never blocks.
 //   session, at   the record's path, and the time of the verdict reply.
 //   At merge time the gate reads the record again and rebuilds the receipt. A receipt that no
 //   longer matches (edited by hand, or the record changed) is not counted.
@@ -131,7 +135,13 @@ const FINGERPRINT_CALL = /receipt\.mjs\s+fingerprints\b/;
 const VERDICT = /^\s*VERDICT:\s*(approve|changes needed)\s*$/im;
 const TASK = /^\s*TASK:\s*([A-Za-z0-9][A-Za-z0-9._-]{0,63})\s*$/m;
 const WEAKENING = /kit-weakening ([0-9a-f]{12})\b/g;
-const RULING = /^\s*-\s+`?([^`\s][^`]*?)`?:\s+(still guards|weakened|allowed|refused)\b/gim;
+// One recheck link: task, receipt path, and the uncovered commits (or "none"). No line starts or ends,
+// so it also reads output whose line breaks are "\n" inside JSON text.
+const RECHECK = /kit-recheck ([A-Za-z0-9][A-Za-z0-9._-]*) (docs\/receipts\/[A-Za-z0-9._-]+\.json) ((?:[0-9a-f]{40,64})(?:,[0-9a-f]{40,64})*|none)(?![0-9A-Za-z,])/g;
+// The heading of the recheck section. Links count only after it: an older formatter printed commit
+// subjects as they were, so a subject could hold a line shaped like a link.
+export const RECHECK_HEAD = 'Last receipt for each task, and the commits it did not cover (a recheck covers only those):';
+const RULING = /^[ \t]*-[ \t]+`?([^`\s][^`\r\n\u2028\u2029]*?)`?:[ \t]+(still guards|weakened|allowed|refused)\b/gim;
 // The newer lines of the reply. Each is optional: a reply without one makes a receipt without that field.
 // COUNT, LEVEL, and SECURITY are read from the top of the reply only: the lines before its first section
 // heading. A line there that starts with one of the three words and does not fit its form makes no
@@ -189,7 +199,7 @@ function newerLines(body) {
 // The two rulings, whichever pair of words the reviewer used.
 const ALLOWS = ['allowed', 'still guards'];
 // The receipt fields that are left out when the record has nothing for them, in the order they are written.
-export const OPTIONAL_FIELDS = Object.freeze(['weakenings', 'counts', 'level', 'security', 'checklist']);
+export const OPTIONAL_FIELDS = Object.freeze(['weakenings', 'counts', 'level', 'security', 'checklist', 'recheck']);
 const SET_MODELS = 'set "models.builder" and "models.headAgent" in scripts/kit.config.json, so receipts can be checked against them';
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
@@ -219,7 +229,7 @@ export function parseSession(text) {
   const onCall = (id, input) => { if (id) calls.set(id, FINGERPRINT_CALL.test(asText(input))); };
   const onOutput = (id, output) => {
     if (!calls.get(id)) return;
-    seen = { fingerprints: [...asText(output).matchAll(FINGERPRINT)].map((m) => ({ fingerprint: m[1], commit: m[2] })), weakenings: [...new Set([...asText(output).matchAll(WEAKENING)].map((m) => m[1]))].sort() };
+    seen = { fingerprints: [...asText(output).matchAll(FINGERPRINT)].map((m) => ({ fingerprint: m[1], commit: m[2] })), weakenings: [...new Set([...asText(output).matchAll(WEAKENING)].map((m) => m[1]))].sort(), rechecks: [...asText(output).split(RECHECK_HEAD).slice(1).pop()?.matchAll(RECHECK) ?? []] };
   };
   const onReply = (body, replyModel, at) => {
     if (VERDICT.test(body)) verdict = { body, model: replyModel, at: at ?? null, seen };
@@ -264,6 +274,7 @@ export function parseSession(text) {
   const rulings = new Map();
   for (const r of verdict.body.matchAll(RULING)) rulings.set(r[1], r[2].toLowerCase());
   const newer = newerLines(verdict.body);
+  const link = verdict.seen.rechecks.find((m) => normalizeTaskId(m[1]).toLowerCase() === normalizeTaskId(task).toLowerCase());
   return {
     tool,
     task,
@@ -274,6 +285,7 @@ export function parseSession(text) {
     protectedTests: [...rulings].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([file, ruling]) => ({ file, ruling })),
     ...(verdict.seen.weakenings.length ? { weakenings: verdict.seen.weakenings } : {}),
     ...newer,
+    ...(link ? { recheck: { receipt: link[2], uncovered: link[3] === 'none' ? [] : link[3].split(',') } } : {}),
   };
 }
 
@@ -390,7 +402,7 @@ export function neededCommits({ baseRef, tip = 'HEAD', git, isPaperwork, protect
 // Text the builder wrote (a commit subject, a file name, a reason) is printed with the marker
 // words broken up, so it can never add a kit- line of its own.
 export function formatFingerprints(list, weakenings, more = {}) {
-  const plain = (text) => String(text).replace(/kit-(fingerprint|weakening|checklist|level)/gi, 'kit $1');
+  const plain = (text) => String(text).replace(/kit-(fingerprint|weakening|checklist|level|recheck)/gi, 'kit $1');
   const lines = [list.length ? `Commits this review covers (${list.length}):` : 'No code commits after the base branch: nothing for a receipt to cover.'];
   for (const c of list) {
     lines.push(c.fingerprint ? `kit-fingerprint ${c.fingerprint} ${c.sha} ${c.kind.padEnd(8)}${plain(c.subject)}` : `cannot  ${c.sha} ${plain(c.subject)}: ${c.why}`);
@@ -417,7 +429,31 @@ export function formatFingerprints(list, weakenings, more = {}) {
     lines.push(`Review level: copy the level into your reply as "LEVEL: ${more.level.level}".${more.level.level === 'deep' ? ' A deep review ends with "SECURITY: clear" or "SECURITY: open".' : ''}`);
     lines.push(`kit-level ${more.level.level} ${plain(more.level.why)}`);
   }
+  if (more.rechecks?.length) {
+    lines.push(RECHECK_HEAD);
+    for (const l of more.rechecks) lines.push(`kit-recheck ${l.task} ${l.receipt} ${l.uncovered.join(',') || 'none'}`);
+  }
   return lines.join('\n');
+}
+
+// The recheck links: for each task, the latest receipt (by "at"; a missing time counts as earliest,
+// and the path breaks ties) and the needed commits it did not cover, oldest first. A commit with no
+// fingerprint is always uncovered. receipts: [{ path, receipt }]. neededList: neededCommits(...).list.
+// Returns [{ task, receipt, uncovered }], sorted by task.
+export function recheckLinks(receipts, neededList) {
+  const key = ({ path, receipt }) => [typeof receipt.at === 'string' ? receipt.at : '', path];
+  const latest = new Map();
+  for (const entry of receipts) {
+    const task = normalizeTaskId(entry.receipt?.task).toLowerCase();
+    if (!task) continue;
+    const old = latest.get(task);
+    const [a, b] = [key(entry), old && key(old)];
+    if (!old || a[0] > b[0] || (a[0] === b[0] && a[1] > b[1])) latest.set(task, entry);
+  }
+  return [...latest].sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([task, { path, receipt }]) => {
+    const has = new Set((Array.isArray(receipt.fingerprints) ? receipt.fingerprints : []).map((f) => f?.fingerprint));
+    return { task, receipt: path, uncovered: neededList.filter((c) => !has.has(c.fingerprint)).map((c) => c.sha) };
+  });
 }
 
 // ---------- The merge gate ----------
@@ -1279,6 +1315,11 @@ async function cli(argv) {
     for (const note of found.notes ?? []) console.error(`Note: ${note}.`);
     weakenings = found.items;
   }
+  // The recheck links come from receipts committed on the branch only. One that cannot be read never
+  // stops the review: a note, and no links.
+  const added = readBranchReceipts({ baseRef, tip, git, root: null, includeWorkingTree: false });
+  if (added.fail) console.error(`Note: no recheck links: ${added.fail}.`);
+  else more.rechecks = recheckLinks(added.entries, needed.list);
   console.log(`Base ${baseRef}, tip ${tip}.`);
   console.log(formatFingerprints(needed.list, weakenings, more));
   return EXIT.ok;

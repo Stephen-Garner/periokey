@@ -23,7 +23,7 @@ The order, the labels, the report shape, and the rule for approving are in the r
 
 ## Fixing findings
 
-Each finding has a label. **Important** blocks the merge. **Nit** never blocks; fix it only when it is cheap. **Pre-existing** (a problem in old code) never blocks: answer it `later`, and add it to `docs/roadmap.md` as a draft row with no plan link.
+Each finding has a label. **Important** blocks the merge; what counts: `docs/agents/reviewer.md` ("Round 1: check the whole branch, in this order"). **Nit** never blocks; fix it only when it is cheap. **Pre-existing** (a problem in old code) never blocks: answer it `later`, and add it to `docs/roadmap.md` as a draft row with no plan link.
 
 When you write a round's findings into the plan log note, number them R<round>.<n> in the reviewer's order (R1.1, R1.2, R2.1), so each answer can cite its finding.
 
@@ -37,7 +37,7 @@ An approval is always an agent's. A review receipt records which model approved;
 
 ## Re-checks look at the fix, not the whole branch
 
-6. **REV-5. Round 1 reviews the whole branch. Later rounds review the fix.** A re-check reviewer gets the earlier findings and the commit the last round reviewed. It does two jobs only: rule on each answer to an earlier finding, and check the fix itself (`git diff <last reviewed commit>..HEAD`) for new bugs. It is still fresh and still blind to the builder's chat. This keeps rounds from finding a different handful of things each time.
+6. **REV-5. Round 1 reviews the whole branch. Later rounds review the fix.** A re-check reviewer gets the earlier findings and the commit the last round reviewed. It does two jobs only: rule on each answer to an earlier finding, and check the fix itself (`git diff <last reviewed commit>..HEAD`) for new bugs. It is still fresh and still blind to the builder's chat. This keeps rounds from finding a different handful of things each time. From round 2, `receipt.mjs fingerprints` prints a `kit-recheck <task> <receipt> <commits>` line per task: the latest receipt committed for it and the commits that receipt missed. `make` saves the reviewer's task's line in the new receipt. The line helps a recheck cover only the fix. It does not replace the message's last reviewed commit and forces no limit. If it is missing, use the message's commit.
 7. **REV-6. Three rounds, then stop and think.** If a task still has an Important finding after three rounds, rethink or split untouched work instead of patching symptoms. Every completed review counts toward `maxTaskReviewRounds` (default 4, warn at 3) and slice-wide `maxReviewRounds` (default 12, warn at 8): always run `scripts/receipt.mjs make` after `changes needed` rounds. Crashed reviewers and refreshed moved logs do not double-count. With `graceReviewRound` on (default), one final grace round (+1, never repeatable) is allowed when the prior round approved (post-approval check fix) or converged to 2 or fewer Important findings with no refused weakenings; otherwise `scripts/receipt.mjs make` refuses with `STOP` and files an ask. Only Stephen lifts the cap via `extraReviewRoundSlices` on the base branch.
 8. **On approval,** merge with the merge script, then write the review line when you close the slice (`docs/agents/procedures/close-a-slice.md`).
 

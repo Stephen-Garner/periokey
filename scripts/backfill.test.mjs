@@ -292,7 +292,10 @@ test('a backfilled task-done counts like a live one, and the newest event by tim
       { n: 2, title: 'Booking page', state: 'todo', at: null },
     ], 'the row says it came from old records, so the dashboard can mark it');
     // Logging the same task done by hand afterwards writes nothing: it already has that state.
-    assert.equal(logTask(u.work, 'done', 1, { slice: 75 }, { env: {} }).written, false);
+    execFileSync('git', ['-C', u.work, 'switch', '-q', '-c', 'build/075-x']);
+    execFileSync('git', ['-C', u.work, 'commit', '-q', '--allow-empty', '-m', 'work']);
+    const commit = execFileSync('git', ['-C', u.work, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    assert.equal(logTask(u.work, 'done', 1, { slice: 75, commit }, { env: {} }).written, false);
     // A later live start wins over the old backfilled done, though the file holds it after.
     logTask(u.work, 'start', 1, { slice: 75 }, { env: {} });
     const [now1] = sliceStatus(u.work, { slice: 75 }).tasks;

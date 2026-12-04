@@ -1,5 +1,6 @@
 {
   "name": "rust",
+  "formatStdin": "rustfmt --edition 2024",
   "extensions": [".rs"],
   "extraCodeExtensions": [],
   "propertyTests": "proptest",
@@ -13,45 +14,47 @@
     },
     {
       "name": "clippy",
-      "run": "cargo clippy --all-targets -- -D warnings -F unsafe_code",
+      "run": "cargo clippy -j 2 --workspace --all-targets -- -D warnings -F unsafe_code",
       "fast": true,
-      "protects": "Common bugs and risky patterns Clippy knows, and any unsafe code, tests included (forbidden, so no allow can switch it back on); any warning fails.",
+      "protects": "Common bugs and risky patterns Clippy knows, and any unsafe code, in every workspace crate, tests included (forbidden, so no allow can switch it back on); any warning fails.",
       "misses": "Wrong logic that compiles cleanly, and unsafe code inside macros from other crates."
     },
     {
       "name": "cargo check",
-      "run": "cargo check",
+      "run": "cargo check -j 2 --workspace",
       "fast": true,
-      "protects": "Type errors, borrow errors, and anything else that stops the code from compiling.",
+      "protects": "Type errors, borrow errors, and anything else that stops any workspace crate from compiling.",
       "misses": "Wrong values of the right type."
     },
     {
       "name": "cargo test",
-      "run": "cargo test",
+      "run": "cargo test -j 2 --workspace -- --test-threads=2",
       "slot": true,
-      "protects": "Behavior the tests describe.",
+      "protects": "Behavior the tests describe, doc tests included, in every workspace crate.",
       "misses": "Behavior no test describes, and tests that pass whatever the code does."
     },
     {
       "name": "cargo audit",
       "run": "cargo audit",
+      "fast": false,
       "protects": "Crates in Cargo.lock with a known security hole.",
       "misses": "Holes nobody has reported yet; needs the network and the cargo-audit tool installed."
     }
   ],
   "switchOffs": [
-    { "pattern": "#!?\\[\\s*(?:cfg_attr\\s*\\(.*?\\b)?(allow|expect)\\s*\\(", "kind": "lint", "what": "allow or expect attribute switches off a compiler or Clippy warning" }
+    { "pattern": "#!?\\[\\s*(?:cfg_attr\\s*\\([^\\]]*?\\b)?(allow|expect)\\s*\\(", "kind": "lint", "what": "allow or expect attribute switches off a compiler or Clippy warning" },
+    { "pattern": "#!?\\[\\s*(?:cfg_attr\\s*\\([^\\]]*?)?\\brustfmt::skip\\b", "kind": "format", "what": "rustfmt::skip attribute switches off the formatter" }
   ],
   "switchOffFiles": [],
   "skippedTests": [
-    { "pattern": "#\\[ignore\\b", "what": "ignore attribute that skips a test" }
+    { "pattern": "^\\s*(?:#\\[[^\\]]*\\]\\s*)*#\\[\\s*(?:cfg_attr\\s*\\([^\\]]*,\\s*)?ignore\\b", "what": "ignore attribute, plain or inside cfg_attr, that skips a test" }
   ],
   "assertions": [
-    { "pattern": "\\b(debug_)?assert(_eq|_ne)?!\\s*\\(", "what": "assert!, assert_eq!, or assert_ne!" },
+    { "pattern": "\\b(?:debug_|prop_)?assert(?:_eq|_ne)?!\\s*\\(", "what": "assert!, assert_eq!, or assert_ne!, also the debug_ and proptest prop_ forms" },
     { "pattern": "#\\[should_panic\\b", "what": "should_panic attribute that expects a crash" }
   ],
   "testNames": [
-    { "pattern": "^\\s*(?:pub\\s+)?(?:async\\s+)?fn\\s+(?<name>\\w+)\\s*[(<]", "what": "a function in a test file (Rust marks tests with #[test] on the line above)" }
+    { "pattern": "^\\s*(?:pub(?:\\([^)]*\\))?\\s+)?(?:const\\s+)?(?:async\\s+)?(?:unsafe\\s+)?fn\\s+(?<name>(?:r#)?\\w+)\\s*[(<]", "what": "a function in a test file (Rust marks tests with #[test] on the line above)" }
   ],
   "flakyWorkarounds": [
     { "kind": "wait-added", "pattern": "\\b(?:(?:std|tokio)::)?(?:thread|time)::sleep\\s*\\(\\s*(?:(?:std::)?(?:time::)?Duration::from_(?:secs|millis|micros|nanos)\\s*\\(\\s*(?<value>(?:\\d[\\d_]*(?:\\.\\d+)?|\\.\\d+)(?:\\s*\\*\\s*(?:\\d[\\d_]*(?:\\.\\d+)?|\\.\\d+))*)\\s*\\)\\s*\\))?", "what": "thread::sleep or tokio::time::sleep is a fixed wait" },

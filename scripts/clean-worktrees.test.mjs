@@ -12,7 +12,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ago, decide, flaggedFile, isGeneratedExpoEnv, lsofProblem, newestChange, parseArgs, parseLsof, parseWorktreeList, preciousIgnored, processesIn, reflogCommits, threadsToCheck, IDLE_MS, FILE_LIMIT } from './clean-worktrees.mjs';
+import { ago, decide, flaggedFile, isCargoTargetDir, isCargoTargetTag, isGeneratedExpoEnv, lsofProblem, newestChange, parseArgs, parseLsof, parseWorktreeList, preciousIgnored, processesIn, reflogCommits, threadsToCheck, IDLE_MS, FILE_LIMIT } from './clean-worktrees.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'clean-worktrees.mjs');
 const NOW = 1_800_000_000_000;
@@ -169,6 +169,45 @@ test('ignored files count as rebuildable only inside the known output folders', 
   assert.equal(preciousIgnored('dist/\0packages/a/build/\0'), null);
 });
 
+const CARGO_TAG = 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n';
+
+test('a target/ folder is rebuildable only when it holds Cargo\'s CACHEDIR.TAG; Cargo.lock and .cargo/ never are', () => {
+  const files = (map) => (relPath) => (relPath in map ? map[relPath] : null);
+  const cargo = files({ 'target/CACHEDIR.TAG': CARGO_TAG, 'crates/core/target/CACHEDIR.TAG': CARGO_TAG });
+  assert.equal(isCargoTargetTag(CARGO_TAG), true);
+  assert.equal(isCargoTargetTag('Signature: 0000\n'), false);
+  assert.equal(isCargoTargetTag(`# notes\n${CARGO_TAG}`), false, 'the signature must be the first line');
+  assert.equal(preciousIgnored('target/\0crates/core/target/debug/deps/core-1a2b\0', cargo), null);
+  // No tag, a wrong tag, or no way to read: the folder may hold the only copy.
+  assert.equal(preciousIgnored('target/\0'), 'target/');
+  assert.equal(preciousIgnored('target/\0', files({ 'target/CACHEDIR.TAG': 'Signature: something else\n' })), 'target/');
+  assert.equal(preciousIgnored('target/\0', () => { throw new Error('EACCES'); }), 'target/');
+  assert.equal(preciousIgnored('docs/target/local-notes.md\0', cargo), 'docs/target/local-notes.md', 'an unrelated target folder is kept');
+  assert.equal(preciousIgnored('docs/target/\0', cargo), 'docs/target/');
+  assert.equal(preciousIgnored('target/\0Cargo.lock\0', cargo), 'Cargo.lock');
+  assert.equal(preciousIgnored('.cargo/\0', cargo), '.cargo/');
+  assert.equal(preciousIgnored('.cargo/config.toml\0', cargo), '.cargo/config.toml');
+  // A FILE named target is not a build folder.
+  assert.equal(preciousIgnored('target\0', cargo), 'target');
+});
+
+test('newestChange skips a target/ folder only when it holds Cargo\'s CACHEDIR.TAG', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'clean-wt-')));
+  try {
+    mkdirSync(join(dir, 'target', 'debug'), { recursive: true }); mkdirSync(join(dir, 'docs', 'target'), { recursive: true });
+    writeFileSync(join(dir, 'target', 'CACHEDIR.TAG'), CARGO_TAG);
+    writeFileSync(join(dir, 'a.txt'), 'a');
+    assert.equal(isCargoTargetDir(join(dir, 'target')), true);
+    assert.equal(isCargoTargetDir(join(dir, 'docs', 'target')), false);
+    await sleep(1200);
+    const mark = Date.now();
+    writeFileSync(join(dir, 'target', 'debug', 'app'), 'new');
+    assert.ok(newestChange(dir, mark).ms < mark, 'a fresh build in Cargo\'s target/ does not count');
+    writeFileSync(join(dir, 'docs', 'target', 'local-notes.md'), 'new');
+    assert.equal(newestChange(dir, mark).file, join('docs', 'target', 'local-notes.md'), 'an untagged target/ is walked');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('reads the commits a worktree\'s HEAD history names, skipping commits replaced by commit (amend)', () => {
   const a = 'a'.repeat(40); const b = 'b'.repeat(40); const c = 'c'.repeat(40); const d = 'd'.repeat(40); const z = '0'.repeat(40);
   assert.deepEqual(reflogCommits(`${z} ${a} n <e> 1 +0000\tbranch: Created\n${a} ${b} n <e> 2 +0000\tcommit: x\n${b} ${a} n <e> 3 +0000\tcheckout: moving\n`), [a, b]);
@@ -181,11 +220,12 @@ test('reads the commits a worktree\'s HEAD history names, skipping commits repla
 test('finds the newest change by modified or changed time, skipping rebuildable output and watchman cookies', async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'clean-wt-')));
   try {
-    mkdirSync(join(dir, 'src')); mkdirSync(join(dir, 'node_modules', '.cache'), { recursive: true }); mkdirSync(join(dir, 'dist'));
+    mkdirSync(join(dir, 'src')); mkdirSync(join(dir, 'node_modules', '.cache'), { recursive: true }); mkdirSync(join(dir, 'dist')); mkdirSync(join(dir, 'target', 'debug'), { recursive: true });
     for (const f of ['a.txt', 'src/b.ts']) writeFileSync(join(dir, f), f);
+    writeFileSync(join(dir, 'target', 'CACHEDIR.TAG'), CARGO_TAG);
     await sleep(1200);
     const mark = Date.now();
-    for (const f of ['node_modules/.cache/x', 'dist/out.js', '.watchman-cookie-host-1-2']) writeFileSync(join(dir, f), 'new');
+    for (const f of ['node_modules/.cache/x', 'dist/out.js', 'target/debug/app', '.watchman-cookie-host-1-2']) writeFileSync(join(dir, f), 'new');
     assert.ok(newestChange(dir, mark).ms < mark, 'skipped files do not count');
     // Saved with the same bytes, old modified time put back: the change time still shows it.
     const old = statSync(join(dir, 'src', 'b.ts')).mtime;

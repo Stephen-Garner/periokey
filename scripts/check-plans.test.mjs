@@ -960,6 +960,16 @@ test('git: Markdown in a folder git ignores is never scanned; new Markdown git d
   assert.ok(!fresh.out.includes('Pods'), fresh.out);
 });
 
+test('a target folder: skipped by the disk walk, but a Markdown file git tracks there is still checked', () => {
+  assert.ok(!isSkippedMarkdown('docs/target/local-notes.md'), 'a tracked path under target/ is not skipped');
+  const walked = checkRepo(makeDir({ 'docs/roadmap.md': '', 'target/doc/notes.md': `built ${EM} output\n` }));
+  assert.ok(!has(walked, 'target/'), 'the disk walk leaves Rust build output alone');
+  const root = makeRepo({ 'docs/target/local-notes.md': `mine ${EM} tracked\n` });
+  const tracked = runChecker(root);
+  assert.ok(!tracked.ok);
+  assert.ok(tracked.out.includes('docs/target/local-notes.md:1: has an em dash'), tracked.out);
+});
+
 test('git: --staged reads git for what it needs: listed files, line limits, and em dashes', () => {
   const settings = JSON.stringify({ lineLimits: { 'notes.txt': 2 } });
   const withCode = plan({ status: 'in_progress', builder: 'claude/claude-opus-5-5', code: '[src/a.ts]', tests: '[src]' });
@@ -2171,22 +2181,23 @@ test('5.3 slice size gate: maxTasksPerSlice fails over limit, passes at limit, s
   const four = entry(1, 4);
   const errs = checkNewPlans({ plans: [four], changes: [{ status: 'A', path: four.path }], readBase: noBase });
   assert.equal(errs.length, 1);
-  assert.ok(errs[0].includes('new plan has 4 tasks (max 3)'), errs[0]);
+  assert.ok(errs[0].includes('plan has 4 tasks (max 3)'), errs[0]);
   assert.ok(errs[0].includes('split the roadmap row into smaller sequential slices'), errs[0]);
   assert.ok(errs[0].includes('extraTaskSlices'), errs[0]);
 
   // Pre-existing plan on the base branch with 5 tasks passes (never retroactively broken).
   const five = entry(1, 5);
-  assert.deepEqual(checkNewPlans({ plans: [five], changes: [{ status: 'M', path: five.path }], readBase: (p) => (p === five.path ? 'x' : null) }), []);
-  assert.deepEqual(checkNewPlans({ plans: [five], changes: [{ status: 'A', path: five.path }], readBase: (p) => (p === five.path ? 'x' : null) }), []);
+  const baseFive = (p) => (p === five.path ? logPlan({ id: 1 }).replace(TASKS, '## Tasks\n\n1. a\n2. b\n3. c\n4. d\n5. e\n\n') : null);
+  assert.deepEqual(checkNewPlans({ plans: [five], changes: [{ status: 'M', path: five.path }], readBase: baseFive }), []);
+  assert.deepEqual(checkNewPlans({ plans: [five], changes: [{ status: 'A', path: five.path }], readBase: baseFive }), []);
   const moved = { ...five, folder: 'completed', path: 'docs/plans/completed/001-slice.md' };
-  assert.deepEqual(checkNewPlans({ plans: [moved], changes: [{ status: 'A', path: moved.path }], readBase: (p) => (p === five.path ? 'x' : null) }), []);
+  assert.deepEqual(checkNewPlans({ plans: [moved], changes: [{ status: 'A', path: moved.path }], readBase: baseFive }), []);
 
   // extraTaskSlices allows slice 1 (direct config call), but not slice 2.
   const allow1 = mergeConfig({ extraTaskSlices: [1] });
   assert.deepEqual(checkNewPlans({ plans: [four], changes: [{ status: 'A', path: four.path }], readBase: noBase, config: allow1 }), []);
   const fourSlice2 = entry(2, 4);
-  assert.ok(has(checkNewPlans({ plans: [fourSlice2], changes: [{ status: 'A', path: fourSlice2.path }], readBase: noBase, config: allow1 }), 'new plan has 4 tasks (max 3)'));
+  assert.ok(has(checkNewPlans({ plans: [fourSlice2], changes: [{ status: 'A', path: fourSlice2.path }], readBase: noBase, config: allow1 }), 'plan has 4 tasks (max 3)'));
 
   // When baseConfig is given, extraTaskSlices comes from the base branch, not proposed config.
   const deniedByBase = checkNewPlans({
@@ -2196,7 +2207,7 @@ test('5.3 slice size gate: maxTasksPerSlice fails over limit, passes at limit, s
     config: allow1,
     baseConfig: mergeConfig({ extraTaskSlices: [] }),
   });
-  assert.ok(has(deniedByBase, 'new plan has 4 tasks (max 3)'));
+  assert.ok(has(deniedByBase, 'plan has 4 tasks (max 3)'));
   const allowedByBase = checkNewPlans({
     plans: [four],
     changes: [{ status: 'A', path: four.path }],
@@ -2231,14 +2242,14 @@ test('5.3 slice size gate: maxOwnsPerSlice fails when exceeded and passes when w
   assert.deepEqual(checkNewPlans({ plans: [ownsThree], changes: [{ status: 'A', path: ownsThree.path }], readBase: noBase }), [], 'within the default cap of 10');
   const errs = checkNewPlans({ plans: [ownsThree], changes: [{ status: 'A', path: ownsThree.path }], readBase: noBase, config: cap2 });
   assert.equal(errs.length, 1);
-  assert.ok(errs[0].includes('new plan owns 3 paths (max 2)'), errs[0]);
+  assert.ok(errs[0].includes('plan owns 3 paths (max 2)'), errs[0]);
   assert.ok(errs[0].includes('split the slice into smaller slices with narrower ownership'), errs[0]);
 
   const override = mergeConfig({ maxOwnsPerSlice: 2, extraTaskSlices: [1] });
   assert.deepEqual(checkNewPlans({ plans: [ownsThree], changes: [{ status: 'A', path: ownsThree.path }], readBase: noBase, config: override }), []);
 
   // Pre-existing plan on base branch with 3 owns passes.
-  assert.deepEqual(checkNewPlans({ plans: [ownsThree], changes: [{ status: 'A', path: ownsThree.path }], readBase: (p) => (p === ownsThree.path ? 'x' : null), config: cap2 }), []);
+  assert.deepEqual(checkNewPlans({ plans: [ownsThree], changes: [{ status: 'A', path: ownsThree.path }], readBase: (p) => (p === ownsThree.path ? logPlan({ id: 1 }).replace('owns: none', 'owns: [src/a.ts, src/b.ts, src/c.ts]') : null), config: cap2 }), []);
 });
 
 test('git: 5.3 slice size gate enforces maxTasksPerSlice and maxOwnsPerSlice on new plans only, reading extraTaskSlices from base', () => {
@@ -2262,8 +2273,8 @@ test('git: 5.3 slice size gate enforces maxTasksPerSlice and maxOwnsPerSlice on 
   git(root, 'add', '-A');
   const bad = runChecker(root, ['--staged']);
   assert.ok(!bad.ok);
-  assert.ok(bad.out.includes(`${P2}: new plan has 4 tasks (max 3)`), bad.out);
-  assert.ok(bad.out.includes(`${P2}: new plan owns 3 paths (max 2)`), bad.out);
+  assert.ok(bad.out.includes(`${P2}: plan has 4 tasks (max 3)`), bad.out);
+  assert.ok(bad.out.includes(`${P2}: plan owns 3 paths (max 2)`), bad.out);
   assert.ok(!bad.out.includes('001-app-shell.md'), bad.out);
 
   // Adding slice 2 to extraTaskSlices on the lead branch itself does not bypass the base branch gate.
@@ -2271,7 +2282,7 @@ test('git: 5.3 slice size gate enforces maxTasksPerSlice and maxOwnsPerSlice on 
   git(root, 'add', CONFIG_FILE);
   const bypass = runChecker(root, ['--staged']);
   assert.ok(!bypass.ok, 'lead branch cannot grant itself extraTaskSlices');
-  assert.ok(bypass.out.includes(`${P2}: new plan has 4 tasks (max 3)`), bypass.out);
+  assert.ok(bypass.out.includes(`${P2}: plan has 4 tasks (max 3)`), bypass.out);
 
   // Within limits (3 tasks, 2 owns) passes.
   write(root, CONFIG_FILE, JSON.stringify({ maxOwnsPerSlice: 2 }));
@@ -2314,21 +2325,21 @@ test('5.3 slice size gate: a lead branch cannot waive or raise maxTasksPerSlice 
   // 1. Lead branch sets maxTasksPerSlice to null or 10 while base has 3: still fails on a 4-task new plan.
   const fourTasks = entry(2, 4);
   const baseTasks3 = mergeConfig({ maxTasksPerSlice: 3 });
-  assert.ok(has(check(fourTasks, mergeConfig({ maxTasksPerSlice: null }), baseTasks3), 'new plan has 4 tasks (max 3)'));
-  assert.ok(has(check(fourTasks, mergeConfig({ maxTasksPerSlice: 10 }), baseTasks3), 'new plan has 4 tasks (max 3)'));
+  assert.ok(has(check(fourTasks, mergeConfig({ maxTasksPerSlice: null }), baseTasks3), 'plan has 4 tasks (max 3)'));
+  assert.ok(has(check(fourTasks, mergeConfig({ maxTasksPerSlice: 10 }), baseTasks3), 'plan has 4 tasks (max 3)'));
 
   // 2. Lead branch sets maxOwnsPerSlice to null or 10 while base has 2: still fails on a 3-owns new plan.
   const threeOwns = entry(2, 1, '[src/a.ts, src/b.ts, src/c.ts]');
   const baseOwns2 = mergeConfig({ maxOwnsPerSlice: 2 });
-  assert.ok(has(check(threeOwns, mergeConfig({ maxOwnsPerSlice: null }), baseOwns2), 'new plan owns 3 paths (max 2)'));
-  assert.ok(has(check(threeOwns, mergeConfig({ maxOwnsPerSlice: 10 }), baseOwns2), 'new plan owns 3 paths (max 2)'));
+  assert.ok(has(check(threeOwns, mergeConfig({ maxOwnsPerSlice: null }), baseOwns2), 'plan owns 3 paths (max 2)'));
+  assert.ok(has(check(threeOwns, mergeConfig({ maxOwnsPerSlice: 10 }), baseOwns2), 'plan owns 3 paths (max 2)'));
 
   // 3. Lead branch tightening the cap takes effect (null -> 2, and 4 -> 2).
   const threeTasks = entry(2, 3);
-  assert.ok(has(check(threeTasks, mergeConfig({ maxTasksPerSlice: 2 }), mergeConfig({ maxTasksPerSlice: null })), 'new plan has 3 tasks (max 2)'));
-  assert.ok(has(check(threeTasks, mergeConfig({ maxTasksPerSlice: 2 }), mergeConfig({ maxTasksPerSlice: 4 })), 'new plan has 3 tasks (max 2)'));
-  assert.ok(has(check(threeOwns, mergeConfig({ maxOwnsPerSlice: 2 }), mergeConfig({ maxOwnsPerSlice: null })), 'new plan owns 3 paths (max 2)'));
-  assert.ok(has(check(threeOwns, mergeConfig({ maxOwnsPerSlice: 2 }), mergeConfig({ maxOwnsPerSlice: 4 })), 'new plan owns 3 paths (max 2)'));
+  assert.ok(has(check(threeTasks, mergeConfig({ maxTasksPerSlice: 2 }), mergeConfig({ maxTasksPerSlice: null })), 'plan has 3 tasks (max 2)'));
+  assert.ok(has(check(threeTasks, mergeConfig({ maxTasksPerSlice: 2 }), mergeConfig({ maxTasksPerSlice: 4 })), 'plan has 3 tasks (max 2)'));
+  assert.ok(has(check(threeOwns, mergeConfig({ maxOwnsPerSlice: 2 }), mergeConfig({ maxOwnsPerSlice: null })), 'plan owns 3 paths (max 2)'));
+  assert.ok(has(check(threeOwns, mergeConfig({ maxOwnsPerSlice: 2 }), mergeConfig({ maxOwnsPerSlice: 4 })), 'plan owns 3 paths (max 2)'));
 
   // Both null keeps the cap off.
   assert.deepEqual(check(fourTasks, mergeConfig({ maxTasksPerSlice: null }), mergeConfig({ maxTasksPerSlice: null })), []);
@@ -2355,16 +2366,16 @@ test('git: 5.3 lead branch cannot waive base maxTasksPerSlice or maxOwnsPerSlice
   git(root, 'add', '-A');
   const waivedNull = runChecker(root, ['--staged']);
   assert.ok(!waivedNull.ok, 'lead branch cannot disable base caps with null');
-  assert.ok(waivedNull.out.includes(`${P2}: new plan has 4 tasks (max 3)`), waivedNull.out);
-  assert.ok(waivedNull.out.includes(`${P2}: new plan owns 3 paths (max 2)`), waivedNull.out);
+  assert.ok(waivedNull.out.includes(`${P2}: plan has 4 tasks (max 3)`), waivedNull.out);
+  assert.ok(waivedNull.out.includes(`${P2}: plan owns 3 paths (max 2)`), waivedNull.out);
 
   // Trying to raise caps to 10 on the lead branch still fails against base (3 tasks, 2 owns).
   write(root, CONFIG_FILE, JSON.stringify({ maxTasksPerSlice: 10, maxOwnsPerSlice: 10 }));
   git(root, 'add', CONFIG_FILE);
   const raised = runChecker(root, ['--staged']);
   assert.ok(!raised.ok, 'lead branch cannot raise base caps');
-  assert.ok(raised.out.includes(`${P2}: new plan has 4 tasks (max 3)`), raised.out);
-  assert.ok(raised.out.includes(`${P2}: new plan owns 3 paths (max 2)`), raised.out);
+  assert.ok(raised.out.includes(`${P2}: plan has 4 tasks (max 3)`), raised.out);
+  assert.ok(raised.out.includes(`${P2}: plan owns 3 paths (max 2)`), raised.out);
 
   // Tightening caps on the lead branch (3 -> 2 tasks, 2 -> 1 own) enforces the stricter branch limits.
   write(root, CONFIG_FILE, JSON.stringify({ maxTasksPerSlice: 2, maxOwnsPerSlice: 1 }));
@@ -2372,8 +2383,8 @@ test('git: 5.3 lead branch cannot waive base maxTasksPerSlice or maxOwnsPerSlice
   git(root, 'add', '-A');
   const tightened = runChecker(root, ['--staged']);
   assert.ok(!tightened.ok, 'tighter branch caps take effect');
-  assert.ok(tightened.out.includes(`${P2}: new plan has 3 tasks (max 2)`), tightened.out);
-  assert.ok(tightened.out.includes(`${P2}: new plan owns 2 paths (max 1)`), tightened.out);
+  assert.ok(tightened.out.includes(`${P2}: plan has 3 tasks (max 2)`), tightened.out);
+  assert.ok(tightened.out.includes(`${P2}: plan owns 2 paths (max 1)`), tightened.out);
 });
 
 // ---------- Kit 5.3.2: broad owns, maxOwnsPerSlice default 10, screen cap ----------
@@ -2388,29 +2399,31 @@ const sizeCheck = (planEntry, config = DEFAULT_CONFIG, baseConfig = null) =>
   checkNewPlans({ plans: [planEntry], changes: [{ status: 'A', path: planEntry.path }], readBase: () => null, config, baseConfig });
 const ownsList = (n, prefix = 'src/f') => `[${Array.from({ length: n }, (_, i) => `${prefix}${i + 1}.ts`).join(', ')}]`;
 
-test('5.3.2 settings: forbidBroadOwns, screenPaths, maxScreensPerSlice, and maxPrProductLines defaults and validation', () => {
+test('5.3.2 settings: forbidBroadOwns, screenPaths, and maxScreensPerSlice defaults and validation', () => {
   assert.equal(DEFAULT_CONFIG.forbidBroadOwns, true);
   assert.deepEqual(DEFAULT_CONFIG.screenPaths, []);
   assert.equal(DEFAULT_CONFIG.maxScreensPerSlice, 2);
-  assert.equal(DEFAULT_CONFIG.maxPrProductLines, 700);
+  assert.equal('maxPrProductLines' in DEFAULT_CONFIG, false);
 
-  const ok = mergeConfig({ forbidBroadOwns: false, screenPaths: ['apps/mobile/app/'], maxScreensPerSlice: 3, maxPrProductLines: 0 });
+  const ok = mergeConfig({ forbidBroadOwns: false, screenPaths: ['apps/mobile/app/'], maxScreensPerSlice: 3 });
   assert.equal(ok.forbidBroadOwns, false);
   assert.deepEqual(ok.screenPaths, ['apps/mobile/app/']);
   assert.equal(ok.maxScreensPerSlice, 3);
-  assert.equal(ok.maxPrProductLines, 0);
-  const off = mergeConfig({ maxScreensPerSlice: null, maxPrProductLines: null });
+  const off = mergeConfig({ maxScreensPerSlice: null });
   assert.equal(off.maxScreensPerSlice, null);
-  assert.equal(off.maxPrProductLines, null);
 
   for (const bad of ['true', 1, null, []]) assert.throws(() => mergeConfig({ forbidBroadOwns: bad }), /wrong type/, `forbidBroadOwns=${JSON.stringify(bad)}`);
   for (const bad of ['apps/', {}, null]) assert.throws(() => mergeConfig({ screenPaths: bad }), /wrong type/, `screenPaths=${JSON.stringify(bad)}`);
   for (const bad of [[''], [3], ['/abs/app/'], ['../up/']]) assert.throws(() => mergeConfig({ screenPaths: bad }), /"screenPaths" must list/, JSON.stringify(bad));
   for (const bad of [0, -1, 1.5]) assert.throws(() => mergeConfig({ maxScreensPerSlice: bad }), /"maxScreensPerSlice" must be a whole number/, `maxScreensPerSlice=${bad}`);
-  for (const bad of [-1, 2.5]) assert.throws(() => mergeConfig({ maxPrProductLines: bad }), /"maxPrProductLines" must be a whole number/, `maxPrProductLines=${bad}`);
-  for (const key of ['maxScreensPerSlice', 'maxPrProductLines']) {
-    for (const bad of ['3', true, [], {}]) assert.throws(() => mergeConfig({ [key]: bad }), /wrong type/, `${key}=${JSON.stringify(bad)}`);
+  for (const bad of ['3', true, [], {}]) assert.throws(() => mergeConfig({ maxScreensPerSlice: bad }), /wrong type/, `maxScreensPerSlice=${JSON.stringify(bad)}`);
+});
+
+test('retired settings load and do nothing in mergeConfig', () => {
+  for (const value of [true, false, null, 'observe', 700, -1, 'old', [], {}]) {
+    assert.equal('maxPrProductLines' in mergeConfig({ maxPrProductLines: value }), false, JSON.stringify(value));
   }
+  assert.throws(() => mergeConfig({ maxPrProductLine: 700 }), /unknown setting "maxPrProductLine"/);
 });
 
 test('5.3.2 broadClaim: a root, a folder above one, the repo root, or a wildcard is broad; a folder inside a root is not', () => {
@@ -2470,18 +2483,18 @@ test('5.3.2 forbidBroadOwns: a new plan may not own a whole product root or a fo
   assert.ok(has(sizeCheck(sizeEntry(4, '[apps/mobile/]'), mergeConfig({ productPaths: [] }), base), '"owns" lists apps/mobile/'));
   // A plan already on the base branch is never broken by the new rule.
   const old = sizeEntry(4, '[apps/]');
-  assert.deepEqual(checkNewPlans({ plans: [old], changes: [{ status: 'A', path: old.path }], readBase: (p) => (p === old.path ? 'x' : null), config: cfg }), []);
+  assert.deepEqual(checkNewPlans({ plans: [old], changes: [{ status: 'A', path: old.path }], readBase: (p) => (p === old.path ? logPlan({ id: 4 }).replace('owns: none', 'owns: [apps/]') : null), config: cfg }), []);
 });
 
 test('5.3.2 maxOwnsPerSlice defaults to 10: passes at 10, fails at 11, waived by extraTaskSlices, off with null', () => {
   assert.deepEqual(sizeCheck(sizeEntry(5, ownsList(10))), []);
   const errs = sizeCheck(sizeEntry(5, ownsList(11)));
   assert.equal(errs.length, 1, errs.join('\n'));
-  assert.ok(errs[0].includes('new plan owns 11 paths (max 10)'), errs[0]);
+  assert.ok(errs[0].includes('plan owns 11 paths (max 10)'), errs[0]);
   assert.deepEqual(sizeCheck(sizeEntry(5, ownsList(11)), mergeConfig({ extraTaskSlices: [5] })), []);
   assert.deepEqual(sizeCheck(sizeEntry(5, ownsList(11)), mergeConfig({ maxOwnsPerSlice: null })), []);
   // Off on the branch but on (by default) on the base: the base's 10 still counts.
-  assert.ok(has(sizeCheck(sizeEntry(5, ownsList(11)), mergeConfig({ maxOwnsPerSlice: null }), mergeConfig({})), 'new plan owns 11 paths (max 10)'));
+  assert.ok(has(sizeCheck(sizeEntry(5, ownsList(11)), mergeConfig({ maxOwnsPerSlice: null }), mergeConfig({})), 'plan owns 11 paths (max 10)'));
 });
 
 test('5.3.2 screen cap: at most maxScreensPerSlice owns entries inside screenPaths, and a screen root is broad', () => {
@@ -2492,7 +2505,7 @@ test('5.3.2 screen cap: at most maxScreensPerSlice owns entries inside screenPat
   assert.deepEqual(sizeCheck(sizeEntry(6, `[${screens(2).join(', ')}, apps/mobile/components/]`), cfg), []);
   const errs = sizeCheck(sizeEntry(6, `[${screens(3).join(', ')}]`), cfg);
   assert.equal(errs.length, 1, errs.join('\n'));
-  assert.ok(errs[0].includes('new plan owns 3 screen paths (max 2'), errs[0]);
+  assert.ok(errs[0].includes('plan owns 3 screen paths (max 2'), errs[0]);
   assert.ok(errs[0].includes('split the slice so each one builds at most 2 screens'), errs[0]);
   assert.ok(errs[0].includes('apps/mobile/app/screen3.tsx'), errs[0]);
 
@@ -2527,10 +2540,137 @@ test('git: 5.3.2 broad owns and the screen cap are enforced by the checker on a 
   git(root, 'add', '-A');
   const wide = runChecker(root, ['--staged']);
   assert.ok(!wide.ok);
-  assert.ok(wide.out.includes(`${P2}: new plan owns 3 screen paths (max 2`), wide.out);
+  assert.ok(wide.out.includes(`${P2}: plan owns 3 screen paths (max 2`), wide.out);
 
   write(root, P2, plan2('[apps/mobile/app/a.tsx, apps/mobile/components/]'));
   git(root, 'add', '-A');
   const narrow = runChecker(root, ['--staged']);
   assert.ok(narrow.ok, narrow.out);
+});
+
+// ---------- Kit 5.5 slice 003: a plan on the base cannot grow past the size limits ----------
+
+const GROWTH = 'docs/plans/active/007-slice.md';
+const growthPlan = ({ tasks = 1, owns = [] } = {}) => logPlan({ id: 7 })
+  .replace(LOG, 'docs/plans/logs/007-slice.md')
+  .replace(TASKS, `## Tasks\n\n${Array.from({ length: tasks }, (_, i) => `${i + 1}. Step ${i + 1}`).join('\n')}\n\n`)
+  .replace('owns: none', `owns: ${owns.length ? `[${owns.join(', ')}]` : 'none'}`);
+// base: { path: text } on the base branch. A rename's old path is the first base path.
+function growthCheck({ text, path = GROWTH, status = 'M', base = {}, basePlanPaths = Object.keys(base), config = DEFAULT_CONFIG, baseConfig = null, invariantIds = new Set() }) {
+  const [folder, file] = path.split('/').slice(-2);
+  const entry = { folder, file, path, header: parsePlan(text).header, tasks: parseTasks(text) };
+  const change = status === 'R' ? { status, oldPath: Object.keys(base)[0], path } : { status, path };
+  return checkNewPlans({ plans: [entry], changes: [change], readBase: (p) => base[p] ?? null, config, baseConfig, invariantIds, basePlanPaths });
+}
+const screensCfg = mergeConfig({ screenPaths: ['apps/app/'] });
+const GROWTH_LIMITS = [
+  { name: 'tasks', limit: 3, text: (n) => growthPlan({ tasks: n }), refusal: (n, max) => `plan has ${n} tasks (max ${max})`, key: 'maxTasksPerSlice' },
+  { name: 'owned paths', limit: 10, text: (n) => growthPlan({ owns: Array.from({ length: n }, (_, i) => `src/f${i + 1}.ts`) }), refusal: (n, max) => `plan owns ${n} paths (max ${max})`, key: 'maxOwnsPerSlice' },
+  { name: 'screens', limit: 2, text: (n) => growthPlan({ owns: Array.from({ length: n }, (_, i) => `apps/app/s${i + 1}.tsx`) }), refusal: (n, max) => `plan owns ${n} screen paths (max ${max}`, key: 'maxScreensPerSlice', config: screensCfg },
+];
+// Each way a plan on the base can change: edited in place, renamed with the same number, moved to completed/.
+const GROWTH_MOVES = [
+  { name: 'edited', status: 'M', from: GROWTH, to: GROWTH },
+  { name: 'renamed', status: 'R', from: 'docs/plans/active/007-old-name.md', to: GROWTH },
+  { name: 'moved to completed', status: 'R', from: GROWTH, to: 'docs/plans/completed/007-slice.md' },
+];
+
+for (const lim of GROWTH_LIMITS) {
+  const L = lim.limit;
+  for (const [baseCount, newCount, allowed, name] of [
+    [L, L + 1, false, 'at the limit, one more is refused'],
+    [L + 2, L + 2, true, 'over the limit, the same count is allowed'],
+    [L + 2, L + 1, true, 'over the limit, shrinking is allowed'],
+    [L + 2, L + 3, false, 'over the limit, growing is refused'],
+    [L - 1, L, true, 'under the limit, growing to it is allowed'],
+  ]) {
+    test(`plan growth: ${lim.name}: ${name}`, () => {
+      for (const move of GROWTH_MOVES) {
+        const errs = growthCheck({ text: lim.text(newCount), path: move.to, status: move.status, base: { [move.from]: lim.text(baseCount) }, config: lim.config });
+        if (allowed) assert.deepEqual(errs, [], move.name);
+        else assert.ok(errs.length === 1 && errs[0].startsWith(`${move.to}: ${lim.refusal(newCount, Math.max(L, baseCount))}`), `${move.name}: ${errs.join('\n')}`);
+      }
+    });
+  }
+}
+
+test('plan growth: a broad path must already be on base', () => {
+  const cfg = mergeConfig({ productPaths: ['apps/web/'] });
+  const text = (owns) => growthPlan({ owns });
+  const check = (baseOwns, newOwns) => growthCheck({ text: text(newOwns), base: { [GROWTH]: text(baseOwns) }, config: cfg });
+  assert.deepEqual(check(['apps/web/'], ['apps/web', 'src/a.ts']), [], 'keeping it, spelled after ownPath cleans it');
+  assert.ok(has(check(['src/a.ts'], ['src/a.ts', 'apps/web/']), `${GROWTH}: "owns" lists apps/web/, which claims all of apps/web/`), 'adding one');
+  assert.ok(has(check(['apps/web/src/'], ['apps/web/']), `${GROWTH}: "owns" lists apps/web/, which claims all of apps/web/`), 'a narrower base path does not count');
+});
+
+test('plan growth: a new number gets the normal limits', () => {
+  const big = growthPlan({ tasks: 5 });
+  const renumbered = growthCheck({ text: big, path: 'docs/plans/active/008-slice.md', status: 'R', base: { [GROWTH]: big } });
+  assert.ok(has(renumbered, 'docs/plans/active/008-slice.md: plan has 5 tasks (max 3)'), renumbered.join('\n'));
+  // Several base plans with the number: the same file name wins, then the first path in sorted order.
+  const A = 'docs/plans/active/007-a.md';
+  const B = 'docs/plans/completed/007-b.md';
+  const four = growthPlan({ tasks: 4 });
+  assert.deepEqual(growthCheck({ text: four, path: B, base: { [A]: growthPlan({ tasks: 3 }), [B]: growthPlan({ tasks: 5 }) } }), [], 'same file name');
+  assert.ok(has(growthCheck({ text: four, path: B, base: { [A]: growthPlan({ tasks: 5 }), [B]: growthPlan({ tasks: 3 }) } }), 'plan has 4 tasks (max 3)'), 'same file name, smaller');
+  const C = 'docs/plans/completed/007-c.md';
+  assert.deepEqual(growthCheck({ text: four, path: C, status: 'R', base: { [B]: growthPlan({ tasks: 3 }), [A]: growthPlan({ tasks: 5 }) } }), [], 'first in sorted order');
+  assert.ok(has(growthCheck({ text: four, path: C, status: 'R', base: { [B]: growthPlan({ tasks: 5 }), [A]: growthPlan({ tasks: 3 }) } }), 'plan has 4 tasks (max 3)'), 'first in sorted order, smaller');
+});
+
+test('plan growth: old plans get no new format errors', () => {
+  const old = plan({ id: 7 }).replace('code: []\n', 'code: []\ninvariants: [INV-9]\n');
+  const edited = old.replace('- [ ] It works', '- [ ] It works well');
+  assert.deepEqual(growthCheck({ text: edited, base: { [GROWTH]: old } }), []);
+  assert.deepEqual(growthCheck({ text: edited, base: { [GROWTH]: old }, basePlanPaths: [] }), [], 'the direct file read still works');
+  const asNew = growthCheck({ text: edited, status: 'A' });
+  assert.ok(has(asNew, 'a new plan needs the header field "log: docs/plans/logs/007-slice.md"'), asNew.join('\n'));
+  assert.ok(has(asNew, 'a new plan needs numbered tasks'), asNew.join('\n'));
+  assert.ok(has(asNew, '"invariants" names INV-9'), asNew.join('\n'));
+});
+
+test('plan growth: unreadable base tasks count as zero', () => {
+  const bullets = growthPlan({ tasks: 4 }).replace(/^(\d+)\. /gm, '- ');
+  assert.equal(parseTasks(bullets).length, 0);
+  const numbered = growthCheck({ text: growthPlan({ tasks: 4 }), base: { [GROWTH]: bullets } });
+  assert.deepEqual(numbered, [`${GROWTH}: plan has 4 tasks (max 3): split the roadmap row into smaller sequential slices, or ask the user to add slice 7 to "extraTaskSlices" in ${CONFIG_FILE} on the base branch`]);
+  assert.deepEqual(growthCheck({ text: bullets.replace('- Step 1', '- Step one'), base: { [GROWTH]: bullets } }), [], 'left unnumbered');
+});
+
+test('plan growth: a null limit and extraTaskSlices still waive growth', () => {
+  for (const lim of GROWTH_LIMITS) {
+    const args = { text: lim.text(lim.limit + 1), base: { [GROWTH]: lim.text(lim.limit) } };
+    const cfg = (extra) => mergeConfig({ ...(lim.config ? { screenPaths: lim.config.screenPaths } : {}), ...extra });
+    assert.ok(growthCheck({ ...args, config: cfg({}) }).length === 1, `${lim.name}: refused with the limit on`);
+    assert.deepEqual(growthCheck({ ...args, config: cfg({ [lim.key]: null }) }), [], `${lim.name}: null`);
+    assert.deepEqual(growthCheck({ ...args, config: cfg({}), baseConfig: cfg({ extraTaskSlices: [7] }) }), [], `${lim.name}: extraTaskSlices on base`);
+    assert.ok(growthCheck({ ...args, config: cfg({ extraTaskSlices: [7] }), baseConfig: cfg({}) }).length === 1, `${lim.name}: extraTaskSlices only on the branch`);
+  }
+});
+
+test('git: a lead branch cannot grow a plan on base', () => {
+  const P7 = 'docs/plans/active/007-slice.md';
+  const three = growthPlan({ tasks: 3 });
+  const root = makeRepo({ [P7]: three, 'docs/roadmap.md': `${ROADMAP_001}| 007 | Slice | [plan](plans/active/007-slice.md) |\n` });
+  assert.ok(runChecker(root).ok);
+  git(root, 'checkout', '-qb', 'lead/007-slice');
+  write(root, P7, growthPlan({ tasks: 4 }));
+  git(root, 'add', '-A');
+  const staged = runChecker(root, ['--staged']);
+  assert.ok(!staged.ok, 'staged');
+  assert.ok(staged.out.includes(`${P7}: plan has 4 tasks (max 3)`), staged.out);
+  git(root, 'commit', '-qm', 'grow');
+  const committed = runChecker(root);
+  assert.ok(!committed.ok, 'committed');
+  assert.ok(committed.out.includes(`${P7}: plan has 4 tasks (max 3)`), committed.out);
+  write(root, P7, three);
+  git(root, 'commit', '-qam', 'restore');
+  const restored = runChecker(root);
+  assert.ok(restored.ok, restored.out);
+  // No base branch to compare with: the rule is skipped.
+  write(root, P7, growthPlan({ tasks: 4 }));
+  git(root, 'commit', '-qam', 'grow again');
+  git(root, 'branch', '-D', 'main');
+  const noBase = runChecker(root);
+  assert.ok(noBase.ok, noBase.out);
 });
