@@ -14,7 +14,13 @@ export type Injector = {
   focusCheck(windowMatch: string, programMatch?: string): Promise<FocusStatus>;
   // why: Stop must reach keys that are already being typed, not only the next phrase.
   stop?(): void;
-  watchHotkey(hotkey: string, onPress: () => void): boolean;
+  // why: onRelease ends push-to-talk in hold mode; onClick is the helper pill's own click, always a toggle.
+  watchHotkey(
+    hotkey: string,
+    onPress: () => void,
+    onRelease?: () => void,
+    onClick?: () => void,
+  ): boolean;
   showStatus(status: string): void;
   close(): void;
 };

@@ -1,0 +1,3 @@
+- src/desktop/mic-sync.test.ts: Adds a shared fakeMicWithIds helper for six new USB mic hot-swap tests without altering any existing test.
+- src/engine.test.ts: Adds droppableSpeech helper and short negative-assertion waits to confirm canceled reconnects and focus loss open no extra sockets without editing existing tests.
+- src/stt.test.ts: Imports withReconnect and node:http and uses short negative-assertion waits on local WebSocket servers to confirm closed or refused sessions send no extra events or retries, without editing existing tests.

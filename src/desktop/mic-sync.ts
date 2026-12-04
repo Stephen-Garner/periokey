@@ -1,23 +1,49 @@
-export type MicHandle = { start(): void; close(): void };
+// why: deviceId tells a USB unplug or re-plug apart from an unrelated device change.
+export type MicHandle = { start(): void; close(): void; deviceId?: string };
 
-export type MicSync = { sync(): void; stop(): void; isOpen(): boolean };
+export type MicSync = {
+  sync(): void;
+  stop(): void;
+  isOpen(): boolean;
+  handleTrackEnded(from?: MicHandle): void;
+  handleDeviceChange(availableIds: string[], preferredId: string): void;
+};
+
+export const MIC_UNPLUGGED_NOTE =
+  "Microphone unplugged. Switching to another mic…";
+export const MIC_BACK_NOTE = "Saved microphone is back. Switching to it…";
+
+// why: Chromium and WebView2 list "default" and "communications" as stand-ins; no open track ever has those ids.
+const VIRTUAL_IDS = new Set(["default", "communications"]);
 
 // why: Start, Stop, Start while the mic opens must end with it on, so each open rechecks.
 export function createMicSync(deps: {
   wanted(): boolean;
   open(): Promise<MicHandle>;
   onBlocked(): void;
+  onStatus?(note: string): void;
 }): MicSync {
   let mic: MicHandle | null = null;
   let opening = false;
   let token = 0;
   // why: after a failure, wait for the next Start (wanted goes false, then true) before trying again.
   let failed = false;
+  // why: a status note was shown for a swap, so the next open clears it.
+  let swapping = false;
+  // why: a device change that comes while a mic is still opening is checked again once that mic is open.
+  let pendingChange: { availableIds: string[]; preferredId: string } | null =
+    null;
 
+  // why: Stop, a released pedal, or lost focus during a swap must not leave the swap note on the pill.
   function stop(): void {
     token += 1;
     mic?.close();
     mic = null;
+    pendingChange = null;
+    if (swapping) {
+      swapping = false;
+      deps.onStatus?.("");
+    }
   }
 
   function blocked(): void {
@@ -48,6 +74,14 @@ export function createMicSync(deps: {
             return blocked();
           }
           mic = handle;
+          if (swapping) {
+            swapping = false;
+            deps.onStatus?.("");
+          }
+          const change = pendingChange;
+          pendingChange = null;
+          if (change)
+            handleDeviceChange(change.availableIds, change.preferredId);
         },
         () => {
           if (mine === token) blocked();
@@ -59,5 +93,61 @@ export function createMicSync(deps: {
       });
   }
 
-  return { sync, stop, isOpen: () => mic !== null };
+  // why: closes the current mic and opens again; the open picks the saved mic if present, or another one.
+  function reopen(note: string): void {
+    stop();
+    swapping = true;
+    deps.onStatus?.(note);
+    sync();
+  }
+
+  function handleTrackEnded(from?: MicHandle): void {
+    // why: an old stream ending after a swap or Stop is not the open mic.
+    if (!mic || (from && from !== mic) || !deps.wanted()) return;
+    reopen(MIC_UNPLUGGED_NOTE);
+  }
+
+  function handleDeviceChange(
+    availableIds: string[],
+    preferredId: string,
+  ): void {
+    if (!deps.wanted()) return;
+    if (!mic) {
+      if (opening) pendingChange = { availableIds, preferredId };
+      return;
+    }
+    const current = mic.deviceId;
+    if (current && !availableIds.includes(current))
+      return reopen(MIC_UNPLUGGED_NOTE);
+    // why: the saved USB mic came back while a fallback mic was in use.
+    if (
+      preferredId &&
+      !VIRTUAL_IDS.has(preferredId) &&
+      current &&
+      current !== preferredId &&
+      availableIds.includes(preferredId)
+    )
+      return reopen(MIC_BACK_NOTE);
+  }
+
+  return {
+    sync,
+    stop,
+    isOpen: () => mic !== null,
+    handleTrackEnded,
+    handleDeviceChange,
+  };
+}
+
+// why: replies to a repeated async read can come back out of order; only the newest reply is used.
+export function createLatestRunner<T>(
+  read: () => Promise<T>,
+  use: (value: T) => void,
+): () => Promise<void> {
+  let seq = 0;
+  return async () => {
+    const mine = ++seq;
+    const value = await read();
+    if (mine === seq) use(value);
+  };
 }

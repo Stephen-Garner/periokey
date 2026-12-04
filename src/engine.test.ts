@@ -1812,3 +1812,299 @@ test("INV-7 live: switching from Practice to Live without a BAA closes the open 
     engine.close();
   }
 });
+
+// why: a speech socket the test can drop, to check reconnects without a network.
+function droppableSpeech() {
+  type Socket = {
+    fire(type: string, data?: string): void;
+    sent: number;
+    closed: boolean;
+  };
+  const sockets: Socket[] = [];
+  const connect: OpenAiConnect = () => {
+    const listeners = new Map<string, Listener[]>();
+    const socket: Socket = {
+      sent: 0,
+      closed: false,
+      fire(type, data) {
+        for (const listener of listeners.get(type) ?? []) listener({ data });
+      },
+    };
+    sockets.push(socket);
+    return {
+      readyState: 1,
+      send() {
+        socket.sent += 1;
+      },
+      close() {
+        socket.closed = true;
+      },
+      addEventListener(type, listener) {
+        listeners.set(type, [...(listeners.get(type) ?? []), listener]);
+      },
+    };
+  };
+  return { sockets, connect };
+}
+
+const PRACTICE_OPENAI = { OPENAI_API_KEY: "k", AI_FILTER: "off" };
+
+test("a speech drop after ready reconnects: Connecting… with a safe note, audio dropped, then ready again", async () => {
+  const speech = droppableSpeech();
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig(PRACTICE_OPENAI),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => null,
+    openAiConnect: speech.connect,
+    reconnectDelays: [5, 5, 5],
+  });
+  try {
+    engine.toggle();
+    speech.sockets[0]?.fire("open");
+    assert.equal(lastState(sent)?.status, "Listening");
+    speech.sockets[0]?.fire("close");
+    const reconnecting = lastState(sent);
+    assert.equal(reconnecting?.status, "Connecting…");
+    assert.equal(reconnecting?.listening, true);
+    assert.equal(
+      reconnecting?.note,
+      "Speech connection dropped. Reconnecting (try 1 of 3)…",
+    );
+    const before = speech.sockets[0]?.sent ?? 0;
+    engine.sendAudio(new Uint8Array(320));
+    assert.equal(speech.sockets[0]?.sent, before);
+    await until(() => speech.sockets.length === 2);
+    speech.sockets[1]?.fire("open");
+    const back = lastState(sent);
+    assert.equal(back?.status, "Listening");
+    assert.equal(back?.note, "");
+    assert.equal(
+      sent.filter((m) => m.type === "earcon" && m.kind === "ready").length,
+      2,
+    );
+    const opened = speech.sockets[1]?.sent ?? 0;
+    engine.sendAudio(new Uint8Array(320));
+    assert.equal(speech.sockets[1]?.sent, opened + 1);
+  } finally {
+    engine.close();
+  }
+});
+
+test("speech that never comes back stops listening with one fixed message after the last try", async () => {
+  const speech = droppableSpeech();
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig(PRACTICE_OPENAI),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => null,
+    openAiConnect: speech.connect,
+    reconnectDelays: [1, 1],
+  });
+  try {
+    engine.toggle();
+    speech.sockets[0]?.fire("open");
+    speech.sockets[0]?.fire("close");
+    await until(() => speech.sockets.length === 2);
+    speech.sockets[1]?.fire("error");
+    await until(() => speech.sockets.length === 3);
+    speech.sockets[2]?.fire("close");
+    await until(() => !engine.isListening());
+    assert.equal(
+      lastState(sent)?.note,
+      "Speech connection dropped and did not come back. Check the internet, then press Start.",
+    );
+    await wait(10);
+    assert.equal(speech.sockets.length, 3);
+  } finally {
+    engine.close();
+  }
+});
+
+test("a key or protocol error before ready still stops at once, with no retry", async () => {
+  const speech = droppableSpeech();
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig(PRACTICE_OPENAI),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => null,
+    openAiConnect: speech.connect,
+    reconnectDelays: [1],
+  });
+  try {
+    engine.toggle();
+    speech.sockets[0]?.fire("error");
+    assert.equal(engine.isListening(), false);
+    assert.match(String(lastState(sent)?.note), /OpenAI connection failed/);
+    await wait(10);
+    assert.equal(speech.sockets.length, 1);
+  } finally {
+    engine.close();
+  }
+});
+
+for (const [how, act] of [
+  ["Stop", (engine: ReturnType<typeof createEngine>) => engine.toggle()],
+  [
+    "a profile change",
+    (engine: ReturnType<typeof createEngine>) =>
+      engine.handle({ type: "profile", name: "generic" }),
+  ],
+  [
+    "a mode change",
+    (engine: ReturnType<typeof createEngine>) =>
+      engine.handle({ type: "mode", mode: "practice" }),
+  ],
+  [
+    "reconfigure",
+    (engine: ReturnType<typeof createEngine>) =>
+      engine.reconfigure(readConfig(PRACTICE_OPENAI), profiles),
+  ],
+  ["close", (engine: ReturnType<typeof createEngine>) => engine.close()],
+] as const) {
+  test(`${how} during a reconnect wait cancels the retry and opens no new connection`, async () => {
+    const speech = droppableSpeech();
+    const engine = createEngine({
+      config: readConfig(PRACTICE_OPENAI),
+      profiles,
+      emit() {},
+      makeInjector: () => null,
+      openAiConnect: speech.connect,
+      reconnectDelays: [10],
+    });
+    try {
+      engine.toggle();
+      speech.sockets[0]?.fire("open");
+      speech.sockets[0]?.fire("close");
+      act(engine);
+      await wait(30);
+      assert.equal(speech.sockets.length, 1);
+      assert.equal(engine.isListening(), false);
+    } finally {
+      engine.close();
+    }
+  });
+}
+
+test("INV-4 live: focus loss during a reconnect wait pauses and cancels the retry", async () => {
+  const speech = droppableSpeech();
+  let focus: "match" | "mismatch" = "match";
+  const injector = fakeInjector([]);
+  injector.focusCheck = async () => focus;
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig(LIVE),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => injector,
+    openAiConnect: speech.connect,
+    reconnectDelays: [2000],
+  });
+  try {
+    engine.toggle();
+    speech.sockets[0]?.fire("open");
+    await wait(600);
+    speech.sockets[0]?.fire("close");
+    assert.equal(lastState(sent)?.status, "Connecting…");
+    focus = "mismatch";
+    await until(() => !engine.isListening());
+    assert.match(String(lastState(sent)?.note), /not focused/);
+    assert.equal(speech.sockets.length, 1);
+  } finally {
+    engine.close();
+  }
+});
+
+test("hold mode: a pedal press starts listening once, and its release stops it", () => {
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig({ PERIOKEY_HOTKEY_MODE: "hold" }),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => null,
+  });
+  try {
+    engine.pressHotkey();
+    assert.equal(engine.isListening(), true);
+    assert.equal(lastState(sent)?.hotkeyMode, "hold");
+    engine.pressHotkey();
+    assert.equal(engine.isListening(), true);
+    engine.releaseHotkey();
+    assert.equal(engine.isListening(), false);
+    engine.releaseHotkey();
+    assert.equal(engine.isListening(), false);
+    engine.handle({ type: "hotkeyPress" });
+    assert.equal(engine.isListening(), true);
+    engine.handle({ type: "hotkeyRelease" });
+    assert.equal(engine.isListening(), false);
+  } finally {
+    engine.close();
+  }
+});
+
+test("toggle mode: each press toggles and a release does nothing", () => {
+  const engine = createEngine({
+    config: readConfig({}),
+    profiles,
+    emit() {},
+    makeInjector: () => null,
+  });
+  try {
+    engine.pressHotkey();
+    assert.equal(engine.isListening(), true);
+    engine.releaseHotkey();
+    assert.equal(engine.isListening(), true);
+    engine.handle({ type: "hotkeyPress" });
+    assert.equal(engine.isListening(), false);
+  } finally {
+    engine.close();
+  }
+});
+
+test("live hold mode: the helper's key down, key up, and pill click reach the engine", () => {
+  let press: (() => void) | undefined;
+  let release: (() => void) | undefined;
+  let click: (() => void) | undefined;
+  const injector = fakeInjector([]);
+  injector.watchHotkey = (_key, onPress, onRelease, onClick) => {
+    press = onPress;
+    release = onRelease;
+    click = onClick;
+    return true;
+  };
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, PERIOKEY_HOTKEY_MODE: "hold" }),
+    profiles,
+    emit() {},
+    makeInjector: () => injector,
+    openAiConnect: droppableSpeech().connect,
+  });
+  try {
+    press?.();
+    assert.equal(engine.isListening(), true);
+    release?.();
+    assert.equal(engine.isListening(), false);
+    click?.();
+    assert.equal(engine.isListening(), true);
+    click?.();
+    assert.equal(engine.isListening(), false);
+  } finally {
+    engine.close();
+  }
+});
+
+test("after close, a late pedal press or release does nothing", () => {
+  const engine = createEngine({
+    config: readConfig({ PERIOKEY_HOTKEY_MODE: "hold" }),
+    profiles,
+    emit() {},
+    makeInjector: () => null,
+  });
+  engine.close();
+  engine.pressHotkey();
+  engine.handle({ type: "hotkeyPress" });
+  assert.equal(engine.isListening(), false);
+});
