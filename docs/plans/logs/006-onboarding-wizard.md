@@ -90,3 +90,26 @@ Handoff:
 - Files: `src/desktop/onboarding.ts` (new logic), `src/desktop/onboarding.test.ts`, `src/config.ts` (`updateBaaAckEnv`), `src/desktop/save-form.ts` and its test (BAA on Save, shared helpers), `src/desktop/settings.ts`, `desktop/settings.html`, `desktop/style.css` (UI).
 - Left: none for Task 2. The plan file sits at 12269 of 12288 bytes, so the head agent has almost no room for review lines; move older notes out first.
 - Proposed `docs/verify.md` section (head agent): "Settings page with a fake backend": copy `desktop/` to a temp folder, add a `window.__TAURI__` stub before `js/settings.js`, serve it on a fixture port, and drive detect, test, mark, and BAA Save.
+
+## 2026-12-04 builder: Task 2 Round 1 review fixes (R1.1 to R1.7)
+
+Done (all on `build/006-onboarding-wizard`, after merging `origin/main` for receipt `006-2-65723c8a.json`):
+
+- R1.1: done. `testerProfile` in `src/desktop/onboarding.ts` builds the tester's profile from the form and keeps a cleared `window_match` or `program_match` blank, instead of the shipped default that Save would fill in. Settings uses it for every tester, detect, and mark check. Test: `INV-4: a cleared window or program filter on the form types nothing, even with a shipped default` (zero `test_send_keys` calls).
+- R1.2: done. `keptFromEdit` in `src/desktop/save-form.ts` sets each saved action key check to `false` when `program_match` or `window_match` changes. Save and Mark verified both go through it. `mergeVerified` in `host.ts` is unchanged: it only falls back to shipped checks, and changing it would clear the generic profile's shipped checks whenever a target is set. Tests: `Save drops saved key checks when the program/window filter changes`, `marking the window and program after moving the program/window drops the saved key checks`.
+- R1.3: done. `buildKeyTestPlan` refuses `ten_to_fifteen` when the list is `custom` (so `runKeyTest` and `keyTestSignature` refuse too), and `withVerifiedFlag` refuses marking it; unmark works. Test: `a custom 10 to 15 list cannot be tested or marked verified, only unmarked`.
+- R1.4: done. `safeProgramName` checks the raw text before trimming. Test: `INV-3: a control character at either end of a program name drops it, not just trims it`.
+- R1.5: done. Profile switch cancels a running test and detect, bumps `testRun` and `detectRun`, and clears the detect status; detect checks `stale()` after the reply. A late test reply is dropped. Not unit tested (page code); see "not run" below.
+- R1.6: done. `keyTestRefusal` (filters, then key plan) runs before the countdown in `sendTest`; `runKeyTest` uses the same guard.
+- R1.7: done. Detect status tone cleared at detect start, Cancel, use detected program, successful window and program mark, and profile switch.
+
+CORE-9: each Important fix was removed in turn and its tests failed (R1.1: 1, R1.2: 4, R1.3 tester guard: 1, R1.3 mark guard: 1, R1.4: 1), then restored.
+
+What the runs showed: the six test files 157 pass; `pnpm run build:desktop` built; `cargo test` and `node scripts/merge-pr.mjs --check --fast` results are in the builder report.
+
+Not run: the Settings page in a browser with a fake backend (R1.5 to R1.7 are page-only code), Windows CI (runs on the PR), real Eaglesoft.
+
+Handoff:
+
+- Files: `src/desktop/onboarding.ts` (`testerProfile`, `keyTestRefusal`, custom guard, raw control check), `src/desktop/save-form.ts` (target change clears checks), `src/desktop/settings.ts` (page wiring), tests in `src/desktop/onboarding.test.ts` and `src/desktop/save-form.test.ts`, `docs/findings/` and `docs/weakenings/` for this branch.
+- Left: Round 2 review. No new traps.

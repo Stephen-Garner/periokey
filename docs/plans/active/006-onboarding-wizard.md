@@ -62,6 +62,7 @@ Add a PHI-free foreground window/program and Windows admin-elevation (UIPI) dete
 - Task 1 R1 fixes: the window filter check lives in one cross-platform `title_fits(title, window_match)` (trim, lowercase, refuse blank) so macOS tests cover it; callers pass the raw filter instead of a pre-lowercased needle. The no-service BAA note names no screen, since the Node host has none and desktop already overrides it with `noBaaNote`.
 
 - Task 2 builder: `updateBaaAckEnv` lives in `config.ts`, re-exported from `onboarding.ts` (`import/no-cycle`). Mark verified needs a passing test of the same keys and filters this session; details in the plan log.
+- Task 2 R1 fixes: a window or program change sets saved action key checks to false (not just dropped), so a shipped check can never stand in for one; a `custom` 10 to 15 list stays unverified in the tester. Details in the plan log.
 
 - Split Slice 006 into Task 1 (`build/006-uipi-and-baa-gate`) and Task 2 (`build/006-onboarding-wizard`) so Rust/engine security logic and Settings UI/tester logic are reviewed independently.
 

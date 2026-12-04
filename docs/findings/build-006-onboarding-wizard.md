@@ -1,0 +1,7 @@
+- R1.1 Important: fixed: `testerProfile` keeps a cleared window or program field blank, and Settings refuses before the countdown; test `INV-4: a cleared window or program filter on the form types nothing, even with a shipped default` fails without the fix.
+- R1.2 Important: fixed: `keptFromEdit` sets saved action key checks to false when `window_match` or `program_match` changes, for Save and Mark verified alike; four tests (Save and mark, program and window) fail without the fix.
+- R1.3 Important: fixed: `buildKeyTestPlan` and `withVerifiedFlag` refuse a `custom` 10 to 15 list with a plain six-keys note; unmark still works; test `a custom 10 to 15 list cannot be tested or marked verified, only unmarked` fails without either guard.
+- R1.4 Important: fixed: `safeProgramName` checks the raw text for control characters before trimming; test `INV-3: a control character at either end of a program name drops it, not just trims it` fails without the fix.
+- R1.5 Nit: fixed: switching profile cancels a running test and detect (`testCancelled`, `testRun`, `detectCancelled`, `detectRun`), and detect checks `stale()` after the reply, so late replies change nothing.
+- R1.6 Nit: fixed: `sendTest` calls `keyTestRefusal` (filters and key plan) before the 3-second countdown; `runKeyTest` keeps the same guard.
+- R1.7 Nit: fixed: the detect status tone is cleared at the start of detect, on Cancel, on use detected program, on a successful window and program mark, and on profile switch.
