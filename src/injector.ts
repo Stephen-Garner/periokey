@@ -220,12 +220,15 @@ type ExecFile = (
 ) => unknown;
 
 // why: an osascript error message repeats the script, which holds typed chart readings, so only a fixed message leaves.
+// why: args go after "--" as argv, so a window name is never AppleScript source and never an osascript flag.
 export function runOsascript(
   script: string,
+  args: readonly string[] = [],
   exec: ExecFile = execFile,
 ): Promise<string> {
+  const argv = args.length > 0 ? ["-e", script, "--", ...args] : ["-e", script];
   return new Promise((resolve, reject) => {
-    exec("osascript", ["-e", script], (error, stdout) =>
+    exec("osascript", argv, (error, stdout) =>
       error
         ? reject(new Error("The macOS typing command failed."))
         : resolve(String(stdout).trim()),
@@ -233,7 +236,10 @@ export function runOsascript(
   });
 }
 
-export type MacRunner = (script: string) => Promise<string>;
+export type MacRunner = (
+  script: string,
+  args?: readonly string[],
+) => Promise<string>;
 export type MacSchedule = (wake: () => void, ms: number) => () => void;
 
 const realSchedule: MacSchedule = (wake, ms) => {
@@ -241,11 +247,29 @@ const realSchedule: MacSchedule = (wake, ms) => {
   return () => clearTimeout(timer);
 };
 
-function macInjector(): Injector {
-  return macInjectorFromRunner((script) => runOsascript(script), realSchedule);
+// why: the front-app check and the key run in one script, so no other app can come to the front between them.
+export function macKeyScript(key: Keystroke): string {
+  return [
+    "on run argv",
+    "set needle to item 1 of argv",
+    'tell application "System Events"',
+    "set frontApp to name of first application process whose frontmost is true",
+    'if frontApp is "" or frontApp does not contain needle then return "LOST_FOCUS"',
+    toAppleScript(key),
+    "end tell",
+    'return "OK"',
+    "end run",
+  ].join("\n");
 }
 
-// why: one key per script, with a focus check and a Stop check around each, so Stop and focus loss end a phrase mid-way like on Windows.
+function macInjector(): Injector {
+  return macInjectorFromRunner(
+    (script, args) => runOsascript(script, args),
+    realSchedule,
+  );
+}
+
+// why: one key per script, each checking the front app itself, with a Stop check around each, so Stop and focus loss end a phrase mid-way like on Windows.
 export function macInjectorFromRunner(
   run: MacRunner,
   schedule: MacSchedule = realSchedule,
@@ -296,27 +320,26 @@ export function macInjectorFromRunner(
       const checkStop = (): void => {
         if (stopSeq !== seq) throw halt("STOPPED");
       };
+      const failed = (): Error =>
+        new Error(
+          `The macOS typing command failed after ${sent} of ${keys.length} keys.`,
+        );
+      // why: with no window to match, no key may be sent, since any app in front would get it.
+      if (!windowMatch.trim()) throw halt("LOST_FOCUS");
       for (const key of keys) {
         checkStop();
-        if (windowMatch) {
-          const status = await frontStatus(windowMatch).catch(
-            () => "empty" as const,
-          );
-          checkStop();
-          if (status !== "match") throw halt("LOST_FOCUS");
-        }
+        let reply: string;
         try {
-          await run(
-            `tell application "System Events" to ${toAppleScript(key)}`,
-          );
+          reply = await run(macKeyScript(key), [windowMatch]);
         } catch {
           checkStop();
-          throw new Error(
-            `The macOS typing command failed after ${sent} of ${keys.length} keys.`,
-          );
+          throw failed();
         }
-        sent += 1;
+        // why: "OK" means the key reached the dental software, so it counts even if Stop came meanwhile.
+        if (reply === "OK") sent += 1;
         checkStop();
+        if (reply === "LOST_FOCUS") throw halt("LOST_FOCUS");
+        if (reply !== "OK") throw failed();
         if (sent < keys.length) {
           await pause(delayMs);
           checkStop();

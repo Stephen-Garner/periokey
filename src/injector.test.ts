@@ -21,6 +21,7 @@ import {
   routeHelperLine,
   windowsInjectorFromProcess,
   macInjectorFromRunner,
+  macKeyScript,
   runOsascript,
   type HelperProcess,
   type MacRunner,
@@ -268,19 +269,31 @@ test("a hotkey that was active stops counting presses once the helper exits", as
   assert.equal(presses, 0);
 });
 
-// why: a fake osascript runner; the test answers each focus check and each key, so Stop and focus loss can land between keys.
+// why: a fake osascript runner. A script that sends a key goes to whatever app is in front when it runs; it is held back only if that same script checks the front app, as the real one-script key check does.
 function fakeMac(
-  front: (check: number) => Promise<string> = async () => "Eaglesoft",
+  front: (check: number, kind: "check" | "key") => Promise<string> = async () =>
+    "Eaglesoft",
   onKey: (key: number) => Promise<void> = async () => {},
 ) {
   const keys: string[] = [];
+  const sentTo: string[] = [];
+  const calls: { script: string; args: readonly string[] }[] = [];
   let checks = 0;
-  const run: MacRunner = async (script) => {
-    if (script.includes("frontmost")) return front(checks++);
-    const index = keys.length;
-    await onKey(index);
+  const run: MacRunner = async (script, args = []) => {
+    calls.push({ script, args });
+    const sendsKey = /keystroke|key code/.test(script);
+    const app = await front(checks++, sendsKey ? "key" : "check");
+    if (!sendsKey) return app;
+    const needle = (args[0] ?? "").toLowerCase();
+    if (
+      script.includes("does not contain needle") &&
+      (!app || !app.toLowerCase().includes(needle))
+    )
+      return "LOST_FOCUS";
+    await onKey(keys.length);
     keys.push(script);
-    return "";
+    sentTo.push(app);
+    return "OK";
   };
   const delays: { ms: number; cancelled: boolean }[] = [];
   const schedule: MacSchedule = (_wake, ms) => {
@@ -295,7 +308,7 @@ function fakeMac(
     wake();
     return () => {};
   };
-  return { keys, delays, run, schedule, instant, checks: () => checks };
+  return { keys, sentTo, calls, delays, run, schedule, instant };
 }
 
 const THREE: Keystroke[] = [
@@ -328,19 +341,35 @@ function held(): { promise: Promise<void>; release(): void } {
   return { promise, release };
 }
 
-test("macOS types one key per script with a focus check before every key and the delay between keys", async () => {
+test("macOS types one key per script, each checking the front app itself, with the delay between keys", async () => {
   const mac = fakeMac();
   const injector = macInjectorFromRunner(mac.run, mac.instant);
   await injector.type(THREE, 40, "Eaglesoft");
-  assert.deepEqual(mac.keys, [
-    'tell application "System Events" to keystroke "3"',
-    'tell application "System Events" to keystroke "2"',
-    'tell application "System Events" to keystroke "3"',
-  ]);
-  assert.equal(mac.checks(), 3);
+  assert.deepEqual(
+    mac.calls,
+    THREE.map((key) => ({ script: macKeyScript(key), args: ["Eaglesoft"] })),
+  );
+  assert.deepEqual(mac.sentTo, ["Eaglesoft", "Eaglesoft", "Eaglesoft"]);
   assert.deepEqual(
     mac.delays.map((d) => d.ms),
     [40, 40],
+  );
+});
+
+test("the macOS key script checks the front app and sends the key in one System Events block", () => {
+  assert.equal(
+    macKeyScript({ key: "3", mods: [] }),
+    [
+      "on run argv",
+      "set needle to item 1 of argv",
+      'tell application "System Events"',
+      "set frontApp to name of first application process whose frontmost is true",
+      'if frontApp is "" or frontApp does not contain needle then return "LOST_FOCUS"',
+      'keystroke "3"',
+      "end tell",
+      'return "OK"',
+      "end run",
+    ].join("\n"),
   );
 });
 
@@ -389,31 +418,6 @@ test("macOS Stop while a key is being sent ends the phrase after that key", asyn
   assert.equal(mac.keys.length, 1);
 });
 
-test("macOS Stop during the focus check before a key sends no further key", async () => {
-  const gate = held();
-  let reached = false;
-  const mac = fakeMac(async (check) => {
-    if (check === 1) {
-      reached = true;
-      await gate.promise;
-    }
-    return "Eaglesoft";
-  });
-  const injector = macInjectorFromRunner(mac.run, mac.instant);
-  const typing = injector.type(THREE, 0, "Eaglesoft");
-  await untilTrue(() => reached);
-  injector.stop?.();
-  gate.release();
-  await assert.rejects(typing, (error: Error) => {
-    assert.equal(
-      error.message,
-      "Paused: stopped after 1 of 3 keys. Check the chart.",
-    );
-    return true;
-  });
-  assert.equal(mac.keys.length, 1);
-});
-
 test("macOS close stops a phrase waiting between keys", async () => {
   const mac = fakeMac();
   const injector = macInjectorFromRunner(mac.run, mac.schedule);
@@ -428,12 +432,6 @@ test("macOS close stops a phrase waiting between keys", async () => {
 for (const [how, front] of [
   ["another app is in front", async () => "Finder"],
   ["no app is in front", async () => ""],
-  [
-    "the focus check fails",
-    async () => {
-      throw new Error("The macOS typing command failed.");
-    },
-  ],
 ] as const) {
   test(`macOS focus loss between keys (${how}) sends no further key and reports the count`, async () => {
     const mac = fakeMac(async (check) => (check < 2 ? "Eaglesoft" : front()));
@@ -452,6 +450,82 @@ for (const [how, front] of [
     assert.equal(mac.keys.length, 2);
   });
 }
+
+// why: here Eaglesoft is in front for every separate focus check, but Notes is in front by the time a key goes, as when the user switches apps just after a check.
+test("macOS: Notes coming to the front right after a passed focus check gets no key", async () => {
+  const mac = fakeMac(async (_check, kind) =>
+    kind === "check" ? "Eaglesoft" : "Notes",
+  );
+  const injector = macInjectorFromRunner(mac.run, mac.instant);
+  assert.equal(await injector.focusCheck("Eaglesoft"), "match");
+  await assert.rejects(injector.type(THREE, 0, "Eaglesoft"), (error: Error) => {
+    assert.equal(
+      error.message,
+      "Paused: the dental software lost focus after 0 of 3 keys. Check the chart.",
+    );
+    return true;
+  });
+  assert.deepEqual(mac.sentTo, []);
+});
+
+test("macOS: Notes coming to the front between key 1 and key 2 gets no key", async () => {
+  const mac = fakeMac(async (_check, kind) =>
+    kind === "check" || mac.keys.length === 0 ? "Eaglesoft" : "Notes",
+  );
+  const injector = macInjectorFromRunner(mac.run, mac.instant);
+  await assert.rejects(injector.type(THREE, 0, "Eaglesoft"), (error: Error) => {
+    assert.equal(
+      error.message,
+      "Paused: the dental software lost focus after 1 of 3 keys. Check the chart.",
+    );
+    return true;
+  });
+  assert.deepEqual(mac.sentTo, ["Eaglesoft"]);
+});
+
+for (const blank of ["", "   "]) {
+  test(`macOS typing with a blank window name (${JSON.stringify(blank)}) sends nothing`, async () => {
+    const mac = fakeMac();
+    const injector = macInjectorFromRunner(mac.run, mac.instant);
+    await assert.rejects(injector.type(THREE, 0, blank), (error: Error) => {
+      assert.equal(
+        error.message,
+        "Paused: the dental software lost focus after 0 of 3 keys. Check the chart.",
+      );
+      return true;
+    });
+    assert.equal(mac.calls.length, 0);
+  });
+}
+
+test("an unexpected macOS key reply fails with a count only and does not count the key", async () => {
+  const replies = ["OK", "7 6 5"];
+  const injector = macInjectorFromRunner(
+    async () => replies.shift() ?? "OK",
+    (wake) => {
+      wake();
+      return () => {};
+    },
+  );
+  await assert.rejects(injector.type(THREE, 0, "Eaglesoft"), (error: Error) => {
+    assert.equal(
+      error.message,
+      "The macOS typing command failed after 1 of 3 keys.",
+    );
+    return true;
+  });
+});
+
+test("the window name reaches osascript as an argument, never as script text", async () => {
+  const mac = fakeMac();
+  const injector = macInjectorFromRunner(mac.run, mac.instant);
+  const name = 'Eagle" & (do shell script "x") & "soft';
+  await assert.rejects(injector.type(THREE, 0, name));
+  for (const call of mac.calls) {
+    assert.doesNotMatch(call.script, /do shell script/);
+    assert.deepEqual(call.args, [name]);
+  }
+});
 
 test("a Stop before one phrase does not stop the next phrase", async () => {
   const mac = fakeMac();
@@ -479,19 +553,27 @@ test("a failed macOS key reports a count only, never the script or keys", async 
   });
 });
 
-test("an osascript failure never repeats the script in its error", async () => {
-  let seen = "";
-  const failing = runOsascript(READING, (_file, args, done) => {
-    seen = args[1] ?? "";
-    done(new Error(`Command failed: osascript -e ${args[1]}`), "");
-  });
+test("an osascript failure never repeats the script or its arguments in its error", async () => {
+  let seen: string[] = [];
+  const failing = runOsascript(
+    READING,
+    ["Perio 7 6 5"],
+    (_file, args, done) => {
+      seen = args;
+      done(new Error(`Command failed: osascript ${args.join(" ")}`), "");
+    },
+  );
   await assert.rejects(failing, (error: Error) => {
     assert.equal(error.message, "The macOS typing command failed.");
     return true;
   });
-  assert.equal(seen, READING);
+  assert.deepEqual(seen, ["-e", READING, "--", "Perio 7 6 5"]);
   assert.equal(
-    await runOsascript("x", (_file, _args, done) => done(null, " Eaglesoft\n")),
+    await runOsascript("x", [], (_file, args, done) => {
+      seen = args;
+      done(null, " Eaglesoft\n");
+    }),
     "Eaglesoft",
   );
+  assert.deepEqual(seen, ["-e", "x"]);
 });

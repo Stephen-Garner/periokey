@@ -86,3 +86,25 @@ Fix R2.1 below on a fresh builder branch (`build/002-engine-runtime-fix2`, start
      - Calling `type()` with an empty or blank `windowMatch` throws `Paused: the dental software lost focus after 0 of 3 keys. Check the chart.` and calls `run` zero times.
      - An unexpected reply (neither `"OK"` nor `"LOST_FOCUS"`) throws a safe count-only error without incrementing `sent`.
      - `runOsascript` passes `args` after `"--"` and never echoes script or args on error.
+
+## 2026-12-04 builder: task 1 fix round 2 (R2.1)
+
+Done:
+- R2.1: `src/injector.ts` adds `macKeyScript(key)`: one `on run argv` script that, inside one `tell application "System Events"` block, reads the front app, returns `LOST_FOCUS` if it is blank or does not contain the window name, else sends the key and returns `OK`. `runOsascript(script, args, exec)` passes `args` after `"--"`. `macInjectorFromRunner.type()` refuses a blank window name before any `run`, runs one key script per key with `[windowMatch]`, counts a key only on `OK`, then checks Stop, then throws the lost-focus note on `LOST_FOCUS` and a count-only failure on any other reply. No separate focus check runs inside `type()`.
+- Tests (`src/injector.test.ts`): the fake runner now sends a key to whatever app is in front when the script runs, and holds it back only if that same script checks the front app. New: Notes in front after a passed `focusCheck` (0 of 3, no key to Notes); Notes in front after key 1 (1 of 3, only Eaglesoft got a key); blank and spaces-only window name (0 of 3, zero `run` calls); unexpected reply (count-only, key not counted); a window name holding AppleScript is never in the script, only in args; exact `macKeyScript` text; `runOsascript` args after `"--"`, none on an empty list, and no script or args in its error.
+- CORE-9, each removed then restored: old two-script typing (7 tests fail, including both Notes tests); blank-name guard (2 fail); `"--"` (1 fails); the `OK` reply check (5 fail); the front-app line in the key script (6 fail).
+- Real osascript on this Mac: `macKeyScript` compiles and returns `LOST_FOCUS` for a non-matching name, and a name of `-e` is read as argv, not a flag. No key was sent to a matching app.
+- Weakenings: `src/injector.test.ts` reason lists `macKeyScript` (278 chars).
+- Findings: R2.1 answered in `docs/findings/build-002-engine-runtime.md`.
+
+What the runs showed:
+- `node --test src/engine.test.ts src/injector.test.ts`: 77 pass, 0 fail.
+- `node scripts/merge-pr.mjs --check --fast`: all 11 checks pass, test skipped (runs at merge), weakenings pass, risk high.
+- `docs/verify.md` practice recipe on port 4332 over the page WebSocket: "three two bleeding" sent 3 2 B, "twelve" 1 2, "back" ⌫; server log had no error; stopped with `kill <PID>`.
+
+Not done: the full non-fast `merge-pr.mjs --check` (slot-bound test run); real macOS typing into a live matching app (no dental software for agents).
+
+Handoff:
+- Files: `src/injector.ts`, `src/injector.test.ts`, `docs/weakenings/build-002-engine-runtime.md`, `docs/findings/build-002-engine-runtime.md`, the plan's Decision log, this note.
+- Traps: on macOS, Live mode with the generic profile (empty `window_match`) and no target window set now pauses with "lost focus after 0 of N keys" on every phrase, because the engine's `focusCheck("")` still says "match" but `type()` refuses a blank name. Safe, but the message is misleading; a later slice could block Live with no target window up front. Two old macOS tests were removed with their reason in the Decision log.
+- Left: round 3 dual blind review (`Task: 002-1`).
