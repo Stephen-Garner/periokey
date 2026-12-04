@@ -579,6 +579,59 @@ test("withReconnect passes errors before the first ready, and errors after ready
   }
 });
 
+test("withReconnect stops at once with the service's own message when it refuses during a reconnect", () => {
+  const fake = fakeProvider();
+  const timers = manualTimers();
+  const { events, handlers } = recorder();
+  withReconnect(fake.provider, {
+    delays: [1, 1, 1],
+    onReconnecting: (attempt, max) =>
+      events.push(`reconnecting ${attempt}/${max}`),
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
+  }).start(handlers);
+  fake.sockets[0]?.handlers.onReady();
+  fake.sockets[0]?.handlers.onDisconnect?.();
+  timers.fire();
+  fake.sockets[1]?.handlers.onError("OpenAI transcription error.", true);
+  assert.deepEqual(events, [
+    "ready",
+    "reconnecting 1/3",
+    "error OpenAI transcription error.",
+  ]);
+  assert.equal(
+    timers.pending.filter((t) => !t.cleared).length,
+    0,
+    "no retry is waiting",
+  );
+  assert.equal(fake.sockets.length, 2);
+  assert.ok(fake.sockets.every((s) => s.closed));
+});
+
+test("a service refusal reports itself as fatal, so withReconnect does not retry it", async () => {
+  await withServer(async (url, server, seen) => {
+    const fatal: (boolean | undefined)[] = [];
+    const session = openAiProvider("oa", "gpt-4o-transcribe", url).start({
+      ...handlersFor(seen),
+      onError: (message, isFatal) => {
+        seen.errors.push(message);
+        fatal.push(isFatal);
+      },
+    });
+    try {
+      await until(() => seen.ready === 1);
+      for (const client of server.clients)
+        client.send(
+          JSON.stringify({ type: "error", error: { message: "bad" } }),
+        );
+      await until(() => seen.errors.length > 0);
+      assert.deepEqual(fatal, [true]);
+    } finally {
+      session.close();
+    }
+  });
+});
+
 test("closing during a reconnect wait cancels the retry and opens nothing", () => {
   const fake = fakeProvider();
   const timers = manualTimers();

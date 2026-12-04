@@ -97,12 +97,13 @@ public static class PkWin {
     if (h == IntPtr.Zero || Title(h).Length == 0) return "EMPTY";
     return TargetMatches(h, needle, programMatch) ? "MATCH" : "MISMATCH";
   }
-  // The hotkey counts as down only while its key and every required modifier (Ctrl 1, Alt 2, Shift 4) are down.
+  // The hotkey counts as down only while its key is down and the held modifiers (Ctrl 1, Alt 2, Shift 4)
+  // match exactly, so Ctrl+Shift+A never fires Ctrl+A and Ctrl+F9 never fires F9.
   public static bool HotkeyDown(bool keyDown, int mods, bool ctrl, bool alt, bool shift) {
     if (!keyDown) return false;
-    if ((mods & 1) != 0 && !ctrl) return false;
-    if ((mods & 2) != 0 && !alt) return false;
-    if ((mods & 4) != 0 && !shift) return false;
+    if (((mods & 1) != 0) != ctrl) return false;
+    if (((mods & 2) != 0) != alt) return false;
+    if (((mods & 4) != 0) != shift) return false;
     return true;
   }
   static bool Held(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
@@ -150,6 +151,10 @@ if ($SelfTest) {
   Expect "hotkey ctrl+shift held" ([PkWin]::HotkeyDown($true, 5, $true, $false, $true)) $true
   Expect "hotkey ctrl+shift missing shift" ([PkWin]::HotkeyDown($true, 5, $true, $false, $false)) $false
   Expect "hotkey alt missing" ([PkWin]::HotkeyDown($true, 2, $true, $false, $true)) $false
+  Expect "hotkey alt exact" ([PkWin]::HotkeyDown($true, 2, $false, $true, $false)) $true
+  Expect "hotkey ctrl plus extra shift" ([PkWin]::HotkeyDown($true, 1, $true, $false, $true)) $false
+  Expect "hotkey plain plus extra ctrl" ([PkWin]::HotkeyDown($true, 0, $true, $false, $false)) $false
+  Expect "hotkey plain plus extra alt" ([PkWin]::HotkeyDown($true, 0, $false, $true, $false)) $false
   foreach ($case in $cases) {
     $script:title = "Chart - Perio Exam"
     $script:path = $case.path

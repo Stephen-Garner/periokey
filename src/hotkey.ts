@@ -5,6 +5,10 @@ export type HotkeyMode = "toggle" | "hold";
 const MODS = ["Ctrl", "Alt", "Shift"] as const;
 type Mod = (typeof MODS)[number];
 
+// why: a plain lookup also finds Object.prototype names like "constructor", which would pass as a modifier or key.
+const own = <T>(table: Record<string, T>, key: string): T | undefined =>
+  Object.hasOwn(table, key) ? table[key] : undefined;
+
 const MOD_ALIASES: Record<string, Mod> = {
   ctrl: "Ctrl",
   control: "Ctrl",
@@ -50,7 +54,8 @@ function parseKey(token: string): string | null {
   const lower = token.toLowerCase().replace(/\s+/g, "");
   const f = /^f([1-9]|1[0-9]|2[0-4])$/.exec(lower);
   if (f) return `F${f[1]}`;
-  if (NAMED[lower]) return NAMED[lower];
+  const named = own(NAMED, lower);
+  if (named) return named;
   if (lower === "space" || token === " ") return "Space";
   if (/^[a-z0-9]$/.test(lower)) return lower.toUpperCase();
   return null;
@@ -69,7 +74,7 @@ function parse(raw: string): Parsed | null {
   const mods = new Set<Mod>();
   let key: string | null = null;
   for (const token of tokens) {
-    const mod = MOD_ALIASES[token.toLowerCase()];
+    const mod = own(MOD_ALIASES, token.toLowerCase());
     if (mod) {
       if (key !== null) return null;
       mods.add(mod);
@@ -117,7 +122,7 @@ export function hotkeyToWinSpec(hotkey: string): WinHotkey | null {
     ? 0x6f + Number(f[1])
     : /^[A-Z0-9]$/.test(parsed.key)
       ? parsed.key.charCodeAt(0)
-      : WIN_VK[parsed.key];
+      : own(WIN_VK, parsed.key);
   if (vk === undefined) return null;
   const mods = parsed.mods.reduce((bits, m) => bits | WIN_MOD_BITS[m], 0);
   return { vk, mods };
@@ -150,7 +155,8 @@ function eventKey(event: KeyEventLike): string | null {
   if (letter) return letter[1];
   const digit = /^Digit([0-9])$/.exec(code);
   if (digit) return digit[1];
-  if (CODE_NAMES[code]) return CODE_NAMES[code];
+  const named = own(CODE_NAMES, code);
+  if (named) return named;
   return parseKey(event.key === " " ? "Space" : event.key);
 }
 

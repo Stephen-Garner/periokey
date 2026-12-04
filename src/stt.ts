@@ -36,7 +36,8 @@ const PREFIX_PADDING_MS = 300;
 export type SttHandlers = {
   onReady(): void;
   onPhrase(text: string, timing?: PhraseTiming): void;
-  onError(message: string): void;
+  // why: fatal is true when the service itself refused (bad key, model, or request), so a retry would only repeat it.
+  onError(message: string, fatal?: boolean): void;
   // why: set only by withReconnect; a drop after the socket was ready can be retried, while a key or protocol error cannot.
   onDisconnect?(): void;
 };
@@ -135,7 +136,7 @@ function createLossReporter(handlers: SttHandlers): {
     fail(message) {
       if (reported) return;
       reported = true;
-      handlers.onError(message);
+      handlers.onError(message, true);
     },
   };
 }
@@ -488,10 +489,10 @@ export function withReconnect(
           onPhrase(text, timing) {
             if (live()) handlers.onPhrase(text, timing);
           },
-          onError(message) {
+          onError(message, fatal) {
             if (!live()) return;
-            // why: while reconnecting, a socket that fails before it is ready is one more failed try, not a reason to quit.
-            if (reconnecting && !ready) retry();
+            // why: while reconnecting, a socket that cannot connect is one more failed try; a refusal from the service ends it now.
+            if (reconnecting && !ready && !fatal) retry();
             else finish(message);
           },
           onDisconnect() {

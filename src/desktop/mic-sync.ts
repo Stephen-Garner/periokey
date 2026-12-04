@@ -13,6 +13,9 @@ export const MIC_UNPLUGGED_NOTE =
   "Microphone unplugged. Switching to another mic…";
 export const MIC_BACK_NOTE = "Saved microphone is back. Switching to it…";
 
+// why: Chromium and WebView2 list "default" and "communications" as stand-ins; no open track ever has those ids.
+const VIRTUAL_IDS = new Set(["default", "communications"]);
+
 // why: Start, Stop, Start while the mic opens must end with it on, so each open rechecks.
 export function createMicSync(deps: {
   wanted(): boolean;
@@ -27,20 +30,25 @@ export function createMicSync(deps: {
   let failed = false;
   // why: a status note was shown for a swap, so the next open clears it.
   let swapping = false;
+  // why: a device change that comes while a mic is still opening is checked again once that mic is open.
+  let pendingChange: { availableIds: string[]; preferredId: string } | null =
+    null;
 
+  // why: Stop, a released pedal, or lost focus during a swap must not leave the swap note on the pill.
   function stop(): void {
     token += 1;
     mic?.close();
     mic = null;
+    pendingChange = null;
+    if (swapping) {
+      swapping = false;
+      deps.onStatus?.("");
+    }
   }
 
   function blocked(): void {
     stop();
     failed = true;
-    if (swapping) {
-      swapping = false;
-      deps.onStatus?.("");
-    }
     deps.onBlocked();
   }
 
@@ -70,6 +78,10 @@ export function createMicSync(deps: {
             swapping = false;
             deps.onStatus?.("");
           }
+          const change = pendingChange;
+          pendingChange = null;
+          if (change)
+            handleDeviceChange(change.availableIds, change.preferredId);
         },
         () => {
           if (mine === token) blocked();
@@ -99,13 +111,18 @@ export function createMicSync(deps: {
     availableIds: string[],
     preferredId: string,
   ): void {
-    if (!mic || !deps.wanted()) return;
+    if (!deps.wanted()) return;
+    if (!mic) {
+      if (opening) pendingChange = { availableIds, preferredId };
+      return;
+    }
     const current = mic.deviceId;
     if (current && !availableIds.includes(current))
       return reopen(MIC_UNPLUGGED_NOTE);
     // why: the saved USB mic came back while a fallback mic was in use.
     if (
       preferredId &&
+      !VIRTUAL_IDS.has(preferredId) &&
       current &&
       current !== preferredId &&
       availableIds.includes(preferredId)

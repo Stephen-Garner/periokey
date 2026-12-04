@@ -167,3 +167,17 @@ test("a browser key press matches the hotkey only with the exact modifiers", () 
     false,
   );
 });
+
+test("Object.prototype names like constructor or __proto__ are never a modifier or key", () => {
+  assert.equal(hotkeyToWinSpec("constructor+A"), null);
+  assert.equal(normalizeHotkey("constructor+Space"), null);
+  assert.equal(normalizeHotkey("__proto__+1"), null);
+  assert.equal(normalizeHotkey("Ctrl+constructor"), null);
+  assert.equal(normalizeHotkey("Ctrl+toString"), null);
+  assert.equal(formatTauriShortcut("hasOwnProperty+F9"), null);
+  // why: a strange code must not hide the real key behind a prototype entry.
+  assert.equal(
+    captureHotkeyFromEvent(press({ key: "F9", code: "constructor" })),
+    "F9",
+  );
+});
