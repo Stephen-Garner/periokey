@@ -1,17 +1,18 @@
 ---
 id: 3
-status: in_review
+status: done
 depends_on: [2]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
-tests: [src/engine.test.ts, src/config.test.ts, src/keymap.test.ts]
-code: [src/engine.ts, src/config.ts, src/keymap.ts, src/focus.ts]
+tests: [src/engine.test.ts, src/config.test.ts, src/keymap.test.ts, src/desktop/host.test.ts, src/desktop/mic-sync.test.ts, src/desktop/reload.test.ts, src/desktop/save-form.test.ts, src/desktop/settings-state.test.ts]
+code: [src/engine.ts, src/config.ts, src/keymap.ts, src/focus.ts, src-tauri/src/lib.rs, src-tauri/src/keys.rs, src-tauri/src/secrets.rs, src/desktop/host.ts, src/desktop/mic-sync.ts, src/desktop/reload.ts, src/desktop/save-form.ts, src/desktop/settings-state.ts, src/desktop/pill.ts, src/desktop/settings.ts, desktop/pill.html, desktop/settings.html, desktop/style.css]
 log: docs/plans/logs/003-tauri-desktop.md
 invariants: [INV-3, INV-4, INV-5, INV-6]
 risk: high
 undo: revert the Task 1 and Task 2 merge commits
 owns: [src-tauri/, src/desktop/, src/engine.ts, desktop/, assets/, package.json, pnpm-workspace.yaml, eslint.config.mjs, tsconfig.json, .gitignore]
 proof: cargo test in src-tauri/, pnpm test (including src/desktop/*.test.ts), pnpm run build:desktop, node scripts/merge-pr.mjs --check, and docs/verify.md practice smoke test
+matched_plan: no, also added engine hello reply for Settings startup, desktopInjectorFor macOS gate, and settings-state write lock
 ---
 
 # 003: Tauri v2 desktop app shell
@@ -24,9 +25,9 @@ Package PerioKey as a Tauri v2 desktop app with a no-focus floating pill, Settin
 
 - [x] `src-tauri/` holds the Tauri v2 crate (`Cargo.toml`, `Cargo.lock`, `build.rs`, `tauri.conf.json`, `capabilities/default.json`, `icons/`, `src/main.rs`, `src/lib.rs`, `src/keys.rs`, `src/secrets.rs`) and `assets/periokey-logo.svg`, with `cargo test`, `cargo fmt --check`, and `cargo check` all passing cleanly on macOS.
 - [x] R4.1 is fixed in `src-tauri/src/lib.rs`: `read_existing` distinguishes a missing `settings.json` (`NotFound` -> `Ok(None)`, first launch returns `Ok("")`) from an existing zero-byte or whitespace-only `settings.json` (`Ok(Some(...))` -> fails `load_settings_at` without overwriting or quoting file contents), pinned by Rust unit tests for both missing and existing empty/whitespace files.
-- [ ] `src/desktop/` (`host.ts`, `mic-sync.ts`, `save-form.ts`, `pill.ts`, `settings.ts`, and their `*.test.ts` suites) and `desktop/` (`pill.html`, `settings.html`, `style.css`) implement the no-focus pill, Settings window (API keys saved in OS credential store, never written to `settings.json` and never readable by the Settings window), and Practice chart window wired to `src/engine.ts`.
-- [ ] R4.2 is fixed with a regression unit test covering the `reloadSeq` overlapping-read guard used by `src/desktop/pill.ts`, proving a slow earlier settings/keys reload finishing after a newer reload is dropped and never overwrites newer state.
-- [ ] `pnpm run build:desktop` bundles `src/desktop/pill.ts` and `src/desktop/settings.ts` cleanly into `desktop/js/` (gitignored), `pnpm test` passes all unit tests, and `node scripts/merge-pr.mjs --check` passes with zero errors.
+- [x] `src/desktop/` (`host.ts`, `mic-sync.ts`, `save-form.ts`, `pill.ts`, `settings.ts`, and their `*.test.ts` suites) and `desktop/` (`pill.html`, `settings.html`, `style.css`) implement the no-focus pill, Settings window (API keys saved in OS credential store, never written to `settings.json` and never readable by the Settings window), and Practice chart window wired to `src/engine.ts`.
+- [x] R4.2 is fixed with a regression unit test covering the `reloadSeq` overlapping-read guard used by `src/desktop/pill.ts`, proving a slow earlier settings/keys reload finishing after a newer reload is dropped and never overwrites newer state.
+- [x] `pnpm run build:desktop` bundles `src/desktop/pill.ts` and `src/desktop/settings.ts` cleanly into `desktop/js/` (gitignored), `pnpm test` passes all unit tests, and `node scripts/merge-pr.mjs --check` passes with zero errors.
 
 ## Not in this slice
 
@@ -44,19 +45,16 @@ Reference code for this slice lives on `origin/build/000-tauri-desktop` (previou
 
 ## Decision log
 
-- Split the Tauri v2 desktop app from parked Slice 000 (`origin/build/000-tauri-desktop`) into two focused tasks (Task 1: Rust backend + R4.1; Task 2: Desktop TypeScript/HTML/CSS UI + build tooling + R4.2) so each PR is small, cohesive, and converges cleanly within `maxTaskReviewRounds` (4) with unique `Task: 003-1` and `Task: 003-2` review IDs.
-- Task 1 (builder): `tauri.conf.json` points `frontendDist` at `../desktop`, and `tauri::generate_context!` refuses to compile when that folder is missing. Task 2 adds the real `desktop/` files, so Task 1 adds an empty `desktop/.gitkeep` so `cargo check` and `cargo test` pass on this branch alone. Task 2 may delete it once real files land.
-- Task 1 (builder): R4.1: an existing zero-byte or blank `settings.json` fails `load_settings_at` with a fixed message ("the saved settings file is empty or damaged") and leaves the file as it is. `save_settings_at` still overwrites a blank existing file (it holds no keys to move), and `clear_api_keys_at` treats a missing or blank file as nothing to strip.
-- Task 1 fix round 1 (builder): R1.1: `save_settings_at` refuses to write over an existing nonblank `settings.json` that is not valid JSON, returning the fixed "settings are not valid JSON" error. A blank existing file is still replaced. N1.1: when `set_hotkey` cannot restore the old hotkey, it forgets it (`None`) so the next request for it registers again.
-- Task 1 fix round 2 (builder): R2.1: the hotkey state change moved out of `set_hotkey` into `change_hotkey(current, hotkey, unregister_all, register)`, which takes two closures instead of a trait (the simplest shape that lets a test fake the OS shortcut service). `set_hotkey` only locks the state and passes the real `global_shortcut()` calls in.
-- Task 2 (builder): R4.2: the overlapping-reload guard moved out of `pill.ts` into `src/desktop/reload.ts` as `createReloadRunner(read, apply)`. Each call numbers itself; after its read finishes, only the newest call runs `apply`. `pill.ts` passes the settings and keys read as `read` and the reconfigure, config block, and hotkey steps as `apply`, so a dropped read never reconfigures. Tests use deferred promises, no fixed waits.
-- Task 2 (builder): `src/engine.ts` also answers `{ type: "hello" }` with the current state. The Settings window sends it when it opens; without it, that window shows nothing until the next state change. Tested in `src/engine.test.ts`.
-- Task 2 (builder): deleted `desktop/.gitkeep` now that real `desktop/` files land. No weakening reason was owed (`node scripts/test-changes.mjs` printed none), so no `docs/weakenings/build-003-tauri-desktop-2.md` file was added. The two ported `setTimeout(20)` waits in `host.test.ts` come unchanged from the reviewed reference; new tests add none.
-- Task 2 fix round 1 (builder): R1.1: `desktopInjectorFor(platform)` matches `/^win|windows/i`, not `/win/i`, because Node and Tauri report macOS as `"darwin"`, which holds "win". On a non-Windows platform it returns `() => null`, so the engine's existing "Live mode needs Windows" refusal runs before any speech connection.
-- Task 2 fix round 1 (builder): R1.2: after a failed first read, Save that finds storage readable again does not write the form; it refills the form from the fresh file and asks the user to check and press Save again, because the form's mic and provider fields were filled from blank defaults and would overwrite the saved ones. A mode switch writes only `PERIOKEY_MODE` on top of the fresh file. The engine still gets the mode message even when the write is refused (the write, not the switch, was the bug).
-- Task 2 fix round 1 (builder): R1.3: the partial-key note names the saved and failed key names and does not save `settings.json` (the loop stops at the failed key, as before).
-- Task 2 fix round 2 (builder): R2.1: `settings-state.ts` gained `busy()` and `exclusive(work)`. `exclusive` runs one write at a time and answers `SETTINGS_BUSY` (writing nothing) while another runs. In `settings.ts`, Save and the mode switch both run inside it, and the form refill after a recovered read happens inside the same lock, so the lock ends only once the form shows the saved values. Save and both mode buttons are disabled for that time. A mode click while busy shows the busy note and does not message the engine. N2.2: `fillForm(true)` ignores the engine's `view.profile` so a reload shows the saved profile.
-- Task 2 fix round 1 (builder): N1.4: Settings lists mics again on `visibilitychange` or window `focus` only while mic names are still hidden, so a later focus does not reset an unsaved mic choice.
+- Split the Tauri v2 desktop app from parked Slice 000 (`origin/build/000-tauri-desktop`) into Task 1 (Rust backend + R4.1, `Task: 003-1`) and Task 2 (Desktop UI + build tooling + R4.2, `Task: 003-2`).
+- Task 1: added temporary `desktop/.gitkeep` so `tauri::generate_context!` compiles before Task 2; deleted in Task 2.
+- Task 1 (R4.1): `read_existing` distinguishes missing (`Ok(None)`) from existing blank/damaged `settings.json` (fails load without quoting or overwriting); `save_settings_at` refuses damaged nonblank JSON (R1.1) and replaces blank files; `clear_api_keys_at` treats missing/blank as nothing to strip.
+- Task 1 (N1.1/R2.1): extracted pure `change_hotkey(current, hotkey, unregister_all, register)` so hotkey rollback clears `current` to `None` when restore fails, covered by unit tests.
+- Task 2 (R4.2): extracted `createReloadRunner(read, apply)` in `src/desktop/reload.ts` with deferred-promise tests.
+- Task 2: `src/engine.ts` answers `{ type: "hello" }` with current state for Settings startup (tested in `src/engine.test.ts`).
+- Task 2 (R1.1): `desktopInjectorFor(platform)` matches `/^win|windows/i` (refusing `"darwin"`), so macOS Live mode pauses before opening any speech connection.
+- Task 2 (R1.2/R2.1/N2.2): `src/desktop/settings-state.ts` keeps unread state across failed reads, serializes Save and mode switches via `exclusive()`, refills the form with `fillForm(true)` before releasing the lock, and disables buttons while busy.
+- Task 2 (R1.3): partial two-key save refreshes key status, emits `settings-changed`, clears only succeeded inputs, keeps failed input for retry, and skips `settings.json` write.
+- Task 2 (N1.4/N2.1): Settings defers `getUserMedia` while `document.hidden` and resets `micsHidden` synchronously on reveal/focus to prevent duplicate prompts.
 
 ## Review
 
@@ -64,3 +62,9 @@ Task 1 (`003-1`, PR #26):
 Round 1 (2026-12-04): reviewed 2732696, changes needed, 1 important (Astra receipt 003-1-21d99172.json) and 0 important, 1 nit (Neon High).
 Round 2 (2026-12-04): reviewed 3a0e495 / 4381b55, changes needed, 1 important (Astra receipt 003-1-43a54d09.json); Neon High approve (0/0).
 Round 3 (2026-12-04): reviewed 9503b34, approve, 0 findings (Astra receipt 003-1-d3a268f9.json + Neon High, LEVEL standard). Merged PR #26 at a732c73.
+
+Task 2 (`003-2`, PR #29):
+Round 1 (2026-12-04): reviewed 164c4dc, changes needed, 4 important (Astra receipt 003-2-62608339.json) and 0 important, 4 nit (Neon High).
+Round 2 (2026-12-04): reviewed dd3dc5b, changes needed, 1 important (Astra receipt 003-2-f5abae29.json) and 0 important, 2 nit (Neon High).
+Round 3 (2026-12-04): reviewed a13f749, approve, 0 findings (Astra receipt 003-2-48deb173.json + Neon High, LEVEL standard). Merged PR #29 at cb4233d.
+Review: approved by codex/gpt-6.2-astra on 2026-12-04

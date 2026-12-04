@@ -2,7 +2,7 @@
 
 How the code fits together. The head agent updates it when a slice adds or changes a part. Builders read it before writing code.
 
-PerioKey is one small Node program plus one web page. The program runs on the hygienist's PC and serves the page at `http://localhost:4317`. Only that PC can reach it.
+PerioKey runs either as a Tauri v2 desktop app (no-focus floating pill + Settings/Practice window, OS credential store, Windows `SendInput`) or as a local Node server plus browser page at `http://localhost:4317` (reachable only on that PC). Both hosts share `src/engine.ts`.
 
 ## The parts
 
@@ -17,6 +17,8 @@ PerioKey is one small Node program plus one web page. The program runs on the hy
 | Settings | `src/config.ts` | Reads `.env`: which key, provider (strict, no silent fallback), profile, mode, hotkey | Nothing |
 | Server | `src/server.ts` | Wires `createEngine` to the local HTTP server (`127.0.0.1`), origin-checked `/ws` WebSocket, and OS injector | Engine, Page over local WebSocket |
 | Page | `public/` | Status, controls, last entries, practice chart, mic capture, sounds | Server |
+| Desktop backend | `src-tauri/src/` (`lib.rs`, `keys.rs`, `secrets.rs`) | Tauri v2 Rust backend: no-focus pill and Settings windows, OS credential store (`read_api_keys` locked to the pill window, `settings.json` stripped of keys), global hotkey registration, and Windows `SendInput` typing with PHI-free focus and executable checks | Windows OS APIs, OS credential store, Desktop UI via Tauri IPC |
+| Desktop UI | `src/desktop/`, `desktop/` (`pill.html`, `settings.html`, `style.css`) | Bundles via `pnpm run build:desktop` into gitignored `desktop/js/`; runs `createEngine` in the no-focus pill window (refusing Live mode on macOS until Slice 009), manages mic capture, serialized settings recovery/saves, partial-key save resilience, and Practice charting in Settings | Engine, Desktop backend via Tauri IPC |
 
 ## How a spoken phrase flows
 
@@ -39,7 +41,7 @@ In practice mode nothing is typed into other apps; the page shows the keys and f
 ## Where data lives
 
 - Audio and transcripts: in memory only, never written to disk or logged. Private health data.
-- API keys: `.env` on the PC, never in git, never sent to the page.
+- API keys: `.env` (local server) or the OS credential store (Windows Credential Manager / macOS Keychain in the desktop app), never in `settings.json`, never in git, and never sent to the web page or desktop Settings window.
 - Profiles: `profiles/*.json`, in git.
 
 ## Rules the code must follow
