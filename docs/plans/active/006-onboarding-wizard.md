@@ -73,4 +73,5 @@ Add a PHI-free foreground window/program and Windows admin-elevation (UIPI) dete
 
 ## Review
 
-- Pending Task 1 (`006-1`) and Task 2 (`006-2`).
+Task 1 (`006-1`, PR #63):
+Round 1 (2026-12-04): reviewed 64f231d, changes needed, 1 important (Astra receipt 006-1-2136bfe5.json) and 0 important, 1 nit (Neon High approve).
