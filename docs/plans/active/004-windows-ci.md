@@ -1,6 +1,6 @@
 ---
 id: 4
-status: in_review
+status: in_progress
 depends_on: [3]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -55,3 +55,6 @@ Verify the Windows Tauri desktop build and Rust unit tests automatically in GitH
 - Split Slice 004 into Task 1 (`build/004-version-installer`, built by Claude Opus 5.5 fast mode with parallel blind review from Codex Astra + Gemini 4 Neon High) and Task 2 (`lead/004-windows-ci` for `leadOnlyPaths` `.github/workflows/` and `scripts/kit.config.json`, blind-reviewed by Codex Astra with live `windows-latest` GitHub Actions verification).
 
 ## Review
+
+Task 1 (`004-1`, PR #35):
+Round 1 (2026-12-04): reviewed 6d5d631, changes needed, 3 important (Astra receipt 004-1-3fed1154.json) and 0 important, 2 nit (Neon High approve).
