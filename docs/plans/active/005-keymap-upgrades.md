@@ -69,6 +69,7 @@ Upgrade the keymap, focus, and OS typing layers for modifier combos, function ke
 - Task 1 builder: `README.md` is head-agent only (`scripts/check-plans.mjs` `leadOnlyPaths`), so the builder could not edit it. The full proposed README patch is in the plan log for the head agent to apply.
 - Task 1 R1 builder: any control character anywhere in `program_match` (even alone, like `"\n"`) is refused with the existing "file names, not paths" message; a blank or spaces-only value stays valid as "not set".
 - Task 2 builder: Live checks a missing key ("not set") before unchecked keys. `named_vk` uses numeric codes, matched to `windows-sys` by a Windows test. Changing `ten_to_fifteen_keys` unchecks `ten_to_fifteen`; `saveForm` keeps `verified` for untouched values and `ten_to_fifteen_keys`. Details: plan log.
+- Task 2 R1: see plan log.
 
 ## Review
 

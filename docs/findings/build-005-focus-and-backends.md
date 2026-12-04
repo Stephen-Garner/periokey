@@ -1,0 +1,5 @@
+- R1.1 Important: fixed: Live needs program_match on both hosts; injector sends it base64 on F and K; win-helper.ps1 checks program file name and title before typing and before every key. Tests cover refusal, commands, and mismatch pause.
+- R1.2 Important: fixed: profilesWith treats a bleeding_steps_back_first change as a bleeding change, so verified.bleeding resets unless the edit sets it; test shows Live then reports bleeding unchecked.
+- R1.3 Important: fixed: saveForm keeps saved profile values and checks for fields the Settings page has no input for; test with the 8 real page fields keeps after_each_depth, stepping back, its check, and the keys.
+- R1.4 Important: fixed: a verified value that is null, an array, or text reads as no checks, so Save repairs the file instead of crashing; tests cover all three.
+- R1.5 Nit: fixed: mergeVerified keeps any non-undefined edit check, so a non-boolean value reaches validateProfile and is refused; test covers a changed window_match with "yes".

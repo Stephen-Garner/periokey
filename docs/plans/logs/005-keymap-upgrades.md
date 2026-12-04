@@ -148,3 +148,22 @@ Handoff:
 - Trap: the Windows Rust build could not be checked on macOS (`ring` needs Windows C headers), so `win::virtual_key` and the Windows-only test are checked only by Windows CI. Types were reasoned: `named_vk` gives `u16`, flags map to `KEYBD_EVENT_FLAGS`.
 - Left: nothing in scope. `README.md` (head-only) could mention comma lists in `program_match` under Live mode; the Task 1 README text already covers it.
 - Code commit: 03d3643.
+
+## 2026-12-04 builder: Task 2 Round 1 review fixes (R1.1 to R1.5)
+
+- R1.1 done: `src/engine.ts` refuses Live without `program_match` on both hosts (default note names `program_match` when the host gives none). `src/injector.ts` sends the program as base64 on `F` and `K`. `src/win-helper.ps1` adds `ProgramMatches` (file name, comma list, empty means no match), `WindowMatches` refuses an empty title, and `TargetMatches` needs both, checked before typing and before every key. Tests: "server live: a program file name of ... refuses Start even with no host note" (3), "server live: the title matches but another program is in front, so Live pauses and types nothing", "server live: the checked program in front lets the same phrase through" (`src/engine.test.ts`); "the Windows helper gets the program file name on every focus check and typed phrase" plus the updated command tests (`src/injector.test.ts`).
+- R1.2 done: `valueOf` in `src/desktop/host.ts` treats `[bleeding, bleeding_steps_back_first]` as the bleeding value. Test: "stepping back before bleeding changes what bleeding types, so bleeding needs a new check" (also shows `unverifiedKeysForActions` names bleeding).
+- R1.3 done: `keptFromEdit` in `src/desktop/save-form.ts` keeps every saved value with no input on the form, and keeps those checks. Test: "Save from the real Settings page keeps saved values and checks it has no field for" (8 real page fields; key sequence 3, Tab, Left, B, Right).
+- R1.4 done: a `verified` that is not a plain object reads as no checks. Tests: "Save repairs a settings file whose saved checks are null / [] / "yes" instead of crashing".
+- R1.5 done: `mergeVerified` skips the reset for any own, non-undefined edit check. Test: "a check that is not true or false is refused even when the edit also changes that key".
+- CORE-9: each fix reverted on its own made its tests fail (engine refusal 3, focus command 2, bleeding 1, non-boolean 1, Save checks 1, Save values 1, malformed verified 3); restored, all pass.
+- Run: not run. No `docs/verify.md` section covers Live mode or the desktop Settings page, and the Windows helper runs only on Windows CI and on-site. Practice mode is unchanged.
+- Checks: listed in the commit and the report.
+
+Handoff:
+- Files: `src/engine.ts`, `src/injector.ts`, `src/win-helper.ps1` (program check), `src/desktop/host.ts` (bleeding check, non-boolean checks), `src/desktop/save-form.ts` (keep unshown values, malformed verified), their tests, `docs/findings/build-005-focus-and-backends.md`, `docs/weakenings/build-005-focus-and-backends.md`.
+- Trap: `win-helper.ps1` C# was not compiled here (macOS). It mirrors `src-tauri/src/keys.rs`; the first real check is Windows CI only if a test loads the helper, otherwise on-site.
+- Setup for the office: the Node host now also needs `program_match` in the profile for Live mode. README (head-only) could say so.
+- Left: nothing in scope. Built on local branch `build/005-focus-and-backends-fix1`, pushed to `origin/build/005-focus-and-backends`.
+
+Decisions (Task 2 R1 builder; the plan file is at its size cap, so they live here): the Node host's default note names `program_match`. The Windows helper reads the program with `QueryFullProcessImageNameW` and compares only the file name, never returning it. An F or K command with no program field reads as blank, so it never matches. `bleeding_steps_back_first` counts as part of `bleeding` for checks. Save keeps every saved profile value the Settings page has no input for; a malformed `verified` reads as no checks.
