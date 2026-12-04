@@ -1,17 +1,18 @@
 ---
 id: 5
-status: in_review
+status: done
 depends_on: [4]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
-tests: [src/keymap.test.ts, src/injector.test.ts, src/engine.test.ts, src/desktop/host.test.ts]
-code: [src/keymap.ts, src/focus.ts, src/injector.ts, src/engine.ts, src-tauri/src/keys.rs, src/desktop/host.ts, src/desktop/pill.ts, src/desktop/settings.ts, desktop/settings.html, profiles/eaglesoft.json, profiles/generic.json]
+tests: [src/keymap.test.ts, src/injector.test.ts, src/engine.test.ts, src/desktop/host.test.ts, src/desktop/save-form.test.ts]
+code: [src/keymap.ts, src/focus.ts, src/injector.ts, src/win-helper.ps1, src/engine.ts, src-tauri/src/keys.rs, src/desktop/host.ts, src/desktop/save-form.ts, src/desktop/pill.ts, src/desktop/settings.ts, desktop/settings.html, profiles/eaglesoft.json, profiles/generic.json]
 log: docs/plans/logs/005-keymap-upgrades.md
 invariants: [INV-1, INV-3, INV-4, INV-6]
 risk: high
 undo: revert the Task 1 and Task 2 merge commits
 owns: [src/keymap.ts, src/keymap.test.ts, profiles/eaglesoft.json, profiles/generic.json, src/focus.ts, src/injector.ts, src/engine.ts, src-tauri/src/keys.rs, src/desktop/, desktop/settings.html]
-proof: node --test src/keymap.test.ts src/injector.test.ts src/engine.test.ts src/desktop/host.test.ts, pnpm test, pnpm run build:desktop, cargo test in src-tauri/, and node scripts/merge-pr.mjs --check
+proof: node --test src/keymap.test.ts src/injector.test.ts src/engine.test.ts src/desktop/host.test.ts src/desktop/save-form.test.ts, pnpm test, pnpm run build:desktop, cargo test in src-tauri/, Windows CI win-helper.ps1 -SelfTest, and node scripts/merge-pr.mjs --check
+matched_plan: no, also enforced program_match on Node host/win-helper.ps1 (-SelfTest), added save-form hidden-field recovery, and filtered custom 10-to-15 in Settings
 ---
 
 # 005: Keymap engine upgrades for Eaglesoft and all dental software
@@ -24,9 +25,9 @@ Upgrade the keymap, focus, and OS typing layers for modifier combos, function ke
 
 - [x] `src/keymap.ts` supports modifier combos (`ctrl+...`, `alt+...`, `shift+...`, multi-modifier chords, literal `+` and `shift++`), `f1` to `f12` in `NAMED_KEYS`, expanded `TEN_TO_FIFTEEN_STYLES` (`plus_then_digit`, `shift_digit`, `alt_digit`, `custom` with `ten_to_fifteen_keys`), comma-separated `program_match` (`parseProgramMatch`), and per-key `verified` flags (`VERIFIABLE_KEYS`, `isKeyVerified`, `unverifiedKeysForActions`), tested in `src/keymap.test.ts` against real `profiles/*.json` files.
 - [x] `profiles/eaglesoft.json` and `profiles/generic.json` declare explicit `verified` flags (`eaglesoft.json` marks only `window_match: true` and keeps `program_match`, `ten_to_fifteen`, `after_each_depth`, `bleeding`, `undo`, `skip`, `prev_tooth` as `false`), and `README.md` documents the new key formats while keeping unchecked Eaglesoft keys marked unverified (`CL-1`).
-- [ ] `src/injector.ts` (`SENDKEYS_NAMED`, `MAC_KEY_CODES`) and `src-tauri/src/keys.rs` (`named_vk` + `SendInput`) support `f1` to `f12` and modifier combos, and `src-tauri/src/keys.rs` `program_is` matches comma-separated multi-executable `program_match` (`chrome.exe, msedge.exe`) by exact case-insensitive file name, with passing Node and Rust unit tests.
-- [ ] `src/engine.ts` enforces `unverifiedKeysForActions` in Live mode (all-or-nothing refusal with buzz and zero keys typed while Practice still fills the chart and single digits 1 to 9 with `after_each_depth: "none"` still type), and uses `parseProgramMatch` so blank or comma-only `program_match` blocks Live mode.
-- [ ] Focus, desktop warning, engine refusal, pill `noProgramNote`, and Settings key heading and `unverified` badges (`src/focus.ts`, `src/injector.ts`, `src/engine.ts`, `src/desktop/pill.ts`, `src/desktop/settings.ts`, `desktop/settings.html`, `src/desktop/host.ts`) are software-agnostic, merge/reset `verified` flags safely in `profilesWith`, and pass `pnpm test`, `pnpm run build:desktop`, `cargo test` in `src-tauri/`, and `node scripts/merge-pr.mjs --check`.
+- [x] `src/injector.ts` (`SENDKEYS_NAMED`, `MAC_KEY_CODES`) and `src-tauri/src/keys.rs` (`named_vk` + `SendInput`) support `f1` to `f12` and modifier combos, and `src-tauri/src/keys.rs` `program_is` matches comma-separated multi-executable `program_match` (`chrome.exe, msedge.exe`) by exact case-insensitive file name, with passing Node and Rust unit tests.
+- [x] `src/engine.ts` enforces `unverifiedKeysForActions` in Live mode (all-or-nothing refusal with buzz and zero keys typed while Practice still fills the chart and single digits 1 to 9 with `after_each_depth: "none"` still type), and uses `parseProgramMatch` so blank or comma-only `program_match` blocks Live mode.
+- [x] Focus, desktop warning, engine refusal, pill `noProgramNote`, and Settings key heading and `unverified` badges (`src/focus.ts`, `src/injector.ts`, `src/engine.ts`, `src/desktop/pill.ts`, `src/desktop/settings.ts`, `desktop/settings.html`, `src/desktop/host.ts`) are software-agnostic, merge/reset `verified` flags safely in `profilesWith`, and pass `pnpm test`, `pnpm run build:desktop`, `cargo test` in `src-tauri/`, and `node scripts/merge-pr.mjs --check`.
 
 ## Not in this slice
 
@@ -77,3 +78,5 @@ Round 1 (2026-12-04): reviewed 16869ad, changes needed, 3 important (Astra recei
 Round 2 (2026-12-04): reviewed 4272a2f, changes needed, 2 important (Astra receipt 005-2-00fd324a.json, SECURITY open) and 0 findings (Neon High approve).
 Round 3 (2026-12-04): reviewed 8efdd18, changes needed, 1 important (Astra receipt 005-2-d044125a.json + Neon High, same finding; R2.2 accepted).
 Round 4 (2026-12-04): reviewed 3b88f20, changes needed, 1 important (Astra receipt 005-2-9a64af65.json) and 0 findings (Neon High approve).
+Round 5 (2026-12-04, grace): reviewed 42d3843, approve, 0 findings (Astra receipt 005-2-c1eb765e.json + Neon High, LEVEL deep, SECURITY clear, 4 weakenings allowed, Windows CI green). Merged PR #50 at 66d0f61.
+Review: approved by codex/gpt-6.2-astra on 2026-12-04
