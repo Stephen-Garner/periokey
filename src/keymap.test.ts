@@ -60,7 +60,14 @@ test("Eaglesoft, generic, and the 9 other dental programs ship, and all pass val
 });
 
 test("profiles load in file-name order, so the list is the same on every computer", () => {
-  assert.deepEqual([...profiles.keys()], [...profiles.keys()].toSorted());
+  // why: macOS lists files already sorted, so feed an unsorted list to prove loadProfiles sorts.
+  const dir = fileURLToPath(new URL("../profiles", import.meta.url));
+  const loaded = loadProfiles(dir, () => [
+    "tab32.json",
+    "curve_hero.json",
+    "eaglesoft.json",
+  ]);
+  assert.deepEqual([...loaded.keys()], ["curve_hero", "eaglesoft", "tab32"]);
 });
 
 test("every new dental program profile starts unchecked, with no program name and no 10 to 15 keys", () => {
