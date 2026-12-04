@@ -1,6 +1,6 @@
 ---
 id: 6
-status: in_progress
+status: in_review
 depends_on: [5]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -35,18 +35,9 @@ Add a PHI-free foreground window/program and Windows admin-elevation (UIPI) dete
 
 ## Tasks
 
-1. **PHI-free foreground/UIPI detector in Rust and per-provider HIPAA BAA gate (`INV-7`) (`build/006-uipi-and-baa-gate`)**:
-   - `src-tauri/src/keys.rs`:
-     - Add `ElevationState` (`Standard`, `Elevated`, `AccessDenied`, `Unknown`, `snake_case`), `UipiStatus` (`Ok`, `Blocked`, `Unknown`, `snake_case`), and `ForegroundReport` (`camelCase`: `supported`, `has_window`, `program_name: Option<String>`, `title_matches`, `program_matches`, `self_elevated: Option<bool>`, `target_elevation`, `uipi_status`).
-     - Add cross-platform pure helpers with unit tests: `program_file_name(path)` (basename only after `\` or `/`, `None` on empty/trailing slash), `classify_uipi(self_elevated, target)` (`Some(false)` + `Elevated | AccessDenied` => `Blocked`; `Some(false)` + `Standard` or `Some(true)` + `Standard | Elevated` => `Ok`; else `Unknown`), and `build_foreground_report(...)` (clears `program_name`/matches and sets `Unknown` when `!supported` or `!has_window`).
-     - Windows (`mod win`): check current process elevation via `GetCurrentProcess` + `OpenProcessToken(..., TOKEN_QUERY)` + `GetTokenInformation(..., TokenElevation)` (always close handles); inspect foreground process via `GetWindowThreadProcessId` + `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW` + `OpenProcessToken`/`GetTokenInformation` (mapping `ERROR_ACCESS_DENIED` to `ElevationState::AccessDenied`, always closing handles); check `title_matches(front, &window_match.to_lowercase())`; never return or log raw window titles or full paths (`INV-3`). Add `#[cfg(target_os = "windows")]` test asserting `self_is_elevated().is_some()`.
-     - Add `pub fn test_send_keys(keys, delay_ms, window_match, program_match) -> String`: reject 0 keys or > 8 keys; on Windows run the same `SendInput` + per-key `GetForegroundWindow` + `matches` + `modifier_held()` loop without consulting the pill's `STOPPED_UP_TO`; on non-Windows return `"ERR live typing needs Windows"`. Add cross-platform bounds tests.
-   - `src-tauri/src/lib.rs`:
-     - Add Tauri commands `detect_foreground(window, window_match, program_match)` (allowed for `"settings"` and `"pill"` windows only via testable helper) and async `test_send_keys(window, keys, delay_ms, window_match, program_match)` (allowed for `"settings"` window only via testable helper, running on `spawn_blocking`). Register both in `generate_handler!`.
-   - `src/config.ts`, `src/engine.ts`, `src/desktop/pill.ts`, `.env.example`:
-     - Add `parseBaaAck(raw)` (comma-separated `"deepgram"` / `"openai"`, trimmed, lowercased, deduplicated; ignores unknown tokens like `"true"`/`"yes"`/`"all"`), `Config.baaAcknowledged`, `baaAcknowledgedFor(config)`, and `missingBaaNote(config)`.
-     - Add optional `noBaaNote?: string` to `EngineDeps`; in `startListening()` after `configBlock`, refuse Live mode before opening any speech session when `!baaAcknowledgedFor(config)`; expose `baaAcknowledged` in `broadcastState()`; pass desktop `noBaaNote` in `src/desktop/pill.ts`; document blank `PERIOKEY_BAA_ACK=` in `.env.example`.
-     - Add unit tests in `src/config.test.ts`, `src/engine.test.ts` (update existing Live tests expecting listening to start with `PERIOKEY_BAA_ACK: "openai"` + add weakening reason in `docs/weakenings/build-006-uipi-and-baa-gate.md`, plus add dedicated `INV-7` tests), `src/desktop/host.test.ts`, and Rust tests. Run `pnpm test`, `pnpm run build:desktop`, `cargo fmt --check`, `cargo test` in `src-tauri/`, and `node scripts/merge-pr.mjs --check --fast`. Stamp final commit `Verified: tests, checks`.
+1. **PHI-free foreground/UIPI detector in Rust and per-provider HIPAA BAA gate (`INV-7`) (`build/006-uipi-and-baa-gate`, merged PR #63 at `bc30ef3`)**:
+   - `src-tauri/src/keys.rs` and `src-tauri/src/lib.rs`: PHI-free `detect_foreground` (`settings`/`pill` only, basename `programName`, title/program match booleans, UIPI elevation status) and `test_send_keys` (`settings` only, 1 to 8 keys, `target_matches` + `modifier_held` loop), with cross-platform and Windows tests.
+   - `src/config.ts`, `src/engine.ts`, `src/desktop/pill.ts`, `.env.example`: per-provider `PERIOKEY_BAA_ACK` (`parseBaaAck`, `baaAcknowledgedFor`, `missingBaaNote`, `noBaaNote`) gating Live mode before STT connection (`INV-7`), with unit tests.
 
 2. **Onboarding wizard, 60-second interactive key tester, and BAA UI in Settings (`build/006-onboarding-wizard`)**:
    - Create `src/desktop/onboarding.ts`:
