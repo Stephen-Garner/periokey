@@ -4,6 +4,8 @@ export const SETTINGS_READ_ERROR =
   "Could not read the saved settings, so nothing is saved until they load. Try again.";
 export const SETTINGS_RELOADED =
   "Saved settings loaded again. Check them, then press Save.";
+export const SETTINGS_BUSY =
+  "Still saving the last change. Try again in a moment.";
 
 export type SettingsState = {
   current(): Settings;
@@ -11,6 +13,9 @@ export type SettingsState = {
   // why: blank defaults from a failed read must never be written over the real file; read again first.
   beforeWrite(): Promise<{ settings: Settings; reloaded: boolean } | null>;
   set(next: Settings): void;
+  busy(): boolean;
+  // why: a write in flight may still reload or change the settings; a second write now would use stale ones.
+  exclusive(work: () => Promise<string>): Promise<string>;
 };
 
 export async function createSettingsState(
@@ -18,6 +23,7 @@ export async function createSettingsState(
 ): Promise<SettingsState> {
   let settings = settingsFrom("");
   let unread = true;
+  let busy = false;
   const read = async (): Promise<boolean> => {
     try {
       settings = await load();
@@ -38,6 +44,16 @@ export async function createSettingsState(
     set(next) {
       settings = next;
       unread = false;
+    },
+    busy: () => busy,
+    async exclusive(work) {
+      if (busy) return SETTINGS_BUSY;
+      busy = true;
+      try {
+        return await work();
+      } finally {
+        busy = false;
+      }
     },
   };
 }

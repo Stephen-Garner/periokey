@@ -20,6 +20,7 @@ import {
   type SettingsForm,
 } from "./save-form.ts";
 import {
+  SETTINGS_BUSY,
   SETTINGS_READ_ERROR,
   SETTINGS_RELOADED,
   createSettingsState,
@@ -67,7 +68,8 @@ const form: SettingsForm = {
   keyFields,
 };
 
-function fillForm(): void {
+// why: after a reload the dropdown must show the saved profile, not the one from a stale read.
+function fillForm(savedProfile = false): void {
   const config = configOf(settings);
   // why: same rule as configOf, so the dropdown shows the service the pill will use.
   el<HTMLSelectElement>("provider").value =
@@ -79,7 +81,7 @@ function fillForm(): void {
   select.replaceChildren(
     ...[...profiles.values()].map((p) => new Option(p.label, p.name)),
   );
-  select.value = view?.profile ?? config.profile;
+  select.value = (savedProfile ? undefined : view?.profile) ?? config.profile;
   fillKeys(profiles.get(select.value));
 }
 
@@ -123,22 +125,38 @@ async function listMics(): Promise<void> {
 
 function reloaded(): void {
   settings = settingsState.current();
-  fillForm();
+  fillForm(true);
   el<HTMLSelectElement>("mic").value = settings.mic;
 }
 
-async function save(): Promise<void> {
+function saveControls(): HTMLButtonElement[] {
+  return [
+    el<HTMLButtonElement>("save"),
+    ...document.querySelectorAll<HTMLButtonElement>("[data-mode]"),
+  ];
+}
+
+// why: Save and the mode buttons stay off until a pending write ends and the form shows its result.
+async function oneWrite(work: () => Promise<string>): Promise<void> {
+  const note = await settingsState.exclusive(async () => {
+    for (const button of saveControls()) button.disabled = true;
+    try {
+      return await work();
+    } finally {
+      for (const button of saveControls()) button.disabled = false;
+    }
+  });
+  el("saved").textContent = note;
+}
+
+async function save(): Promise<string> {
   const base = await settingsState.beforeWrite();
-  if (!base) {
-    el("saved").textContent = SETTINGS_READ_ERROR;
-    return;
-  }
+  if (!base) return SETTINGS_READ_ERROR;
   if (base.reloaded) {
     reloaded();
-    el("saved").textContent = SETTINGS_RELOADED;
-    return;
+    return SETTINGS_RELOADED;
   }
-  el("saved").textContent = await saveForm({
+  return await saveForm({
     form,
     settings,
     keysSaved: (status) => {
@@ -260,16 +278,21 @@ for (const select of document.querySelectorAll<HTMLSelectElement>(
 
 for (const button of document.querySelectorAll<HTMLElement>("[data-mode]"))
   button.addEventListener("click", () => {
+    if (settingsState.busy()) {
+      el("saved").textContent = SETTINGS_BUSY;
+      return;
+    }
     const mode = button.dataset.mode ?? "practice";
     send({ type: "mode", mode });
-    const wasUnread = settingsState.unread();
-    void saveMode(settingsState, mode, (next) => saveSettings(next)).then(
-      (note) => {
-        if (wasUnread && !settingsState.unread()) reloaded();
-        settings = settingsState.current();
-        el("saved").textContent = note;
-      },
-    );
+    void oneWrite(async () => {
+      const wasUnread = settingsState.unread();
+      const note = await saveMode(settingsState, mode, (next) =>
+        saveSettings(next),
+      );
+      if (wasUnread && !settingsState.unread()) reloaded();
+      settings = settingsState.current();
+      return note;
+    });
   });
 el<HTMLSelectElement>("profile").addEventListener("change", (event) => {
   const name = (event.target as HTMLSelectElement).value;
@@ -277,7 +300,7 @@ el<HTMLSelectElement>("profile").addEventListener("change", (event) => {
   fillKeys(profilesSafe(settings.profileEdits).get(name));
 });
 el("save").addEventListener("click", () => {
-  void save();
+  void oneWrite(save);
 });
 el("clearKeys").addEventListener("click", () => {
   void clearKeys()
@@ -330,7 +353,10 @@ navigator.mediaDevices.addEventListener("devicechange", () => {
   void listMics();
 });
 const listMicsIfHidden = (): void => {
-  if (micsHidden && !document.hidden) void listMics();
+  if (!micsHidden || document.hidden) return;
+  // why: visibilitychange and focus can fire back to back; only the first starts a mic ask.
+  micsHidden = false;
+  void listMics();
 };
 document.addEventListener("visibilitychange", listMicsIfHidden);
 window.addEventListener("focus", listMicsIfHidden);
