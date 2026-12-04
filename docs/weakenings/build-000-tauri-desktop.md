@@ -4,3 +4,4 @@
 - src/keymap.test.ts: the only changed line moves the loadProfiles import to its new file, load-profiles.ts; every old assertion still runs and one new test was added.
 - src/stt.test.ts: the test server now also records the WebSocket subprotocol so a new test can check the browser sign-in path; no old assertion was changed.
 - tsconfig.json: it adds the DOM library and JSON imports that the new desktop browser code needs; no strictness setting was turned off.
+- src/config.test.ts: Astra R1.1 makes a chosen service with no key stay chosen (marked keyMissing, Start blocked) instead of falling back to the other service, so the old "STT_PROVIDER=openai with only a Deepgram key picks Deepgram" assertion was replaced by tests that assert the opposite; the both-keys case still runs.

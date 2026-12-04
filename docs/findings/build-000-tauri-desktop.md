@@ -11,3 +11,5 @@
 - R3.4 Important: fixed: a "stopped after 0" reply from a phrase queued before Stop is ignored, so a new Start stays listening; a late reply with keys sent still pauses with the count shown (engine.test.ts late stopped after 0 and stopped after 2 tests)
 - R4.1 Important: fixed: save and clear treat only a missing settings.json as empty; any other read error stops before writing, with an error that never quotes the file (lib.rs an unreadable settings file stops a save and is kept test)
 - R4.2 Important: fixed: clearing keys deletes them from the credential store and removes only those keys from settings.json, keeping the rest; it says done only when both work (lib.rs clearing removes its old copy and clearing fails when the old copy cannot be removed tests)
+- R1.1 Important: fixed: a chosen service with no key stays chosen and blocks Start with a note naming it; no fallback, no OpenAI filter, and the Settings dropdown uses the same rule (config, host, engine tests for both services)
+- R1.2 Nit: later: staged in docs/drafts/readme-prev-tooth.patch for the head agent to apply on lead/000-close.

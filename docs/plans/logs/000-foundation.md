@@ -179,3 +179,24 @@ Neon High verdict: approve on 672c649 (0 important, 4 nit, level deep, security 
 - N1 Nit (Neon High), `src-tauri/src/secrets.rs:173-177`: in Windows `os::get`, guard `if cred.CredentialBlob.is_null() || cred.CredentialBlobSize == 0` before `std::slice::from_raw_parts` and return `Ok(None)` after `CredFree` to avoid null-slice UB on empty Win32 credentials.
 - N2 Nit (Neon High), `src/desktop/settings.ts:159` and `:277`: wrap `saveSettings` in `try/catch`, display a clear error in `#saved`, and still refresh key status / clear inputs / emit `"settings-changed"` if keys were saved.
 - N3 Nit (Neon High), `src-tauri/src/lib.rs:67`, `src/desktop/pill.ts:44`, `src/desktop/settings.ts:41`: ignore cleanup rewrite failure in `load_settings_at` (`let _ = write_settings(path, &cleaned);`) so next launch retries cleanup instead of aborting startup, and add `.catch(() => settingsFrom(""))` to top-level `loadSettings()` in both windows.
+
+## 2026-12-04 builder: kit 5.5.1 review fixes R1.1, N1, N2, N3
+
+| Item | State | Proof |
+|---|---|---|
+| R1.1 chosen service never falls back | done | `config.ts`: new `pickProvider(wanted, saved)`; an explicit `STT_PROVIDER` always wins, with no choice the saved key picks (Deepgram first). New `keyMissing` and `missingKeyNote`; `aiFilter` needs OpenAI chosen and its key. `engine.ts`: `providerFor` returns null and `startListening` stops with the note when `keyMissing`. `settings.ts`: the dropdown uses `pickProvider` with the saved key status, so it shows what `configOf` picks. Tests: `config.test.ts` (both services with only the other key, `pickProvider` table), `host.test.ts` (dropdown rule equals `configOf`), `engine.test.ts` (both services: Start blocked, state provider `none`, note names the service, no OpenAI or WebSocket connection, filter never called) |
+| N1 empty Windows credential | done | `secrets.rs` `os::get`: null blob or size 0 frees the credential and returns `Ok(None)` before any slice is made. No test: Windows-only code; `cargo check --target x86_64-pc-windows-msvc` cannot build `ring` on this Mac (no Windows C headers), so CI's Windows build is the compile check |
+| N2 settings save errors | done | `settings.ts`: `saveSettings` in `save()` is in `try/catch` with a message in `#saved`; if keys were saved first, `keysChanged()` still refreshes key status, clears the key inputs (via `fillForm`), and emits `settings-changed`. The mode button save now catches and shows an error. No unit test: DOM page code with no test harness |
+| N3 startup survives a failed cleanup | done | `lib.rs` `load_settings_at`: `let _ = write_settings(...)`. `pill.ts` and `settings.ts`: top-level `loadSettings().catch(() => settingsFrom(""))`. Test: `a_read_only_settings_file_with_an_old_key_still_loads_after_the_key_moves` (folder mode 500: load works, key in store, file unchanged; folder writable again: next load cleans the file) |
+
+CORE-9 (all on c657e46, each put back after): with an explicit choice allowed only when its key is set, 6 TS tests fail (config, host, both engine tests). With the two `keyMissing` guards removed from `engine.ts`, both engine tests fail. With `!keyMissing` removed from `aiFilter`, the OpenAI-with-only-Deepgram config test fails. With `write_settings(path, &cleaned)?` back, the read-only Rust test fails.
+
+Decision log: with no choice and no keys, the Settings dropdown shows Deepgram, matching the auto order in `pickProvider`. The server (`pnpm start`) follows the same rule: `STT_PROVIDER` set with no matching key now blocks Start instead of using the other key.
+
+Handoff:
+- `src/config.ts`, `src/engine.ts`: chosen service rule and blocked Start.
+- `src/desktop/settings.ts`, `src/desktop/pill.ts`: dropdown rule, save errors, safe first load.
+- `src-tauri/src/secrets.rs`, `src-tauri/src/lib.rs`: null blob guard, ignored cleanup rewrite failure, one new test.
+- `docs/weakenings/build-000-tauri-desktop.md`: one line for the changed `config.test.ts` assertion.
+- Left: R1.2 README note (head agent, `lead/000-close`). On-site: the Windows empty-credential path is untested.
+- Trap: the read-only test sets its temp folder to mode 500 and back before unwrapping; run as root it would fail.
