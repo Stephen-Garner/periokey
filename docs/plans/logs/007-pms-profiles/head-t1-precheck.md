@@ -1,0 +1,8 @@
+# Head note: Task 1 pre-review fixes (from origin/build/007-pms-profiles at 779cbdd)
+
+Start from `origin/build/007-pms-profiles` (`779cbdd`) on branch `build/007-pms-profiles-2`.
+
+Two pre-review issues found during head-agent fast checks:
+
+1. **Missing weakening reason for `src/desktop/host.test.ts` (REV-7):** `node scripts/test-changes.mjs` reports two weakenings (`src/desktop/host.test.ts` top-level imports added, and `src/keymap.test.ts` updated shipped-profile list test). Replace `docs/weakenings/build-007-pms-profiles.md` with `docs/weakenings/build-007-pms-profiles-2.md` containing one plain sentence (<= 300 chars) for BOTH `src/desktop/host.test.ts` and `src/keymap.test.ts`, and verify `node scripts/merge-pr.mjs --check --fast` passes cleanly with zero missing weakening reasons.
+2. **Load-order test cannot fail on macOS (CORE-9):** In `src/keymap.test.ts`, `profiles load in file-name order, so the list is the same on every computer` passes on macOS even when `.toSorted()` is removed from `src/load-profiles.ts`, because APFS already returns sorted directory entries. Make `loadProfiles` accept an optional `listDir` parameter defaulting to `readdirSync` (or a pure exported helper used by `loadProfiles`), and test it with an unsorted file list (for example `["tab32.json", "curve_hero.json", "eaglesoft.json"]`) so the test genuinely fails if `.toSorted()` is removed. Prove the test fails without `.toSorted()`, put `.toSorted()` back, and re-run `node --test src/keymap.test.ts src/desktop/host.test.ts`, `pnpm test` (with test slot), `pnpm run build:desktop`, and `node scripts/merge-pr.mjs --check --fast`. Stamp the commit `Verified: tests, checks`.
