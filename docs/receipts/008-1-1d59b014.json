@@ -1,0 +1,57 @@
+{
+  "task": "008-1",
+  "verdict": "approve",
+  "model": "gpt-6.2-astra",
+  "tool": "codex",
+  "at": "2026-12-04T22:30:00.014Z",
+  "session": "/Users/stephengarner/.codex/archived_sessions/rollout-2026-12-04T15-29-00-01a2432c-d3a9-7be1-b1e4-292681cbc947.jsonl",
+  "fingerprints": [
+    {
+      "fingerprint": "cac1790bb327246754be7799c197482e98727664",
+      "commit": "cdc00488efaa8d52110d1c79f84e9294481f9cf2"
+    },
+    {
+      "fingerprint": "876b208c0fc9ebbdd542bd98351bb4d7d8647745",
+      "commit": "cc91819b2f90bfe62756fce422fa6d2705338044"
+    },
+    {
+      "fingerprint": "609f05503569b30b76d107d8aea7a6c97dee5536",
+      "commit": "408ae29dd51ba69888ece4cb99c759e0d7d20c09"
+    },
+    {
+      "fingerprint": "4e986ae2ff25529408924dfe7bc45284438907a0",
+      "commit": "5c3006abfa75ebb18c3d3e37c9d43d3662f76d0c"
+    }
+  ],
+  "protectedTests": [
+    {
+      "file": "src/config.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/desktop/mic-sync.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/engine.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/injector.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/stt.test.ts",
+      "ruling": "allowed"
+    }
+  ],
+  "weakenings": ["13229fb05aea", "46224a1f7905", "886deebc3f40"],
+  "counts": {
+    "important": 0,
+    "nit": 0,
+    "preExisting": 0
+  },
+  "level": "deep",
+  "security": "clear",
+  "slice": 8
+}
