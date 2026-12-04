@@ -238,3 +238,13 @@ Neon High verdict: changes needed on 04a7d3b (1 important, 1 nit, level deep, se
 - N3.1 done. `reloadSettings` in `src/desktop/pill.ts` takes a number from a rising `reloadSeq` counter before it reads, reads settings and keys, then returns early if a newer reload started, so a slow older read never overwrites settings, keys, engine config, or the block. No unit test: `pill.ts` is the top-level window script with no test harness; checked by reading and by `tsc`.
 - Note for the head agent: the Settings window (`settings.ts:45`) still falls back to default settings when load fails, so on a damaged file Save writes fresh settings over it. That is a repair path, not a key leak (save still moves old keys first), so it was left as is.
 - Files: `src-tauri/src/lib.rs` (fix and 3 tests), `src/desktop/pill.ts` (reload guard), `docs/findings/build-000-tauri-desktop.md` (R3.1 line), this log.
+
+## 2026-12-04: kit 5.5.1 verification review round 4 of the Tauri app (Astra + Neon High) and REV-6 split
+
+Astra verdict: changes needed on f3448c54 (2 important, 0 nit, level deep, security open; all 8 weakenings allowed).
+Neon High verdict: approve on f3448c54 (0 important, 0 nit, level deep, security clear; all 8 weakenings allowed).
+
+- R4.1 Important (Astra), `src-tauri/src/lib.rs:63`: an existing zero-byte or whitespace-only `settings.json` returns `Ok("")` like a missing file and bypasses `readSettings`'s Start block. Distinguish `NotFound` (`Ok(None)`) from any existing empty/whitespace file (`Err`), with Rust tests for both.
+- R4.2 Important (Astra), `src/desktop/pill.ts:233`: add a regression unit test for the `reloadSeq` overlapping-read guard and record N3.1 in the findings file.
+
+REV-6 decision: PR #1 reached `maxTaskReviewRounds` (4/4) with 12 code commits and 61 files combining engine extraction, Rust SendInput/credential store, and desktop UI. Per REV-6 ("rethink or split this task"), PR #1 is closed (branch `origin/build/000-tauri-desktop` kept intact on GitHub for reference), Slice 000 is parked, and the desktop app is split cleanly into Slice 001 (Core Engine & Provider Safety) and Slice 002 (Tauri v2 Desktop App, including R4.1 and R4.2 fixes from day 1).
