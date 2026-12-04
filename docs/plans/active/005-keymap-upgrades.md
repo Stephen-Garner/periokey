@@ -1,6 +1,6 @@
 ---
 id: 5
-status: in_review
+status: in_progress
 depends_on: [4]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -64,3 +64,6 @@ Upgrade the keymap, focus, and OS typing layers for modifier combos, function ke
 - Split Slice 005 into Task 1 (`build/005-keymap-engine`) and Task 2 (`build/005-focus-and-backends`) to keep each PR small and reviewable within round limits.
 
 ## Review
+
+Task 1 (`005-1`, PR #45):
+Round 1 (2026-12-04): reviewed 5e59144, changes needed, 2 important (Astra receipt 005-1-192a2c76.json) and 0 important, 1 nit (Neon High approve).
