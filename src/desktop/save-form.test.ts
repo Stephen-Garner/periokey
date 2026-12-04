@@ -174,10 +174,11 @@ function keyForm(
 async function saveEdit(
   settings: Settings,
   values: Record<string, string>,
+  profile?: string,
 ): Promise<{ note: string; next: Settings | null }> {
   let next: Settings | null = null;
   const note = await saveForm({
-    form: keyForm(values),
+    form: keyForm(values, profile),
     settings,
     invoke: async <T>() => null as T,
     keysSaved: () => {},
@@ -305,5 +306,47 @@ for (const verified of [null, [], "yes"]) {
     assert.equal(note, "Saved.");
     assert.equal(next?.profileEdits.eaglesoft?.verified, undefined);
     assert.ok(profilesWith(next?.profileEdits ?? {}).get("eaglesoft"));
+  });
+}
+
+// why: Settings has no field for these, so an invalid saved value must not block every later Save.
+for (const [field, bad] of [
+  ["after_each_depth", "invalid"],
+  ["bleeding_steps_back_first", "yes"],
+  ["ten_to_fifteen_keys", { "10": "not a key!" }],
+] as const) {
+  test(`Save drops an invalid hidden ${field} and keeps the valid hidden values`, async () => {
+    const settings = settingsFrom(
+      JSON.stringify({
+        profileEdits: {
+          generic: {
+            after_each_depth: "tab",
+            bleeding_steps_back_first: true,
+            [field]: bad,
+            verified: { [field]: true, after_each_depth: true, bleeding: true },
+          },
+        },
+      }),
+    );
+    const { note, next } = await saveEdit(
+      settings,
+      SETTINGS_PAGE_FIELDS,
+      "generic",
+    );
+    assert.equal(note, "Saved.");
+    const saved = next?.profileEdits.generic;
+    assert.ok(saved);
+    assert.equal(Object.hasOwn(saved, field), false);
+    for (const [name, value] of [
+      ["after_each_depth", "tab"],
+      ["bleeding_steps_back_first", true],
+    ] as const)
+      if (name !== field) assert.equal(saved[name], value);
+    assert.equal(saved.verified?.[field as "after_each_depth"], undefined);
+    assert.equal(saved.verified?.bleeding, true);
+    const profile = profilesWith(next?.profileEdits ?? {}).get("generic");
+    const shipped = profilesWith({}).get("generic");
+    assert.ok(profile && shipped);
+    assert.deepEqual(profile[field], shipped[field]);
   });
 }

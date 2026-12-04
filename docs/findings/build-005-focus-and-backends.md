@@ -3,3 +3,5 @@
 - R1.3 Important: fixed: saveForm keeps saved profile values and checks for fields the Settings page has no input for; test with the 8 real page fields keeps after_each_depth, stepping back, its check, and the keys.
 - R1.4 Important: fixed: a verified value that is null, an array, or text reads as no checks, so Save repairs the file instead of crashing; tests cover all three.
 - R1.5 Nit: fixed: mergeVerified keeps any non-undefined edit check, so a non-boolean value reaches validateProfile and is refused; test covers a changed window_match with "yes".
+- R2.1 Important: fixed: saveForm keeps a hidden profile value only if it validates and drops its check if dropped, so Save recovers to the shipped default; tests cover invalid after_each_depth, stepping back, and 10 to 15 keys.
+- R2.2 Important: fixed: PkWin.ProgramMatchesPath and PkWin.RunKeys hold the program and per-key guards; tests read the real script on every OS (removing any guard fails) and run its new -SelfTest live on Windows.

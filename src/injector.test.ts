@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { Keystroke } from "./keymap.ts";
 import { stoppedCount } from "./focus.ts";
 import {
@@ -351,4 +354,82 @@ test("the Windows helper gets the program file name on every focus check and typ
     [k?.[0], decode(k?.[2]), decode(k?.[3]), k?.[4]],
     ["K", "Perio Exam", "Eaglesoft.exe", "3"],
   );
+});
+
+test("the Windows helper reports a focus or program switch between keys with the keys already sent", async () => {
+  const { proc, helper, written } = fakeHelper();
+  const injector = windowsInjectorFromProcess(helper);
+  const typing = injector.type(
+    [
+      { key: "3", mods: [] },
+      { key: "2", mods: [] },
+      { key: "4", mods: [] },
+    ],
+    10,
+    "Perio Exam",
+    "Eaglesoft.exe",
+  );
+  await settle();
+  proc.stdout.write("LOST_FOCUS 1\n");
+  await assert.rejects(typing, /lost focus after 1 of 3 keys/);
+  const k = written[0]?.trimEnd().split("\t");
+  assert.deepEqual(k?.slice(4), ["3", "2", "4"]);
+  assert.equal(decode(k?.[3]), "Eaglesoft.exe");
+});
+
+const HELPER = fileURLToPath(new URL("./win-helper.ps1", import.meta.url));
+const helperText = readFileSync(HELPER, "utf8");
+const block = (text: string, start: RegExp, end: RegExp): string => {
+  const from = text.search(start);
+  assert.notEqual(from, -1, `missing ${start}`);
+  const rest = text.slice(from);
+  const to = rest.slice(1).search(end);
+  return to === -1 ? rest : rest.slice(0, to + 1);
+};
+
+// why: a fake helper cannot prove the real one checks the program, so the guards are read from the real script on every OS.
+test("the real Windows helper checks the window title and the program before the first key and before every key", () => {
+  const cs = (name: string) =>
+    block(helperText, new RegExp(`public static \\w+ ${name}\\(`), /\n  \S/);
+  assert.match(
+    cs("ProgramMatches"),
+    /return ProgramMatchesPath\(ProgramPath\(h\), programMatch\)/,
+  );
+  assert.match(
+    cs("WindowMatches"),
+    /if \(string\.IsNullOrEmpty\(needle\)\) return false;/,
+  );
+  assert.match(
+    cs("TargetMatches"),
+    /return ProgramMatches\(h, programMatch\) && WindowMatches\(h, windowMatch\);/,
+  );
+  assert.match(cs("Focus"), /TargetMatches\(h, needle, programMatch\)/);
+  const run = cs("RunKeys");
+  assert.match(run, /if \(!beforeFirst\(\)\) return "LOST_FOCUS 0";/);
+  assert.match(
+    run,
+    /for \(int i = start; i < keys\.Length; i\+\+\) \{\s*if \(!beforeEach\(\)\) return "LOST_FOCUS " \+ sent;\s*send\(keys\[i\]\);/,
+  );
+  const f = block(helperText, /elseif \(\$line -eq "F"/, /\n {4}\}/);
+  assert.match(f, /\$program = .*FromBase64String\(\$fparts\[2\]\)/);
+  assert.match(f, /\[PkWin\]::Focus\(\$match, \$program\)/);
+  const k = block(helperText, /if \(\$line\.StartsWith\("K`t"\)\)/, /\n {4}\}/);
+  assert.match(k, /\$program = .*FromBase64String\(\$parts\[3\]\)/);
+  assert.match(
+    k,
+    /\[PkWin\]::RunKeys\(\$parts, 4,\s*\[Func\[bool\]\]\{ \[PkWin\]::TargetMatches\(\$window, \$match, \$program\) \},\s*\[Func\[bool\]\]\{ \$front = \[PkWin\]::GetForegroundWindow\(\); \(\$front -eq \$window\) -and \[PkWin\]::TargetMatches\(\$front, \$match, \$program\) \},\s*\[Action\[string\]\]\{ param\(\$key\) \[System\.Windows\.Forms\.SendKeys\]::SendWait\(\$key\)/,
+  );
+  assert.equal(helperText.match(/SendWait\(/g)?.length, 1);
+});
+
+// why: only Windows can compile and run the helper's C#; windows-latest CI runs this live.
+test("the real Windows helper passes its self-test of program names and typing guards", () => {
+  if (process.platform !== "win32") return;
+  const run = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", HELPER, "-SelfTest"],
+    { encoding: "utf8", timeout: 120_000 },
+  );
+  assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+  assert.match(run.stdout, /SELFTEST OK/);
 });

@@ -65,11 +65,12 @@ Upgrade the keymap, focus, and OS typing layers for modifier combos, function ke
 - Task 1 builder: `parseKeySpec` peels `ctrl+`/`alt+`/`shift+` prefixes only while a non-empty base remains, so `+` and `shift++` parse as the plus key and `alt+` is refused. Modifier order is kept as written. Single-character base keys keep their case (as before); named keys and modifiers are lowercased.
 - Task 1 builder: a blank or whitespace-only `program_match` stays valid (means "not set", as today); only a non-blank string with zero entries (`","`) is refused. Path-like entries are refused with one message.
 - Task 1 builder: `ten_to_fifteen_keys` is validated whenever present, even if the style is not `custom`, so a typo is caught before someone switches to `custom`.
-- Task 1 builder: `encodeActions` now returns `null` (refuse the phrase) if a command key fails to parse, instead of pushing a raw string. Validation already blocks this; it is a fail-closed backstop for profiles edited after load.
-- Task 1 builder: `README.md` is head-agent only (`scripts/check-plans.mjs` `leadOnlyPaths`), so the builder could not edit it. The full proposed README patch is in the plan log for the head agent to apply.
+- Task 1 builder: `encodeActions` returns `null` (refuses the phrase) if a command key fails to parse; a fail-closed backstop behind validation.
+- Task 1 builder: README is head-agent only; the proposed patch is in the plan log.
 - Task 1 R1 builder: any control character anywhere in `program_match` (even alone, like `"\n"`) is refused with the existing "file names, not paths" message; a blank or spaces-only value stays valid as "not set".
 - Task 2 builder: Live checks a missing key ("not set") before unchecked keys. `named_vk` uses numeric codes, matched to `windows-sys` by a Windows test. Changing `ten_to_fifteen_keys` unchecks `ten_to_fifteen`; `saveForm` keeps `verified` for untouched values and `ten_to_fifteen_keys`. Details: plan log.
 - Task 2 R1: see plan log.
+- Task 2 R2: see plan log.
 
 ## Review
 

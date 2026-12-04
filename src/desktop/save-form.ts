@@ -9,6 +9,7 @@ import {
   type Invoke,
   type KeyName,
   type KeyStatus,
+  type ProfileEdits,
   type Settings,
 } from "./host.ts";
 
@@ -53,19 +54,37 @@ function edits(form: SettingsForm): Partial<Profile> {
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const passes = (candidate: ProfileEdits): boolean => {
+  try {
+    profilesWith(candidate);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 // why: Save keeps saved values the form cannot show; a check stays on a value the form left alone or cannot show.
+// why: a hidden value the form cannot fix is dropped when invalid, so Save falls back to the shipped default instead of failing forever.
 function keptFromEdit(
+  profile: string,
   previous: Partial<Profile> | undefined,
   shown: Profile | undefined,
   fresh: Partial<Profile>,
   onForm: Set<string>,
 ): Partial<Profile> {
   const old: Record<string, unknown> = isPlainObject(previous) ? previous : {};
-  const kept: Record<string, unknown> = Object.fromEntries(
-    Object.entries(old).filter(
-      ([name]) => name !== "verified" && !onForm.has(name),
-    ),
+  const hidden = Object.entries(old).filter(
+    ([name]) => name !== "verified" && !onForm.has(name),
   );
+  const kept: Record<string, unknown> = passes({
+    [profile]: { ...Object.fromEntries(hidden), ...fresh },
+  })
+    ? Object.fromEntries(hidden)
+    : Object.fromEntries(
+        hidden.filter(([name, value]) =>
+          passes({ [profile]: { ...fresh, [name]: value } }),
+        ),
+      );
   // why: a hand-edited "verified": null or [] reads as no checks, so Save can still repair the file.
   const verified = old.verified;
   if (!isPlainObject(verified) || !shown) return kept as Partial<Profile>;
@@ -73,6 +92,7 @@ function keptFromEdit(
     VERIFIABLE_KEYS.filter(
       (field) =>
         typeof verified[field] === "boolean" &&
+        (onForm.has(field) || Object.hasOwn(kept, field) || !(field in old)) &&
         (!onForm.has(field) || fresh[field] === shown[field]),
     ).map((field) => [field, verified[field]]),
   );
@@ -116,6 +136,7 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
       [profile]: {
         ...fresh,
         ...keptFromEdit(
+          profile,
           settings.profileEdits[profile],
           profilesSafe(settings.profileEdits).get(profile),
           fresh,
