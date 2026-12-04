@@ -100,8 +100,10 @@ fn save_settings_at(
     store: &dyn secrets::Store,
 ) -> Result<(), String> {
     let (cleaned, _) = secrets::strip_keys(json)?;
+    // why: a damaged nonblank file may still hold a key a person could recover by hand,
+    // so the save fails without writing; a blank file holds nothing and is replaced.
     if let Some(old) = read_existing(path)? {
-        if matches!(secrets::strip_keys(&old), Ok((_, true))) {
+        if !old.trim().is_empty() && secrets::strip_keys(&old)?.1 {
             secrets::move_old_keys(&old, store)?;
         }
     }
@@ -183,8 +185,12 @@ fn set_hotkey(app: AppHandle, state: tauri::State<Hotkey>, hotkey: String) -> Re
             Ok(())
         }
         Err(e) => {
+            // why: if the old hotkey cannot come back, nothing is registered, so forget it;
+            // otherwise a later set_hotkey(old) would return early without registering it.
             if let Some(old) = current.as_deref() {
-                let _ = shortcuts.register(old);
+                if shortcuts.register(old).is_err() {
+                    *current = None;
+                }
             }
             Err(e.to_string())
         }
@@ -535,6 +541,26 @@ mod tests {
         let err = clear_api_keys_at("settings", &path, &Memory::default(), &secrets::KEY_NAMES)
             .unwrap_err();
         assert!(!err.contains("bad json") && !err.contains("sk-secret"));
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn saving_over_a_damaged_settings_file_fails_and_keeps_it() {
+        let path = temp_settings("damaged-save");
+        let damaged = r#"{"env":{"OPENAI_API_KEY":"sk-recover-me""#;
+        fs::write(&path, damaged).unwrap();
+        let err = save_settings_at(&path, r#"{"mic":"m2"}"#, &Memory::default()).unwrap_err();
+        assert!(!err.contains("sk-recover-me"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), damaged);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn saving_over_a_blank_settings_file_replaces_it() {
+        let path = temp_settings("blank-save");
+        fs::write(&path, " \n").unwrap();
+        save_settings_at(&path, r#"{"mic":"m2"}"#, &Memory::default()).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"mic":"m2"}"#);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
