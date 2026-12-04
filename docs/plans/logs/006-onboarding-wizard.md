@@ -1,1 +1,29 @@
 # 006: Eaglesoft and office onboarding wizard log
+
+## 2026-12-04 builder: Task 1, PHI-free foreground/UIPI detector and per-provider HIPAA BAA gate
+
+Done:
+
+- Rust `ElevationState`, `UipiStatus`, `ForegroundReport`, `program_file_name`, `classify_uipi`, `build_foreground_report`, `elevation_from`: done. Tests in `src-tauri/src/keys.rs`: `program_file_name_keeps_only_the_file_name`, `a_standard_program_cannot_type_into_an_admin_one`, `a_refused_token_reads_as_access_denied_and_other_errors_as_unknown`, `the_foreground_report_names_only_the_program_file` (JSON holds no folder or user name), `no_window_or_no_windows_support_reports_nothing_about_a_program`.
+- Windows `self_is_elevated`, `inspect_process`, `detect_foreground` (handles closed on every path; title only compared): done but compiled only on Windows CI. Local Windows cross-check failed for an unrelated reason (the `ring` C build needs Windows headers). Windows test: `this_process_can_read_its_own_admin_state`, `access_denied_code_equals_the_windows_constant`, `a_key_test_with_no_window_name_types_nothing`.
+- `test_send_keys` (1 to 8 keys, same `send_checked` loop as `send_keys`, never reads `STOPPED_UP_TO`): done. Tests: `a_key_test_sends_one_to_eight_keys`, `a_key_test_off_windows_types_nothing`.
+- `lib.rs` commands `detect_foreground` (settings and pill only) and async `test_send_keys` (settings only, `spawn_blocking`), both registered: done. Tests: `only_settings_and_the_pill_may_detect_the_foreground_program`, `only_settings_may_send_test_keys`.
+- `parseBaaAck`, `Config.baaAcknowledged`, `baaAcknowledgedFor`, `missingBaaNote`: done. Tests: three `INV-7` tests in `src/config.test.ts`.
+- Engine gate (Live Start refused before any speech connection without a BAA for the chosen service), `baaAcknowledged` in state, desktop `noBaaNote` in `pill.ts`, `.env.example` line: done. Tests: seven `INV-7` tests in `src/engine.test.ts` and one in `src/desktop/host.test.ts`. Removing the gate makes five `INV-7` engine tests fail (checked by hand).
+
+What the runs showed:
+
+- `node --test src/config.test.ts` 15 pass; `src/engine.test.ts` 73 pass; `src/desktop/host.test.ts` 28 pass.
+- `cargo fmt --check` clean; `cargo test` 44 pass (macOS); `cargo clippy --all-targets` one warning (see Decision log).
+- `pnpm run build:desktop` built.
+- `node scripts/merge-pr.mjs --check --fast`: all 12 checks passed.
+- Verify recipe (practice page, port 4325, driven over the WebSocket): "three two bleeding" sent 3 2 B, "twelve" sent 1 2, "back" sent ⌫, no server error. Live Start on macOS stops at the earlier "needs Windows" note, and state shows `baaAcknowledged: false`.
+- Not run: full `pnpm test` (builders run single files; merge runs it) and Windows CI (runs on the PR).
+
+Handoff:
+
+- Files: `src-tauri/src/keys.rs` (detector, elevation, test keys), `src-tauri/src/lib.rs` (two commands, window guards), `src/config.ts` (BAA parsing), `src/engine.ts` (Live gate, state field), `src/desktop/pill.ts` (desktop note), `.env.example` (`PERIOKEY_BAA_ACK=`), tests, and `docs/weakenings/build-006-uipi-and-baa-gate.md`.
+- Left for Task 2: the Settings BAA checkbox. Until it lands, desktop Live mode is blocked for everyone, because Settings cannot yet write `PERIOKEY_BAA_ACK`.
+- Trap: the commit hook reads `Verified:` only from the last paragraph, so keep it next to `Co-Authored-By:`.
+- Proposed `docs/project-rules.md` trap (head agent): Windows-only Rust in `mod win` cannot be compiled on macOS (`ring` fails to cross-build), so Windows CI is its only compile check.
+
