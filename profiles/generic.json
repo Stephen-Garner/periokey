@@ -9,5 +9,15 @@
   "skip": "right",
   "prev_tooth": "left",
   "inter_key_delay_ms": 40,
-  "bleeding_steps_back_first": false
+  "bleeding_steps_back_first": false,
+  "verified": {
+    "window_match": false,
+    "program_match": false,
+    "ten_to_fifteen": true,
+    "after_each_depth": true,
+    "bleeding": true,
+    "undo": true,
+    "skip": true,
+    "prev_tooth": true
+  }
 }
