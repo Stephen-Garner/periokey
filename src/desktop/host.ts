@@ -106,7 +106,7 @@ export function cleanKey(typed: string): string | null {
 export const configOf = (settings: Settings, keys: Keys = {}): Config =>
   readConfig({ ...withoutKeyNames(settings.env), ...keys });
 
-type Invoke = Tauri["core"]["invoke"];
+export type Invoke = Tauri["core"]["invoke"];
 const hostInvoke: Invoke = (command, args) => tauri.core.invoke(command, args);
 
 export const loadSettings = async (
@@ -120,6 +120,21 @@ export const saveSettings = (
   invoke("save_settings", {
     json: JSON.stringify({ ...settings, env: withoutKeyNames(settings.env) }),
   });
+
+export const SETTINGS_UNREAD_NOTE =
+  "Paused: could not read saved settings, so the mic stays off until settings load.";
+
+// why: a failed read is not a first launch; blank settings could pick the other speech service.
+export async function readSettings(
+  current: Settings,
+  invoke: Invoke = hostInvoke,
+): Promise<{ settings: Settings; block: string }> {
+  try {
+    return { settings: await loadSettings(invoke), block: "" };
+  } catch {
+    return { settings: current, block: SETTINGS_UNREAD_NOTE };
+  }
+}
 
 // why: Rust hands raw keys only to the pill window; any other window gets an error.
 export async function loadKeys(invoke: Invoke = hostInvoke): Promise<Keys> {

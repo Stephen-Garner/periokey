@@ -12,9 +12,10 @@ import {
   configOf,
   desktopInjector,
   loadKeys,
-  loadSettings,
   profilesSafe,
+  readSettings,
   settingsFrom,
+  SETTINGS_UNREAD_NOTE,
   tauri,
   type Keys,
   type Settings,
@@ -42,7 +43,8 @@ const el = (id: string): HTMLElement => {
   return found;
 };
 
-let settings: Settings = await loadSettings().catch(() => settingsFrom(""));
+const firstRead = await readSettings(settingsFrom(""));
+let settings: Settings = firstRead.settings;
 // why: a broken credential store must not stop the pill; it runs as if no key is saved.
 const readKeys = (): Promise<Keys> => loadKeys().catch(() => ({}));
 let keys: Keys = await readKeys();
@@ -222,21 +224,29 @@ void tauri.event.listen("hotkey", () => {
 void tauri.event.listen("engine-in", ({ payload }) => {
   engine.handle(payload);
 });
-void tauri.event.listen("settings-changed", async () => {
-  settings = await loadSettings();
+async function reloadSettings(): Promise<void> {
+  const read = await readSettings(settings);
+  settings = read.settings;
   keys = await readKeys();
   mic.stop();
   engine.reconfigure(
     configOf(settings, keys),
     profilesSafe(settings.profileEdits),
   );
+  engine.setConfigBlock(read.block);
   await applyHotkey();
+}
+
+void tauri.event.listen("settings-changed", () => {
+  void reloadSettings().catch(() => {
+    engine.setConfigBlock(SETTINGS_UNREAD_NOTE);
+  });
 });
 void tauri.event.listen<string>("update-status", ({ payload }) => {
   sideNote = payload;
   render();
 });
 
+engine.setConfigBlock(firstRead.block);
 void applyHotkey();
-engine.broadcastState();
 requestAnimationFrame(drawEq);

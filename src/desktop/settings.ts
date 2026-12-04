@@ -4,20 +4,22 @@ import { SITES_PER_TOOTH, TEETH, applyToChart, emptyChart } from "../chart.ts";
 import { pickProvider } from "../config.ts";
 import {
   clearKeys,
-  cleanKey,
   configOf,
   loadKeyStatus,
   loadSettings,
-  saveKey,
   profilesSafe,
-  profilesWith,
   saveSettings,
   settingsFrom,
   tauri,
-  type KeyName,
   type KeyStatus,
   type Settings,
 } from "./host.ts";
+import {
+  UNKNOWN_KEYS as UNKNOWN,
+  saveForm,
+  showKeyStatus,
+  type SettingsForm,
+} from "./save-form.ts";
 
 type View = {
   status: string;
@@ -41,7 +43,6 @@ const el = <T extends HTMLElement = HTMLInputElement>(id: string): T => {
 };
 
 let settings: Settings = await loadSettings().catch(() => settingsFrom(""));
-const UNKNOWN: KeyStatus = { openai: false, deepgram: false };
 let saved: KeyStatus = await loadKeyStatus().catch(() => UNKNOWN);
 let view: View | null = null;
 let log: Heard[] = [];
@@ -55,18 +56,17 @@ function keyFields(): HTMLInputElement[] {
   return [...document.querySelectorAll<HTMLInputElement>("[data-key]")];
 }
 
+const form: SettingsForm = {
+  field: (id) => el<HTMLInputElement>(id),
+  keyFields,
+};
+
 function fillForm(): void {
   const config = configOf(settings);
   // why: same rule as configOf, so the dropdown shows the service the pill will use.
   el<HTMLSelectElement>("provider").value =
     pickProvider(settings.env.STT_PROVIDER, saved) ?? "deepgram";
-  for (const [id, isSaved] of [
-    ["openaiKey", saved.openai],
-    ["deepgramKey", saved.deepgram],
-  ] as const) {
-    el(id).value = "";
-    el(id).placeholder = isSaved ? "saved (hidden)" : "not set";
-  }
+  showKeyStatus(form, saved);
   el("hotkey").value = config.hotkey;
   const profiles = profilesSafe(settings.profileEdits);
   const select = el<HTMLSelectElement>("profile");
@@ -108,76 +108,19 @@ async function listMics(): Promise<void> {
   select.value = settings.mic;
 }
 
-function edits(): Partial<Profile> {
-  const out: Record<string, string | number> = {};
-  for (const field of keyFields()) {
-    const name = field.dataset.key ?? "";
-    if (field.value.trim() === "") continue;
-    out[name] =
-      name === "inter_key_delay_ms" ? Number(field.value) : field.value.trim();
-  }
-  return out as Partial<Profile>;
-}
-
 async function save(): Promise<void> {
-  const env = { ...settings.env };
-  const provider = el<HTMLSelectElement>("provider").value;
-  env.STT_PROVIDER = provider;
-  const typedKeys: [KeyName, string][] = [];
-  for (const [id, name] of [
-    ["openaiKey", "OPENAI_API_KEY"],
-    ["deepgramKey", "DEEPGRAM_API_KEY"],
-  ] as const) {
-    const typed = el(id).value.trim();
-    if (!typed) continue;
-    const key = cleanKey(typed);
-    if (!key) {
-      el("saved").textContent =
-        "That key has spaces or symbols a key cannot have. Paste it again.";
-      return;
-    }
-    typedKeys.push([name, key]);
-  }
-  env.PERIOKEY_HOTKEY = el("hotkey").value.trim() || "F9";
-  const profile = el<HTMLSelectElement>("profile").value;
-  env.PMS_PROFILE = profile;
-  const next: Settings = {
-    env,
-    mic: el<HTMLSelectElement>("mic").value,
-    profileEdits: { ...settings.profileEdits, [profile]: edits() },
-  };
-  try {
-    profilesWith(next.profileEdits);
-  } catch (error) {
-    el("saved").textContent = error instanceof Error ? error.message : "";
-    return;
-  }
-  try {
-    for (const [name, key] of typedKeys) await saveKey(name, key);
-  } catch {
-    el("saved").textContent =
-      "Could not save the key in the computer's password store. Try again.";
-    return;
-  }
-  try {
-    await saveSettings(next);
-  } catch {
-    if (typedKeys.length) await keysChanged();
-    el("saved").textContent = typedKeys.length
-      ? "Keys saved, but the other settings could not be saved. Try again."
-      : "Could not save the settings. Try again.";
-    return;
-  }
-  settings = next;
-  await keysChanged();
-  el("saved").textContent = "Saved.";
-}
-
-// why: keys already in the store must reach the pill even when settings.json fails to save.
-async function keysChanged(): Promise<void> {
-  saved = await loadKeyStatus().catch(() => UNKNOWN);
-  fillForm();
-  await tauri.event.emit("settings-changed");
+  el("saved").textContent = await saveForm({
+    form,
+    settings,
+    keysSaved: (status) => {
+      saved = status;
+    },
+    refill: (next) => {
+      settings = next;
+      fillForm();
+    },
+    announce: () => tauri.event.emit("settings-changed"),
+  });
 }
 
 function renderState(): void {

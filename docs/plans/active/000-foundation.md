@@ -52,6 +52,8 @@ Any new AI thread can open the repo, learn the project and its rules from the fi
 - 2026-11-25 (builder, Astra R3.4): a stale Stop reply is told apart by the phrase's session number; only "stopped after 0" from an older session is dropped. Any reply that sent keys still pauses, with the count, so the hygienist checks the chart.
 - 2026-11-25 (builder, Astra R4.1): `load_settings_at` keeps reading an unreadable file as empty settings, because it never writes after a failed read and an error there would stop the app from starting. Only the writing paths (save and clear) use the strict `read_existing`.
 - 2026-11-25 (builder, Astra R4.2): the `clear_api_keys` command name and its TypeScript caller are unchanged (builders may not edit TS this round). It calls `clear_api_keys_at` with both key names; the helper takes a list, so one key can be cleared and the other kept in settings.json.
+- 2026-12-04 (builder, round 2 R2.1): a failed settings read sets a separate engine block (`setConfigBlock`) rather than a fake config, so the note shows and the saved mode is not lost; a failed reload keeps the last good settings for mic and hotkey.
+- 2026-12-04 (builder, round 2 R2.2): Save moved to `src/desktop/save-form.ts` with the form passed in, so the partial-failure path has a unit test.
 
 
 ## Review

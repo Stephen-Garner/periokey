@@ -1,0 +1,104 @@
+import type { Profile } from "../keymap.ts";
+import {
+  cleanKey,
+  loadKeyStatus,
+  profilesWith,
+  saveKey,
+  saveSettings,
+  type Invoke,
+  type KeyName,
+  type KeyStatus,
+  type Settings,
+} from "./host.ts";
+
+export type Field = { value: string; placeholder: string };
+export type FieldId =
+  "provider" | "openaiKey" | "deepgramKey" | "hotkey" | "profile" | "mic";
+export type SettingsForm = {
+  field(id: FieldId): Field;
+  keyFields(): { value: string; dataset: { key?: string } }[];
+};
+
+export const UNKNOWN_KEYS: KeyStatus = { openai: false, deepgram: false };
+
+export function showKeyStatus(form: SettingsForm, saved: KeyStatus): void {
+  for (const [id, isSaved] of [
+    ["openaiKey", saved.openai],
+    ["deepgramKey", saved.deepgram],
+  ] as const) {
+    const field = form.field(id);
+    field.value = "";
+    field.placeholder = isSaved ? "saved (hidden)" : "not set";
+  }
+}
+
+function edits(form: SettingsForm): Partial<Profile> {
+  const out: Record<string, string | number> = {};
+  for (const field of form.keyFields()) {
+    const name = field.dataset.key ?? "";
+    if (field.value.trim() === "") continue;
+    out[name] =
+      name === "inter_key_delay_ms" ? Number(field.value) : field.value.trim();
+  }
+  return out as Partial<Profile>;
+}
+
+export type SaveDeps = {
+  form: SettingsForm;
+  settings: Settings;
+  keysSaved(saved: KeyStatus): void;
+  refill(settings: Settings): void;
+  announce(): Promise<void>;
+  invoke?: Invoke;
+};
+
+export async function saveForm(deps: SaveDeps): Promise<string> {
+  const { form, settings, invoke } = deps;
+  const env = { ...settings.env };
+  env.STT_PROVIDER = form.field("provider").value;
+  const typedKeys: [KeyName, string][] = [];
+  for (const [id, name] of [
+    ["openaiKey", "OPENAI_API_KEY"],
+    ["deepgramKey", "DEEPGRAM_API_KEY"],
+  ] as const) {
+    const typed = form.field(id).value.trim();
+    if (!typed) continue;
+    const key = cleanKey(typed);
+    if (!key)
+      return "That key has spaces or symbols a key cannot have. Paste it again.";
+    typedKeys.push([name, key]);
+  }
+  env.PERIOKEY_HOTKEY = form.field("hotkey").value.trim() || "F9";
+  const profile = form.field("profile").value;
+  env.PMS_PROFILE = profile;
+  const next: Settings = {
+    env,
+    mic: form.field("mic").value,
+    profileEdits: { ...settings.profileEdits, [profile]: edits(form) },
+  };
+  try {
+    profilesWith(next.profileEdits);
+  } catch (error) {
+    return error instanceof Error ? error.message : "";
+  }
+  try {
+    for (const [name, key] of typedKeys) await saveKey(name, key, invoke);
+  } catch {
+    return "Could not save the key in the computer's password store. Try again.";
+  }
+  try {
+    await saveSettings(next, invoke);
+  } catch {
+    if (!typedKeys.length) return "Could not save the settings. Try again.";
+    // why: refill would put the old settings back over the user's unsaved choices, so only key fields change.
+    const saved = await loadKeyStatus(invoke).catch(() => UNKNOWN_KEYS);
+    deps.keysSaved(saved);
+    showKeyStatus(form, saved);
+    await deps.announce();
+    return "Keys saved, but the other settings could not be saved. Try again.";
+  }
+  deps.keysSaved(await loadKeyStatus(invoke).catch(() => UNKNOWN_KEYS));
+  deps.refill(next);
+  await deps.announce();
+  return "Saved.";
+}

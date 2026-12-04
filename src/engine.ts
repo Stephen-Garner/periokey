@@ -46,6 +46,7 @@ export type Engine = {
   toggle(): void;
   reconfigure(config: Config, profiles: Map<string, Profile>): void;
   setDesktopWarning(warning: string): void;
+  setConfigBlock(note: string): void;
   broadcastState(): void;
   close(): void;
 };
@@ -123,6 +124,7 @@ export function createEngine(deps: EngineDeps): Engine {
   let recentPhrases: string[] = [];
   let pillStatus = "";
   let desktopWarning = "";
+  let configBlock = "";
   const typing = createSerialQueue((error) =>
     stopListening(
       error instanceof Error && error.message.startsWith("Paused")
@@ -200,6 +202,8 @@ export function createEngine(deps: EngineDeps): Engine {
       return stopListening(deps.noProgramNote);
     // why: the chosen service has no key; the mic stays off rather than sending audio elsewhere.
     if (config.keyMissing) return stopListening(missingKeyNote(config));
+    // why: settings that failed to load are not a first launch; guessing could pick the other service.
+    if (configBlock) return stopListening(configBlock);
     state.listening = true;
     state.note = provider
       ? ""
@@ -409,6 +413,7 @@ export function createEngine(deps: EngineDeps): Engine {
     if (
       message.type === "simulate" &&
       state.mode === "practice" &&
+      !configBlock &&
       typeof message.text === "string"
     )
       handlePhrase(message.text);
@@ -449,6 +454,12 @@ export function createEngine(deps: EngineDeps): Engine {
     setDesktopWarning(warning) {
       desktopWarning = warning;
       broadcastState();
+    },
+    setConfigBlock(note) {
+      if (configBlock && state.note === configBlock) state.note = "";
+      configBlock = note;
+      if (note) stopListening(note);
+      else broadcastState();
     },
     broadcastState,
     close() {

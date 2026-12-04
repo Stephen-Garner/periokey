@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pickProvider } from "../config.ts";
+import { createEngine, type EngineMessage } from "../engine.ts";
 import {
   clearKeys,
   cleanKey,
@@ -14,6 +15,7 @@ import {
   saveSettings,
   profilesSafe,
   profilesWith,
+  readSettings,
   settingsFrom,
 } from "./host.ts";
 
@@ -210,4 +212,82 @@ test("the chosen service in Settings is the one the pill uses, never the other o
   );
   assert.equal(deepgramOnlyOpenAiKey.keyMissing, true);
   assert.equal(deepgramOnlyOpenAiKey.aiFilter, false);
+});
+
+const failing = async <T>(): Promise<T> => {
+  throw new Error("disk busy");
+};
+
+// why: a failed settings read must not look like a first launch and pick the other speech service.
+test("unreadable settings block Start with both keys saved until a clean read", async () => {
+  const sent: EngineMessage[] = [];
+  const connections: string[] = [];
+  const asked: string[] = [];
+  const realSocket = globalThis.WebSocket;
+  Reflect.set(globalThis, "WebSocket", function FakeSocket(url: string) {
+    connections.push(url);
+    throw new Error("no socket in tests");
+  });
+  const keys = { OPENAI_API_KEY: "sk-1", DEEPGRAM_API_KEY: "dg-1" };
+  const first = await readSettings(settingsFrom(""), failing);
+  const engine = createEngine({
+    config: configOf(first.settings, keys),
+    profiles: profilesSafe(first.settings.profileEdits),
+    emit: (message) => sent.push(message),
+    makeInjector: () => null,
+    openAiConnect: (url) => {
+      connections.push(url);
+      throw new Error("no socket in tests");
+    },
+    filter: async (_key, _model, text) => {
+      asked.push(text);
+      return { status: "ignore", reason: "conversation" };
+    },
+  });
+  const lastNote = (): string =>
+    String(sent.filter((m) => m.type === "state").at(-1)?.note);
+  try {
+    engine.setConfigBlock(first.block);
+    engine.toggle();
+    assert.equal(engine.isListening(), false);
+    assert.match(lastNote(), /could not read saved settings/);
+    engine.handle({ type: "simulate", text: "to" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(connections, []);
+    assert.deepEqual(asked, []);
+
+    const good = '{"env":{"STT_PROVIDER":"openai"}}';
+    const next = await readSettings(
+      first.settings,
+      fakeInvoke({ load_settings: good }).invoke,
+    );
+    engine.reconfigure(
+      configOf(next.settings, keys),
+      profilesSafe(next.settings.profileEdits),
+    );
+    engine.setConfigBlock(next.block);
+    assert.equal(lastNote(), "");
+    engine.toggle();
+    assert.equal(engine.isListening(), true);
+    assert.equal(connections.length, 1);
+    assert.match(String(connections[0]), /openai/);
+    engine.toggle();
+
+    const again = await readSettings(next.settings, failing);
+    engine.reconfigure(
+      configOf(again.settings, keys),
+      profilesSafe(again.settings.profileEdits),
+    );
+    engine.setConfigBlock(again.block);
+    engine.toggle();
+    engine.handle({ type: "simulate", text: "to" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(engine.isListening(), false);
+    assert.match(lastNote(), /could not read saved settings/);
+    assert.equal(connections.length, 1);
+    assert.deepEqual(asked, []);
+  } finally {
+    engine.close();
+    Reflect.set(globalThis, "WebSocket", realSocket);
+  }
 });
