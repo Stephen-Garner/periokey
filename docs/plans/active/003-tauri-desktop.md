@@ -45,5 +45,9 @@ Reference code for this slice lives on `origin/build/000-tauri-desktop` (previou
 ## Decision log
 
 - Split the Tauri v2 desktop app from parked Slice 000 (`origin/build/000-tauri-desktop`) into two focused tasks (Task 1: Rust backend + R4.1; Task 2: Desktop TypeScript/HTML/CSS UI + build tooling + R4.2) so each PR is small, cohesive, and converges cleanly within `maxTaskReviewRounds` (4) with unique `Task: 003-1` and `Task: 003-2` review IDs.
+- Task 1 (builder): `tauri.conf.json` points `frontendDist` at `../desktop`, and `tauri::generate_context!` refuses to compile when that folder is missing. Task 2 adds the real `desktop/` files, so Task 1 adds an empty `desktop/.gitkeep` so `cargo check` and `cargo test` pass on this branch alone. Task 2 may delete it once real files land.
+- Task 1 (builder): R4.1: an existing zero-byte or blank `settings.json` fails `load_settings_at` with a fixed message ("the saved settings file is empty or damaged") and leaves the file as it is. `save_settings_at` still overwrites a blank existing file (it holds no keys to move), and `clear_api_keys_at` treats a missing or blank file as nothing to strip.
+- Task 1 fix round 1 (builder): R1.1: `save_settings_at` refuses to write over an existing nonblank `settings.json` that is not valid JSON, returning the fixed "settings are not valid JSON" error. A blank existing file is still replaced. N1.1: when `set_hotkey` cannot restore the old hotkey, it forgets it (`None`) so the next request for it registers again.
+- Task 1 fix round 2 (builder): R2.1: the hotkey state change moved out of `set_hotkey` into `change_hotkey(current, hotkey, unregister_all, register)`, which takes two closures instead of a trait (the simplest shape that lets a test fake the OS shortcut service). `set_hotkey` only locks the state and passes the real `global_shortcut()` calls in.
 
 ## Review
