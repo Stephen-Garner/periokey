@@ -10,7 +10,7 @@ How the head agent starts a builder, a reviewer, or a research worker. Tool name
 
 ## The message
 
-Send only this. The worker's guide file holds everything else, so the message stays the same four or five lines every time.
+Send only this. The worker's guide file holds everything else, so the message stays the same four or five lines every time. Name any head note file (`docs/agents/glossary.md`) by its exact path.
 
 Builder:
 
@@ -19,7 +19,7 @@ You are a builder for <Project>. Read docs/agents/builder.md and follow it.
 Plan: docs/plans/active/<NNN-short-name>.md
 Task: <number and one-line name from the plan's Tasks list; for a chunk, which part>
 Branch: build/<NNN-short-name>
-Earlier note: <"none", or "docs/plans/logs/<NNN-short-name>.md, dated YYYY-MM-DD">
+Earlier note: <"none", "docs/plans/logs/<NNN-short-name>.md, dated YYYY-MM-DD", or a head note file's path>
 ```
 
 Reviewer (first round):
@@ -31,7 +31,7 @@ Branch: build/<NNN-short-name>
 Round: 1
 ```
 
-For a re-check, the last line is: `Round: <N>. Last reviewed commit: <short commit>. Earlier findings: docs/plans/logs/<NNN-short-name>.md, dated YYYY-MM-DD.`
+For a re-check, the last line is: `Round: <N>. Last reviewed commit: <short commit>. Earlier findings: docs/plans/logs/<NNN-short-name>/head-t<task>-r<round>-findings.md`.
 
 Sweep reviewer (one area of the whole project, not one branch):
 

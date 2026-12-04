@@ -12,7 +12,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ago, decide, flaggedFile, isCargoTargetDir, isCargoTargetTag, isGeneratedExpoEnv, lsofProblem, newestChange, parseArgs, parseLsof, parseWorktreeList, preciousIgnored, processesIn, reflogCommits, threadsToCheck, IDLE_MS, FILE_LIMIT } from './clean-worktrees.mjs';
+import { ago, decide, dropWatchmanWatch, flaggedFile, isCargoTargetDir, isCargoTargetTag, isGeneratedExpoEnv, isReadOnlyBranch, isReadOnlyReflog, lsofProblem, newestChange, parseArgs, parseLsof, parseWorktreeList, preciousIgnored, processesIn, reflogCommits, threadsToCheck, IDLE_MS, FILE_LIMIT, IGNORED_COMMANDS } from './clean-worktrees.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'clean-worktrees.mjs');
 const NOW = 1_800_000_000_000;
@@ -54,6 +54,59 @@ test('a worktree with commits not in the base branch is left alone, however old 
   const unmerged = { ...finished, merged: false, lastChangeMs: NOW - 365 * 24 * HOUR };
   assert.deepEqual(decide(unmerged, NOW), { action: 'leave', reasons: ['it has commits that are not in origin/main'] });
   assert.equal(decide({ ...unmerged, isMain: true }, NOW).action, 'keep');
+});
+
+test('only a detached HEAD, a t3/* branch, or a worktree-* branch counts as a read-only reviewer folder', () => {
+  for (const b of [null, 't3/review-x', 'worktree-abc']) assert.equal(isReadOnlyBranch(b), true, String(b));
+  for (const b of ['build/001-x', 'lead/001-x', 'main', 'my-review', 'xt3/a', 'worktree', 't3/a*', 't3/a?', 't3/[a]', undefined]) assert.equal(isReadOnlyBranch(b), false, String(b));
+});
+
+const [SHA_A, SHA_B, ZERO] = ['a'.repeat(40), 'b'.repeat(40), '0'.repeat(40)];
+const reflogLine = (oldSha, newSha, reason) => `${oldSha} ${newSha} t <t@t> 1796387750 -0700${reason === undefined ? '' : `\t${reason}`}`;
+test('a HEAD history is read-only only when every entry is a creation, a no-op, or a checkout', () => {
+  const created = reflogLine(ZERO, SHA_A); // git writes no reason on a worktree's first line
+  const ok = [created, reflogLine(SHA_A, SHA_A, 'reset: moving to HEAD'), reflogLine(SHA_A, SHA_B, 'checkout: moving from main to x'), reflogLine(SHA_B, SHA_A, 'switch: moving')];
+  assert.equal(isReadOnlyReflog(ok.join('\n') + '\n'), true);
+  for (const reason of ['commit: x', 'commit (amend): x', 'merge feature: Fast-forward', 'cherry-pick: x', 'revert: x', 'rebase (finish): x', 'pull: Fast-forward', 'am: x', 'reset: moving to feature', 'branch: x']) {
+    assert.equal(isReadOnlyReflog(`${created}\n${reflogLine(SHA_A, SHA_B, reason)}\n`), false, reason);
+  }
+  for (const bad of ['', '\n', reflogLine(ZERO, SHA_A, 'commit (initial): x'), reflogLine(SHA_A, SHA_A), 'junk', reflogLine(SHA_A, ZERO, 'checkout: x'), reflogLine('a1', SHA_A, 'checkout: x'), `${created}\nnot a line`]) {
+    assert.equal(isReadOnlyReflog(bad), false, bad);
+  }
+});
+
+test('a disallowed reason is refused even on a creation line or a no-op line', () => {
+  for (const reason of ['cherry-pick: x', 'commit: x', 'commit (initial): x', 'merge feature: Fast-forward', 'revert: x', 'rebase (finish): x', 'pull: Fast-forward', 'am: x']) {
+    assert.equal(isReadOnlyReflog(reflogLine(ZERO, SHA_A, reason) + '\n'), false, `created: ${reason}`);
+    assert.equal(isReadOnlyReflog(`${reflogLine(ZERO, SHA_A)}\n${reflogLine(SHA_A, SHA_A, reason)}\n`), false, `no-op: ${reason}`);
+  }
+  assert.equal(isReadOnlyReflog(reflogLine(ZERO, SHA_A, 'checkout: moving from t3/x to aaaa') + '\n'), true);
+  for (const reason of ['reset: moving to feature', 'branch: x', 'unknown']) assert.equal(isReadOnlyReflog(reflogLine(ZERO, SHA_A, reason) + '\n'), false, `created: ${reason}`);
+});
+
+test('a HEAD history line without the full name, email, time, and zone header is refused', () => {
+  for (const bad of [`${ZERO} ${SHA_A}`, `${ZERO} ${SHA_A}\tcheckout: x`, `${ZERO} ${SHA_A} t 1796387750 -0700`, `${ZERO} ${SHA_A} t <t@t> -0700`, `${ZERO} ${SHA_A} t <t@t> 1796387750`, `${ZERO} ${SHA_A} <t@t> 1796387750 -0700`]) {
+    assert.equal(isReadOnlyReflog(bad + '\n'), false, bad);
+  }
+  assert.equal(isReadOnlyReflog(`${reflogLine(ZERO, SHA_A)}\n${SHA_A} ${SHA_A}\treset: moving to HEAD\n`), false);
+});
+
+test('an empty or blank reason is allowed only on the creation line, never on a later no-op line', () => {
+  const created = reflogLine(ZERO, SHA_A);
+  for (const reason of ['', ' ', '\t', '   ']) {
+    assert.equal(isReadOnlyReflog(`${created}\n${reflogLine(SHA_A, SHA_A, reason)}\n`), false, JSON.stringify(reason));
+  }
+  assert.equal(isReadOnlyReflog(reflogLine(ZERO, SHA_A, '') + '\n'), true, 'creation with a tab and no reason');
+  assert.equal(isReadOnlyReflog(`${created}\n${reflogLine(SHA_A, SHA_A, 'reset: moving to HEAD')}\n`), true);
+});
+
+test('a read-only folder with no new commits is removed only when every other guard passes', () => {
+  const ro = { ...finished, merged: false, readOnlyZeroCommit: true };
+  assert.deepEqual(decide(ro, NOW), { action: 'remove', reasons: ['read-only worktree with no new commits, every commit in its history is also on a remote branch, a tag, or another branch, nothing running, no file changed for 2 days (ignored build and package folders are treated as rebuildable)'] });
+  for (const change of [{ dirty: true }, { preciousIgnored: 'private/' }, { openPr: true }, { t3Thread: 'Review' }, { processes: [{ pid: 7, command: 'node' }] }, { lastChangeMs: NOW - 60_000 }, { lostCommit: 'abc1234' }, { moved: true }]) {
+    assert.equal(decide({ ...ro, ...change }, NOW).action, 'keep', JSON.stringify(change));
+  }
+  assert.equal(decide({ ...ro, readOnlyZeroCommit: false }, NOW).action, 'leave');
 });
 
 test('the default quiet time is 15 minutes, and a custom one is honored', () => {
@@ -119,6 +172,31 @@ test('finds programs with a working folder or an open file inside a worktree, no
   assert.deepEqual(processesIn('/wt/one', procs, new Set([10, 11])), []);
   // Ignoring a program never hides the script itself from the lsof sanity check.
   assert.match(lsofProblem('p1\ncnode\nfcwd\nn/\n', '', 7), /did not list this script/);
+});
+
+test('a watchman file watcher never counts as a program using a worktree', () => {
+  const procs = parseLsof('p20\ncwatchman\nf5\nn/wt/one/src\np21\ncnode\nfcwd\nn/wt/one\np22\nczsh\nf3\nn/wt/one/a.ts\n');
+  assert.deepEqual([...IGNORED_COMMANDS], ['watchman']);
+  assert.deepEqual(processesIn('/wt/one', procs).map((p) => p.command), ['node', 'zsh']);
+  assert.deepEqual(processesIn('/wt/one', procs, new Set(), new Set()).map((p) => p.command), ['watchman', 'node', 'zsh'], 'an empty set ignores no program');
+  assert.deepEqual(processesIn('/wt/one', procs, new Set(), new Set(['zsh'])).map((p) => p.command), ['watchman', 'node']);
+});
+
+test('drops the watchman watch only when watchman holds files inside the worktree, and never throws', () => {
+  const calls = [];
+  const runFn = (...args) => { calls.push(args); return { status: 0 }; };
+  const held = parseLsof('p20\ncwatchman\nf5\nn/wt/one/src\n');
+  assert.equal(dropWatchmanWatch('/wt/one', held, runFn), true);
+  assert.deepEqual(calls, [['watchman', ['watch-del', '/wt/one'], { stdio: 'ignore', timeout: 5_000 }]]);
+  calls.length = 0;
+  assert.equal(dropWatchmanWatch('/wt/one', parseLsof('p20\ncwatchman\nf5\nn/wt/one\n'), runFn), true, 'the folder itself counts');
+  assert.equal(calls.length, 1);
+  calls.length = 0;
+  for (const text of ['p20\ncwatchman\nf5\nn/wt/one-b\n', 'p21\ncnode\nfcwd\nn/wt/one\n', '']) assert.equal(dropWatchmanWatch('/wt/one', parseLsof(text), runFn), false, text);
+  assert.deepEqual(calls, [], 'no watchman inside the worktree, no call');
+  const missing = () => { throw Object.assign(new Error('spawnSync watchman ENOENT'), { code: 'ENOENT' }); };
+  assert.equal(dropWatchmanWatch('/wt/one', held, missing), true, 'a missing watchman does not throw');
+  assert.equal(dropWatchmanWatch('/wt/one', held, () => ({ status: 1, error: new Error('ENOENT') })), true, 'a failed watchman does not throw');
 });
 
 test('treats an lsof warning or partial output as unknown', () => {
@@ -223,6 +301,8 @@ test('Tauri\'s generated schema files under gen/ stop blocking only when confirm
     assert.equal(preciousIgnored(`${path}\0`, ...app({ 'crates/console/gen': undefined })), path, `${path} with an unreadable gen/`);
   }
   assert.equal(preciousIgnored('crates/console/gen/apple/\0', ...app()), 'crates/console/gen/apple/');
+  const linux = { 'crates/console/gen/schemas': ['capabilities.json', 'linux-schema.json'], 'crates/console/gen/schemas/linux-schema.json': '{}' };
+  for (const path of ['crates/console/gen/', 'crates/console/gen/schemas/']) assert.equal(preciousIgnored(`${path}\0`, ...app(linux)), null, `${path} with linux-schema.json`);
   assert.equal(preciousIgnored('crates/console/gen\0', ...app()), 'crates/console/gen', 'a FILE named gen');
   // A worktree with confirmed schemas but another reason to stay is still kept.
   const facts = { ...finished, preciousIgnored: preciousIgnored('crates/console/gen/\0', ...app()), openPr: true };
@@ -1024,4 +1104,77 @@ test('--ignore-pid lets the just-merged worktree go while the merge runs in it, 
     for (const k of kids) k.kill();
     s.cleanup();
   }
+});
+
+test('end to end: removes idle zero-commit read-only reviewer folders on unmerged commits only when every commit is safe elsewhere', () => {
+  const s = sandbox();
+  try {
+    const { sh, repo, base } = s;
+    const add = (name, args, at = 'feature') => { const p = join(base, name); sh(['worktree', 'add', '-q', ...args, p, at], repo); return p; };
+    const feature = s.wt(join(base, 'feature'), ['-b', 'feature']); s.commitIn(feature, 'f.txt'); // unmerged, kept by its branch
+    const removed = [add('detached', ['--detach']), add('review-1', ['-b', 't3/review-1']), add('wt-abc', ['-b', 'worktree-abc'])];
+    const others = ['build/001-x', 'lead/001-x', 'my-review'].map((b, i) => add(`other-${i}`, ['-b', b]));
+    const only = sh(['commit-tree', 'HEAD^{tree}', '-p', 'feature', '-m', 'only'], repo).trim();
+    const ownBranchOnly = add('review-2', ['-b', 't3/review-2'], only);
+    const reset = add('review-3', ['-b', 't3/review-3'], 'origin/main'); sh(['reset', '-q', '--hard', 'feature'], reset);
+    const committed = add('review-5', ['-b', 't3/review-5']); s.commitIn(committed, 'c.txt'); sh(['push', '-q', 'origin', 'HEAD:saved'], committed);
+    const precious = add('review-4', ['-b', 't3/review-4']); mkdirSync(join(precious, 'private')); writeFileSync(join(precious, 'private', 'notes.txt'), 'only copy');
+    const r = s.run(['--delete']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    for (const p of removed) assert.match(verdictFor(r.stdout, p), /remove: read-only worktree with no new commits/);
+    for (const p of removed) assert.equal(existsSync(p), false, `${p} is removed`);
+    for (const p of [...others, ownBranchOnly, reset, committed]) assert.match(verdictFor(r.stdout, p), /left alone: it has commits that are not in origin\/main/, p);
+    assert.match(verdictFor(r.stdout, precious), /kept: it holds ignored files that may be the only copy \(private\/\)/);
+    for (const p of [feature, ...others, ownBranchOnly, reset, committed, precious]) assert.ok(existsSync(p), `${p} is kept`);
+    assert.match(sh(['branch', '--list', 't3/review-1'], repo), /t3\/review-1/, 'no branch is deleted');
+  } finally { s.cleanup(); }
+});
+
+test('end to end: a read-only folder with a paused bisect, an orphan cherry-pick, or a cut-short HEAD history is left alone', () => {
+  const s = sandbox();
+  try {
+    const { sh, repo, base } = s;
+    const add = (name, args, at = 'feature') => { const p = join(base, name); sh(['worktree', 'add', '-q', ...args, p, at], repo); return p; };
+    const feature = s.wt(join(base, 'feature'), ['-b', 'feature']); s.commitIn(feature, 'f.txt'); // unmerged, saved on its own branch
+    const control = add('detached', ['--detach']); // the same shape with nothing odd: removed
+    const bisect = add('bisect', ['--detach']); sh(['bisect', 'start'], bisect); sh(['bisect', 'bad'], bisect);
+    const orphan = join(base, 'orphan'); sh(['worktree', 'add', '-q', '--orphan', '-b', 't3/review-6', orphan], repo);
+    sh(['cherry-pick', 'feature'], orphan); sh(['tag', 'picked', 'HEAD'], orphan); // its one commit is saved by a tag
+    const cut = add('cut', ['--detach']);
+    const cutLog = join(sh(['rev-parse', '--absolute-git-dir'], cut).trim(), 'logs', 'HEAD');
+    writeFileSync(cutLog, readFileSync(cutLog, 'utf8').split(' ').slice(0, 2).join(' ') + '\n');
+    const r = s.run(['--delete']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(verdictFor(r.stdout, control), /remove: read-only worktree with no new commits/);
+    for (const p of [bisect, orphan, cut]) assert.match(verdictFor(r.stdout, p), /left alone: it has commits that are not in origin\/main/, p);
+    for (const p of [feature, bisect, orphan, cut]) assert.ok(existsSync(p), `${p} is kept`);
+  } finally { s.cleanup(); }
+});
+
+test('end to end: a read-only folder with a stopped multi-commit cherry-pick or a blank no-op reason is left alone', () => {
+  const s = sandbox();
+  try {
+    const { sh, repo, base } = s;
+    const add = (name, args, at = 'feature') => { const p = join(base, name); sh(['worktree', 'add', '-q', ...args, p, at], repo); return p; };
+    const feature = s.wt(join(base, 'feature'), ['-b', 'feature']); s.commitIn(feature, 'f.txt'); // unmerged, saved on its own branch
+    const control = add('detached', ['--detach']); // the same shape with nothing odd: removed
+    // git stops on the merge commit before picking anything: the files stay clean, but sequencer/todo holds the rest.
+    const merge = sh(['commit-tree', 'feature^{tree}', '-p', 'feature', '-p', 'origin/main', '-m', 'merge'], repo).trim();
+    const picking = add('picking', ['--detach']);
+    const pick = spawnSync('git', ['cherry-pick', merge, 'feature'], { cwd: picking, encoding: 'utf8' });
+    assert.notEqual(pick.status, 0, 'the cherry-pick stops on the merge commit');
+    const pickGitDir = sh(['rev-parse', '--absolute-git-dir'], picking).trim();
+    assert.ok(existsSync(join(pickGitDir, 'sequencer', 'todo')), 'the saved pick list is in sequencer/todo');
+    assert.equal(sh(['status', '--porcelain'], picking), '', 'the files are clean');
+    const blank = add('blank', ['--detach']);
+    const blankLog = join(sh(['rev-parse', '--absolute-git-dir'], blank).trim(), 'logs', 'HEAD');
+    const head = sh(['rev-parse', 'HEAD'], blank).trim();
+    writeFileSync(blankLog, readFileSync(blankLog, 'utf8') + `${head} ${head} t <t@t> 1796387750 -0700\t \n`);
+    const r = s.run(['--delete']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(verdictFor(r.stdout, control), /remove: read-only worktree with no new commits/);
+    for (const p of [picking, blank]) assert.match(verdictFor(r.stdout, p), /left alone: it has commits that are not in origin\/main/, p);
+    for (const p of [feature, picking, blank]) assert.ok(existsSync(p), `${p} is kept`);
+    assert.ok(existsSync(join(pickGitDir, 'sequencer', 'todo')), 'the saved pick list survives');
+  } finally { s.cleanup(); }
 });
