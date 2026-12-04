@@ -108,3 +108,21 @@ All 8 findings done in `525e718` on `build/003-tauri-desktop-2`.
 
 Handoff: files changed: `src/desktop/host.ts` (platform check), `pill.ts` (wiring, N1.1), `settings-state.ts` + test (R1.2), `settings.ts` (R1.2 wiring, N1.2, N1.4), `save-form.ts` + test (R1.3), `host.test.ts` (R1.1 test, R1.4), `desktop/settings.html` (N1.3). Left: Round 2 review. Trap: `navigator.platform` is deprecated but still filled in WebView2 and WKWebView; `userAgent` is the fallback.
 
+## 2026-12-04: Task 2 Round 2 review findings (Astra + Neon High)
+
+- Codex Astra verdict: changes needed on `dd3dc5b` (1 important, 0 nit, `LEVEL: standard`; official receipt `docs/receipts/003-2-f5abae29.json`; all 3 weakenings allowed; R1.1, R1.3, R1.4, N1.1 to N1.4 accepted).
+- Gemini 4 Neon High verdict: approve on `dd3dc5b` (0 important, 2 nit, `LEVEL: standard`; all 3 weakenings allowed; all Round 1 findings accepted).
+
+Findings to fix on `build/003-tauri-desktop-2`:
+
+- **R2.1 Important** (Astra), `src/desktop/settings.ts:141` / `src/desktop/settings-state.ts`: Save can overwrite recovered settings while a mode change is still saving. When the first settings read fails, selecting a mode recovers the saved settings (flipping `unread` to false) and starts `save(...)`, and while that mode write is still in flight, pressing Save passes the unread check and saves stale blank form fields (overwriting the saved microphone, provider, and program name). Fix in `src/desktop/settings-state.ts` and `src/desktop/settings.ts`:
+  - Keep a busy/in-flight guard in `settings-state.ts` (or keep `formReady` / busy lock until the pending mode switch or save finishes AND the caller has repopulated the form with the recovered settings) so `prepareSave` and `switchMode` both refuse/no-op with a `"busy"` (or `"reloaded"`) outcome while any write is pending, AND in `settings.ts` disable the Save button and both mode buttons until the pending change finishes and the form displays the recovered values!
+  - Add a unit test in `src/desktop/settings-state.test.ts` that lets the initial read fail, starts a mode change whose `save` promise is held open after the retry recovers the saved microphone, calls `prepareSave` (and/or a second mode change) before releasing the held write, verifies Save is blocked (does not return `"write"`), releases the write, and verifies the recovered settings survive cleanly. Prove CORE-9: temporarily removing the busy lock fails the new test.
+- **N2.1 Nit** (Neon High), `src/desktop/settings.ts:332`: In `listMicsIfHidden`, set `micsHidden = false` synchronously before calling `void listMics()` so back-to-back `visibilitychange` and `focus` events when the Settings window first opens do not start two concurrent `listMics()` / `getUserMedia()` calls.
+- **N2.2 Nit** (Neon High), `src/desktop/settings.ts:124`: In `reloaded()`, refill the profile dropdown from the freshly loaded `config.profile` (not stale `view?.profile`), so if both pill and Settings failed to read `settings.json` on startup while the saved file uses a non-default profile like `generic`, the reloaded form shows the saved profile instead of stale `"eaglesoft"`.
+
+Fix builder instructions:
+- Create branch `build/003-tauri-desktop-2-fix2` from `origin/build/003-tauri-desktop-2` and push to `origin/build/003-tauri-desktop-2` (`git push origin HEAD:build/003-tauri-desktop-2`) so PR #29 updates in place.
+- Answer R2.1, N2.1, and N2.2 in `docs/findings/build-003-tauri-desktop-2.md` (10 to 300 chars per note).
+- Run `pnpm run build:desktop` (leaving `desktop/js/` untracked/gitignored), all `src/desktop/*.test.ts` and `src/engine.test.ts`, `node scripts/merge-pr.mjs --check --fast`, and `docs/verify.md` practice smoke test (stop server by PID only), and stamp the product-code commit `Verified: ran, tests, checks`.
+
