@@ -8,3 +8,6 @@
 - N1.2 Nit: fixed: settings.ts awaits tauri.event.listen("engine-out") before it sends hello, so hello cannot race ahead of the listener.
 - N1.3 Nit: fixed: desktop/settings.html marks bleeding unverified, matching README.md and docs/spec.md; previous tooth, 10 to 15 mm, and program file name were already marked.
 - N1.4 Nit: fixed: listMics skips the getUserMedia ask while document.hidden, and lists mics again on visibilitychange or window focus while names are still hidden.
+- R2.1 Important: fixed: settings-state.ts exclusive() runs one write at a time and returns SETTINGS_BUSY otherwise; Save and mode switches run inside it with the form refill, and their buttons stay disabled; settings-state.test.ts fails without the lock.
+- N2.1 Nit: fixed: listMicsIfHidden sets micsHidden = false before it starts listMics, so back-to-back visibilitychange and focus start one mic ask.
+- N2.2 Nit: fixed: reloaded() calls fillForm(true), which picks the profile from the freshly loaded settings instead of the stale view.profile.

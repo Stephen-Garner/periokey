@@ -126,3 +126,11 @@ Fix builder instructions:
 - Answer R2.1, N2.1, and N2.2 in `docs/findings/build-003-tauri-desktop-2.md` (10 to 300 chars per note).
 - Run `pnpm run build:desktop` (leaving `desktop/js/` untracked/gitignored), all `src/desktop/*.test.ts` and `src/engine.test.ts`, `node scripts/merge-pr.mjs --check --fast`, and `docs/verify.md` practice smoke test (stop server by PID only), and stamp the product-code commit `Verified: ran, tests, checks`.
 
+
+## 2026-12-04 builder: Task 2 fix round 2 (R2.1, N2.1, N2.2)
+
+- R2.1 done: `exclusive()` lock in `src/desktop/settings-state.ts`; Save and mode switches in `src/desktop/settings.ts` run inside it (form refill included) with Save and mode buttons disabled. Test: `settings-state.test.ts` "Save and a second mode switch are refused while a recovering mode switch is still saving". CORE-9: with `if (busy)` changed to `if (false)`, that test failed (3 pass, 1 fail); restored, 4 pass.
+- N2.1 done: `listMicsIfHidden` clears `micsHidden` before `listMics()`. No unit test (DOM-only startup code in `settings.ts`, which has no test harness).
+- N2.2 done: `reloaded()` calls `fillForm(true)`, which uses the saved profile. No unit test, same reason.
+- Run: `pnpm run build:desktop` ok (`desktop/js/` stays untracked). Tests: host 20, mic-sync 4, reload 3, save-form 2, settings-state 4, engine 45, all pass. `docs/verify.md` practice smoke via agent-browser on port 4321: generic profile, the three phrases accepted, last keys sent ⌫; server stopped by PID.
+- Handoff: files changed: `src/desktop/settings-state.ts` (lock), `src/desktop/settings-state.test.ts` (new test), `src/desktop/settings.ts` (lock use, disabled buttons, N2.1, N2.2). Left: review. Trap: `pnpm start &` gives the `pnpm` PID; the `node src/server.ts` child keeps running after `kill $!`, so also stop the child by its own PID.
