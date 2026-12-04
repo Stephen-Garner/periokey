@@ -53,6 +53,16 @@ export function parseBaaAck(raw: string | undefined): Provider[] {
   return [...found];
 }
 
+// why: a checkbox for one service must never add or drop the other service's BAA, and junk tokens are cleaned out.
+export function updateBaaAckEnv(
+  existing: string | undefined,
+  provider: Provider,
+  acknowledged: boolean,
+): string {
+  const others = parseBaaAck(existing).filter((name) => name !== provider);
+  return (acknowledged ? [...others, provider] : others).join(",");
+}
+
 export function readConfig(env: Record<string, string | undefined>): Config {
   const deepgramKey = env.DEEPGRAM_API_KEY?.trim() ?? "";
   const openAiKey = env.OPENAI_API_KEY?.trim() ?? "";

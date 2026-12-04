@@ -361,3 +361,57 @@ body.settings {
   max-height: 180px;
   overflow: auto;
 }
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 12px/1.4 var(--mono);
+  color: var(--ink-2);
+}
+.badge {
+  font: 11px/1.4 var(--mono);
+  padding: 2px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  color: var(--ink-3);
+}
+.badge[data-tone="ok"] {
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+.badge[data-tone="warn"] {
+  border-color: var(--warn);
+}
+.tester {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.tester-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel-2);
+}
+.tester-row .what {
+  flex: 1 1 200px;
+  min-width: 0;
+  font: 12px/1.4 var(--mono);
+  color: var(--ink-2);
+}
+.tester-row code {
+  font: 12px/1.4 var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+#detectStatus[data-tone="warn"] {
+  color: var(--warn);
+}

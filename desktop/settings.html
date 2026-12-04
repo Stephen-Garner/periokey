@@ -66,6 +66,16 @@
             ><select id="profile" class="in"></select
           ></label>
         </div>
+        <div class="row baa">
+          <label class="check"
+            ><input id="baaAck" type="checkbox" /><span id="baaLabel"
+              >the office has a signed HIPAA BAA with Deepgram</span
+            ></label
+          >
+          <span id="baaBadge" class="badge" data-tone="warn"
+            >no BAA saved: live mode stays off</span
+          >
+        </div>
       </div>
     </section>
 
@@ -131,6 +141,37 @@
           </button>
           <span id="saved" class="msg"></span>
         </div>
+      </div>
+    </section>
+
+    <section class="pane" id="onboarding">
+      <div class="pane-head">
+        <h2>Office setup &amp; 60-second key tester</h2>
+        <span class="lbl">tests type only into the dental software</span>
+      </div>
+      <div class="pane-body">
+        <p class="msg">
+          Open the dental software on a practice patient, never a real one.
+          Press a button below, then click the dental software window before the
+          countdown ends.
+        </p>
+        <div class="row">
+          <button id="detect" class="btn" type="button">
+            detect active window (3s)
+          </button>
+          <button id="detectCancel" class="btn" type="button" hidden>
+            cancel
+          </button>
+          <button id="useProgram" class="btn" type="button" hidden>
+            use detected program
+          </button>
+          <button id="markTarget" class="btn" type="button" data-write hidden>
+            mark window &amp; program verified
+          </button>
+        </div>
+        <p id="detectStatus" class="msg" aria-live="polite"></p>
+        <div id="tester" class="tester"></div>
+        <p id="testStatus" class="msg" aria-live="polite"></p>
       </div>
     </section>
 
