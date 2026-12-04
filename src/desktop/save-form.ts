@@ -2,7 +2,9 @@ import { updateBaaAckEnv } from "../config.ts";
 import { VERIFIABLE_KEYS, type Profile } from "../keymap.ts";
 import {
   cleanKey,
+  foldCustomEdits,
   loadKeyStatus,
+  profilesSafe,
   profilesWith,
   sameChecked,
   saveKey,
@@ -59,9 +61,12 @@ const TARGET_KEYS: readonly string[] = ["window_match", "program_match"];
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const passes = (candidate: ProfileEdits): boolean => {
+const passes = (
+  candidate: ProfileEdits,
+  custom: Record<string, Profile> | undefined,
+): boolean => {
   try {
-    profilesWith(candidate);
+    profilesWith(candidate, custom);
     return true;
   } catch {
     return false;
@@ -75,25 +80,35 @@ export function keptFromEdit(
   previous: Partial<Profile> | undefined,
   fresh: Partial<Profile>,
   onForm: Set<string>,
+  custom?: Record<string, Profile>,
 ): Partial<Profile> {
   const old: Record<string, unknown> = isPlainObject(previous) ? previous : {};
   const hidden = Object.entries(old).filter(
     ([name]) => name !== "verified" && !onForm.has(name),
   );
-  const kept: Record<string, unknown> = passes({
-    [profile]: { ...Object.fromEntries(hidden), ...fresh },
-  })
+  const kept: Record<string, unknown> = passes(
+    { [profile]: { ...Object.fromEntries(hidden), ...fresh } },
+    custom,
+  )
     ? Object.fromEntries(hidden)
     : Object.fromEntries(
         hidden.filter(([name, value]) =>
-          passes({ [profile]: { ...fresh, [name]: value } }),
+          passes({ [profile]: { ...fresh, [name]: value } }, custom),
         ),
       );
-  // why: a hand-edited "verified": null or [] reads as no checks, so Save can still repair the file.
-  const verified = old.verified;
-  // why: compare against the shipped profile, not the fallback Settings shows when the saved edit is invalid.
-  const base = profilesWith({}).get(profile) as
+  // why: compare against the shipped or saved custom profile, not the fallback Settings shows when the saved edit is invalid.
+  const base = profilesSafe({}, custom).get(profile) as
     Record<string, unknown> | undefined;
+  // why: a custom profile keeps its checks in itself, not in an edit, so a target change must clear those too.
+  const isCustom = !!custom && Object.hasOwn(custom, profile);
+  const ownChecks =
+    isCustom && isPlainObject(base?.verified) ? base.verified : {};
+  // why: a hand-edited "verified": null or [] reads as no checks, so Save can still repair the file.
+  const verified = isPlainObject(old.verified)
+    ? { ...ownChecks, ...old.verified }
+    : isCustom
+      ? ownChecks
+      : old.verified;
   if (!isPlainObject(verified) || !base) return kept as Partial<Profile>;
   const before = { ...base, ...old };
   const after = { ...base, ...kept, ...fresh };
@@ -155,7 +170,7 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
   const profile = form.field("profile").value;
   env.PMS_PROFILE = profile;
   const fresh = formEdits(form);
-  const next: Settings = {
+  const edited: Settings = {
     env,
     mic: form.field("mic").value,
     profileEdits: {
@@ -167,12 +182,18 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
           settings.profileEdits[profile],
           fresh,
           onFormFields(form),
+          settings.customProfiles,
         ),
       },
     },
+    ...(settings.customProfiles
+      ? { customProfiles: settings.customProfiles }
+      : {}),
   };
+  let next: Settings;
   try {
-    profilesWith(next.profileEdits);
+    profilesWith(edited.profileEdits, edited.customProfiles);
+    next = foldCustomEdits(edited);
   } catch (error) {
     return error instanceof Error ? error.message : "";
   }

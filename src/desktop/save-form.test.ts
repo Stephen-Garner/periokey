@@ -491,3 +491,110 @@ for (const [what, move] of [
     assert.equal(profile?.verified?.undo, false);
   });
 }
+
+const clinic = {
+  name: "clinic",
+  label: "Clinic",
+  window_match: "Chart",
+  program_match: "chart.exe",
+  ten_to_fifteen: "two_digits",
+  after_each_depth: "none",
+  bleeding: "b",
+  undo: "backspace",
+  skip: "right",
+  prev_tooth: "left",
+  inter_key_delay_ms: 40,
+  bleeding_steps_back_first: false,
+  verified: {
+    window_match: true,
+    program_match: true,
+    bleeding: true,
+    undo: true,
+    skip: true,
+  },
+};
+
+function customForm(keys: Record<string, string>): SettingsForm {
+  const { form } = fakeForm({
+    provider: "deepgram",
+    openaiKey: "",
+    deepgramKey: "",
+    hotkey: "F9",
+    profile: "clinic",
+    mic: "",
+  });
+  return {
+    ...form,
+    keyFields: () =>
+      Object.entries(keys).map(([key, value]) => ({
+        value,
+        dataset: { key },
+      })),
+  };
+}
+
+async function saveCustom(keys: Record<string, string>): Promise<Settings> {
+  let written: Settings | null = null;
+  const invoke = async <T>(
+    command: string,
+    args?: Record<string, unknown>,
+  ): Promise<T> => {
+    if (command === "save_settings") written = settingsFrom(String(args?.json));
+    return (command === "api_key_status" ? {} : null) as T;
+  };
+  const note = await saveForm({
+    form: customForm(keys),
+    settings: settingsFrom(
+      JSON.stringify({
+        env: { PMS_PROFILE: "clinic" },
+        profileEdits: { eaglesoft: { bleeding: "x" } },
+        customProfiles: { clinic },
+      }),
+    ),
+    invoke,
+    keysSaved: () => {},
+    refill: () => {},
+    announce: async () => {},
+  });
+  assert.equal(note, "Saved.");
+  assert.ok(written);
+  return written;
+}
+
+const onFormNow = {
+  label: "Clinic",
+  window_match: "Chart",
+  program_match: "chart.exe",
+  bleeding: "b",
+  undo: "backspace",
+  skip: "right",
+};
+
+test("Save on a custom profile stores the edit in the profile itself and keeps other edits", async () => {
+  const saved = await saveCustom({ ...onFormNow, label: "Clinic Room 2" });
+  const profile = saved.customProfiles?.clinic;
+  assert.equal(profile?.label, "Clinic Room 2");
+  assert.equal("clinic" in saved.profileEdits, false);
+  assert.deepEqual(saved.profileEdits.eaglesoft, { bleeding: "x" });
+  assert.equal(profile?.verified?.bleeding, true, "a label edit keeps checks");
+  assert.equal(profile?.verified?.window_match, true);
+});
+
+test("Save on a custom profile drops only the check on a key that changed", async () => {
+  const saved = await saveCustom({ ...onFormNow, bleeding: "n" });
+  const verified = saved.customProfiles?.clinic?.verified;
+  assert.equal(verified?.bleeding, false);
+  assert.equal(verified?.undo, true);
+});
+
+for (const [what, move] of [
+  ["window", { window_match: "Other Chart" }],
+  ["program", { program_match: "other.exe" }],
+] as const) {
+  test(`Save on a custom profile after moving the ${what} drops every key check`, async () => {
+    const saved = await saveCustom({ ...onFormNow, ...move });
+    const verified = saved.customProfiles?.clinic?.verified ?? {};
+    for (const field of ["bleeding", "undo", "skip"] as const)
+      assert.equal(verified[field], false, field);
+  });
+}

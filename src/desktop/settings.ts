@@ -8,8 +8,10 @@ import type { Action } from "../parser.ts";
 import { SITES_PER_TOOTH, TEETH, applyToChart, emptyChart } from "../chart.ts";
 import { parseBaaAck, pickProvider, type Provider } from "../config.ts";
 import {
+  activeProfile,
   clearKeys,
   configOf,
+  isShippedProfile,
   loadKeyStatus,
   loadSettings,
   profilesSafe,
@@ -38,6 +40,14 @@ import {
   withVerifiedFlag,
   type KeyTestStep,
 } from "./onboarding.ts";
+import {
+  IMPORT_MAX_BYTES,
+  createCustomProfile,
+  deleteCustomProfile,
+  duplicateProfile,
+  exportProfileJson,
+  importProfileJson,
+} from "./custom-profiles.ts";
 import {
   SETTINGS_BUSY,
   SETTINGS_READ_ERROR,
@@ -79,9 +89,15 @@ const send = (message: Record<string, unknown>): void => {
   void tauri.event.emit("engine-in", message);
 };
 
+// why: the label field is switched off for a shipped profile, so its label is never saved as an edit.
 function keyFields(): HTMLInputElement[] {
-  return [...document.querySelectorAll<HTMLInputElement>("[data-key]")];
+  return [
+    ...document.querySelectorAll<HTMLInputElement>("[data-key]:not(:disabled)"),
+  ];
 }
+
+const allProfiles = () =>
+  profilesSafe(settings.profileEdits, settings.customProfiles);
 
 const form: SettingsForm = {
   field: (id) => el<HTMLInputElement>(id),
@@ -158,18 +174,30 @@ function fillForm(savedProfile = false): void {
   showKeyStatus(form, saved);
   fillBaa();
   el("hotkey").value = config.hotkey;
-  const profiles = profilesSafe(settings.profileEdits);
+  fillProfiles((savedProfile ? undefined : view?.profile) ?? config.profile);
+}
+
+function fillProfiles(wanted: string): void {
+  const profiles = allProfiles();
   const select = el<HTMLSelectElement>("profile");
   select.replaceChildren(
     ...[...profiles.values()].map((p) => new Option(p.label, p.name)),
   );
-  select.value = (savedProfile ? undefined : view?.profile) ?? config.profile;
+  select.value = activeProfile(wanted, profiles);
   fillKeys(profiles.get(select.value));
 }
+
+let deleteArmed = "";
 
 function fillKeys(profile: Profile | undefined): void {
   if (!profile) return;
   el("keysHeading").textContent = `${profile.label} keys`;
+  const custom = !isShippedProfile(profile.name);
+  el("labelField").hidden = !custom;
+  keyInput("label").disabled = !custom;
+  el("deleteProfile").hidden = !custom;
+  deleteArmed = "";
+  el("deleteProfile").textContent = "delete";
   for (const badge of document.querySelectorAll<HTMLElement>("[data-verified]"))
     badge.hidden = isKeyVerified(
       profile,
@@ -390,7 +418,7 @@ el<HTMLSelectElement>("profile").addEventListener("change", (event) => {
   const name = (event.target as HTMLSelectElement).value;
   send({ type: "profile", name });
   onboarding.switchProfile();
-  fillKeys(profilesSafe(settings.profileEdits).get(name));
+  fillKeys(allProfiles().get(name));
 });
 el("save").addEventListener("click", () => {
   void oneWrite(save);
@@ -561,10 +589,121 @@ async function saveCheck(
   }
   settings = next;
   settingsState.set(next);
-  fillKeys(profilesSafe(settings.profileEdits).get(profileName()));
+  fillKeys(allProfiles().get(profileName()));
   await tauri.event.emit("settings-changed");
   return verified ? MARKED : "Unmarked.";
 }
+
+// why: new, duplicate, delete, and import write from the file as it is now, like Save, then the pill and the dropdown move to the result.
+async function profileWrite(
+  change: (current: Settings) => Settings | string,
+  done: string,
+): Promise<string> {
+  const base = await settingsState.beforeWrite();
+  if (!base) return SETTINGS_READ_ERROR;
+  if (base.reloaded) {
+    reloaded();
+    return SETTINGS_RELOADED;
+  }
+  const next = change(settings);
+  if (typeof next === "string") return next;
+  try {
+    await saveSettings(next);
+  } catch {
+    return "Could not save the profile. Try again.";
+  }
+  settings = next;
+  settingsState.set(next);
+  onboarding.switchProfile();
+  fillProfiles(next.env.PMS_PROFILE ?? "eaglesoft");
+  await tauri.event.emit("settings-changed");
+  send({ type: "profile", name: profileName() });
+  return done;
+}
+
+const ADDED =
+  "Saved as a new profile. Its keys are unverified: test each one before Live mode.";
+
+el("newProfile").addEventListener("click", () => {
+  void oneWrite(async () => {
+    const note = await profileWrite(
+      (current) => createCustomProfile(current, el("newLabel").value),
+      ADDED,
+    );
+    if (note === ADDED) el("newLabel").value = "";
+    return note;
+  });
+});
+el("duplicateProfile").addEventListener("click", () => {
+  const source = profileName();
+  const label = el("newLabel").value.trim();
+  void oneWrite(async () => {
+    const note = await profileWrite(
+      (current) => duplicateProfile(current, source, label || undefined),
+      ADDED,
+    );
+    if (note === ADDED) el("newLabel").value = "";
+    return note;
+  });
+});
+el("deleteProfile").addEventListener("click", () => {
+  const name = profileName();
+  if (deleteArmed !== name) {
+    deleteArmed = name;
+    el("deleteProfile").textContent = "press again to delete";
+    return;
+  }
+  deleteArmed = "";
+  void oneWrite(() =>
+    profileWrite(
+      (current) => deleteCustomProfile(current, name),
+      "Profile deleted.",
+    ),
+  );
+});
+el("importProfile").addEventListener("change", (event) => {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  if (file.size > IMPORT_MAX_BYTES) {
+    el("saved").textContent =
+      `That file is larger than ${IMPORT_MAX_BYTES / 1024} KB, so nothing was imported.`;
+    return;
+  }
+  void oneWrite(async () => {
+    const text = await file.text().catch(() => null);
+    if (text === null) return "Could not read that file. Try again.";
+    return await profileWrite(
+      (current) => importProfileJson(current, text),
+      ADDED,
+    );
+  });
+});
+el("exportProfile").addEventListener("click", () => {
+  const profile = currentProfile();
+  if (typeof profile === "string") {
+    el("saved").textContent = profile;
+    return;
+  }
+  let json: string;
+  try {
+    json = exportProfileJson(profile);
+  } catch {
+    el("saved").textContent = "Fix the keys above, then export again.";
+    return;
+  }
+  const url = URL.createObjectURL(
+    new Blob([json], { type: "application/json" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${profile.name}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  el("saved").textContent =
+    "Exported. The file holds no API keys, and its keys are marked unverified.";
+});
 
 async function markStep(step: KeyTestStep, verified: boolean): Promise<void> {
   await oneWrite(() =>

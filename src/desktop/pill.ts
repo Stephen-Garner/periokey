@@ -9,6 +9,7 @@ import {
   toPcm16,
 } from "../audio.ts";
 import {
+  activeProfile,
   configOf,
   desktopInjectorFor,
   loadKeys,
@@ -20,6 +21,8 @@ import {
   type Keys,
   type Settings,
 } from "./host.ts";
+import type { Config } from "../config.ts";
+import type { Profile } from "../keymap.ts";
 import { createMicSync, type MicHandle } from "./mic-sync.ts";
 import { createReloadRunner } from "./reload.ts";
 
@@ -68,9 +71,23 @@ const mic = createMicSync({
   onBlocked: () => engine.handle({ type: "micBlocked" }),
 });
 
+// why: a deleted or broken custom profile falls back to eaglesoft instead of leaving the engine on a missing name.
+function engineSetup(): { config: Config; profiles: Map<string, Profile> } {
+  const profiles = profilesSafe(settings.profileEdits, settings.customProfiles);
+  const config = configOf(settings, keys);
+  return {
+    config: { ...config, profile: activeProfile(config.profile, profiles) },
+    profiles,
+  };
+}
+
+// why: Settings picks a new custom profile right after saving it; that pick can arrive before this window has read the new file.
+let pendingProfile = "";
+const firstSetup = engineSetup();
+let knownProfiles = firstSetup.profiles;
+
 const engine = createEngine({
-  config: configOf(settings, keys),
-  profiles: profilesSafe(settings.profileEdits),
+  ...firstSetup,
   makeInjector: desktopInjectorFor(navigator.platform || navigator.userAgent),
   emit,
   openAiConnect: browserConnect,
@@ -227,7 +244,13 @@ el("hide").addEventListener("click", () => {
 void tauri.event.listen("hotkey", () => {
   engine.toggle();
 });
-void tauri.event.listen("engine-in", ({ payload }) => {
+void tauri.event.listen<Record<string, unknown>>("engine-in", ({ payload }) => {
+  if (
+    payload.type === "profile" &&
+    typeof payload.name === "string" &&
+    !knownProfiles.has(payload.name)
+  )
+    pendingProfile = payload.name;
   engine.handle(payload);
 });
 const reloadSettings = createReloadRunner(
@@ -239,10 +262,12 @@ const reloadSettings = createReloadRunner(
     settings = read.settings;
     keys = nextKeys;
     mic.stop();
-    engine.reconfigure(
-      configOf(settings, keys),
-      profilesSafe(settings.profileEdits),
-    );
+    const setup = engineSetup();
+    knownProfiles = setup.profiles;
+    engine.reconfigure(setup.config, setup.profiles);
+    if (pendingProfile && setup.profiles.has(pendingProfile))
+      engine.handle({ type: "profile", name: pendingProfile });
+    pendingProfile = "";
     engine.setConfigBlock(read.block);
     await applyHotkey();
   },
