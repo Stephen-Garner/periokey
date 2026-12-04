@@ -1,0 +1,62 @@
+{
+  "task": "005-2",
+  "verdict": "approve",
+  "model": "gpt-6.2-astra",
+  "tool": "codex",
+  "at": "2026-12-04T17:33:06.755Z",
+  "session": "/Users/stephengarner/.codex/archived_sessions/rollout-2026-12-04T10-32-11-01a2421d-13ba-7713-bc21-eda8ed7b1e68.jsonl",
+  "fingerprints": [
+    {
+      "fingerprint": "923dc41a6d3a51412bffe141fe3a1b7e23de8465",
+      "commit": "03d3643a2435d14c04dc53eaec18ad21d02f737f"
+    },
+    {
+      "fingerprint": "036dfd923459dc220254d33641680586b49648db",
+      "commit": "9ad8fbdc822224944395bbdfbb9b13bd41e28bb8"
+    },
+    {
+      "fingerprint": "59d5e8f7e9869f80b8ac13d510855934b7ebac5c",
+      "commit": "8efdd18e64419b3d07152f93b9b93507979ecbbb"
+    },
+    {
+      "fingerprint": "60c652146425bd07dd61303941f852f32c2fc902",
+      "commit": "3b88f20da3c094fcd0bfa8b25dba5e856d977830"
+    },
+    {
+      "fingerprint": "52010893193f57928b516b5aca5dc879944d0dc0",
+      "commit": "8fd5569b646179ce9d54f6181fa13c79bfffa6e5"
+    }
+  ],
+  "protectedTests": [
+    {
+      "file": "src/desktop/host.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/desktop/save-form.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/engine.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/injector.test.ts",
+      "ruling": "allowed"
+    }
+  ],
+  "weakenings": [
+    "165ddf591843",
+    "2a32f1e6f3cd",
+    "3e902e8c2555",
+    "60fcff4cf8d5"
+  ],
+  "counts": {
+    "important": 0,
+    "nit": 0,
+    "preExisting": 0
+  },
+  "level": "deep",
+  "security": "clear",
+  "slice": 5
+}
