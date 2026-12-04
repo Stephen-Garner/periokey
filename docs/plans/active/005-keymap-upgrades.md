@@ -79,3 +79,4 @@ Round 2 (2026-12-04): reviewed 2cf6dcc, approve, 0 findings (Astra receipt 005-1
 
 Task 2 (`005-2`, PR #50):
 Round 1 (2026-12-04): reviewed 16869ad, changes needed, 3 important (Astra receipt 005-2-6d726b5b.json, SECURITY open) and 2 important, 1 nit (Neon High).
+Round 2 (2026-12-04): reviewed 4272a2f, changes needed, 2 important (Astra receipt 005-2-00fd324a.json, SECURITY open) and 0 findings (Neon High approve).
