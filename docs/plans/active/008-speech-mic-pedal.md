@@ -1,6 +1,6 @@
 ---
 id: 8
-status: in_review
+status: in_progress
 depends_on: [7]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -56,3 +56,6 @@ Keep voice charting running across transient OpenAI or Deepgram drops, USB mic h
 - `owns` stays within `maxOwnsPerSlice` (10) without claiming `productPaths` roots (`src/`, `public/`); new files `src/hotkey.ts` and `public/` updates are listed in `code:` at close.
 
 ## Review
+
+Task 1 (`008-1`, PR #99):
+- R1: 9d3745b, changes needed, 4 imp (Astra `008-1-305028c6.json`); Neon High 3 imp, 2 nit.
