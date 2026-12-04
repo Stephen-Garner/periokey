@@ -62,9 +62,29 @@
             ><input id="hotkey" class="in" spellcheck="false"
           /></label>
           <label class="fld"
+            ><span>hotkey mode</span
+            ><select id="hotkeyMode" class="in">
+              <option value="toggle">
+                toggle: press to start, press to stop
+              </option>
+              <option value="hold">hold: listen only while held (pedal)</option>
+            </select></label
+          >
+          <label class="fld"
             ><span>dental software</span
             ><select id="profile" class="in"></select
           ></label>
+        </div>
+        <p id="micHint" class="msg" data-tone="warn" hidden></p>
+        <div class="row">
+          <button id="captureHotkey" class="btn" type="button">
+            capture key / pedal
+          </button>
+          <span id="hotkeyHint" class="msg"
+            >Press capture, then press the key or step on the foot pedal. A USB
+            pedal must send a key like F13 to F24, Pause, or Scroll Lock; most
+            pedals come with a tool to set that.</span
+          >
         </div>
         <div class="row baa">
           <label class="check"
@@ -76,6 +96,7 @@
             >no BAA saved: live mode stays off</span
           >
         </div>
+        <div id="baaGuide" class="baa-guide" aria-live="polite"></div>
       </div>
     </section>
 
@@ -218,6 +239,9 @@
         <h2>Practice chart</h2>
         <div class="row" style="margin: 0">
           <button id="copyLog" class="btn" type="button">copy stats</button>
+          <button id="drillToggle" class="btn" type="button">
+            full-mouth drill (32 teeth)
+          </button>
           <button id="clear" class="btn" type="button">clear</button>
         </div>
       </div>
@@ -232,6 +256,7 @@
           />
           <button class="btn" type="submit">send</button>
         </form>
+        <p id="drill" class="msg" aria-live="polite" hidden></p>
         <div id="grid" class="grid"></div>
         <p id="cadence" class="msg" style="margin-top: 12px"></p>
         <ol id="log" class="log"></ol>

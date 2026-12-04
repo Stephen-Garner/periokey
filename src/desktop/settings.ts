@@ -5,7 +5,17 @@ import {
   type VerifiableKey,
 } from "../keymap.ts";
 import type { Action } from "../parser.ts";
-import { SITES_PER_TOOTH, TEETH, applyToChart, emptyChart } from "../chart.ts";
+import {
+  SITES_PER_TOOTH,
+  applyToChart,
+  createDrill,
+  drillLine,
+  emptyChart,
+  teethIn,
+  type Drill,
+} from "../chart.ts";
+import { captureHotkeyFromEvent } from "../hotkey.ts";
+import { LIVE_LOCK, NOT_LEGAL_ADVICE, baaGuidanceFor } from "./baa-guidance.ts";
 import { parseBaaAck, pickProvider, type Provider } from "../config.ts";
 import {
   activeProfile,
@@ -22,11 +32,15 @@ import {
   type Settings,
 } from "./host.ts";
 import {
+  BAD_HOTKEY,
   UNKNOWN_KEYS as UNKNOWN,
   formEdits,
+  createMicList,
   onFormFields,
   saveForm,
   showKeyStatus,
+  type MicInput,
+  type MicView,
   type SettingsForm,
 } from "./save-form.ts";
 import {
@@ -83,7 +97,8 @@ let settings: Settings = settingsState.current();
 let saved: KeyStatus = await loadKeyStatus().catch(() => UNKNOWN);
 let view: View | null = null;
 let log: Heard[] = [];
-const chart = emptyChart();
+let chart = emptyChart();
+let drill: Drill | null = null;
 // why: Mark verified is allowed only for the exact keys and target a passing test just sent.
 
 const send = (message: Record<string, unknown>): void => {
@@ -104,6 +119,7 @@ const form: SettingsForm = {
   field: (id) => el<HTMLInputElement>(id),
   keyFields,
   baaAck: () => el("baaAck").checked,
+  hotkeyMode: () => el<HTMLSelectElement>("hotkeyMode").value,
 };
 
 const invoke = <T>(command: string, args?: Record<string, unknown>) =>
@@ -164,6 +180,25 @@ function fillBaa(): void {
     ? "BAA saved: live mode allowed"
     : "no BAA saved: live mode stays off";
   badge.dataset.tone = baaSaved ? "ok" : "warn";
+  fillBaaGuide(provider);
+}
+
+function textElement(tag: string, text: string): HTMLElement {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+function fillBaaGuide(provider: Provider): void {
+  const guide = baaGuidanceFor(provider);
+  const steps = document.createElement("ol");
+  steps.append(...guide.steps.map((step) => textElement("li", step)));
+  el("baaGuide").replaceChildren(
+    textElement("h3", guide.title),
+    steps,
+    textElement("p", `${guide.note} ${LIVE_LOCK}`),
+    textElement("p", NOT_LEGAL_ADVICE),
+  );
 }
 
 // why: after a reload the dropdown must show the saved profile, not the one from a stale read.
@@ -175,6 +210,7 @@ function fillForm(savedProfile = false): void {
   showKeyStatus(form, saved);
   fillBaa();
   el("hotkey").value = config.hotkey;
+  el<HTMLSelectElement>("hotkeyMode").value = config.hotkeyMode;
   fillProfiles((savedProfile ? undefined : view?.profile) ?? config.profile);
 }
 
@@ -225,7 +261,7 @@ async function allowMic(): Promise<void> {
 // why: Settings starts hidden; asking for the mic then would pop an OS prompt nobody asked for.
 let micsHidden = false;
 
-async function listMics(): Promise<void> {
+async function readMics(): Promise<MicInput[]> {
   let devices = await navigator.mediaDevices.enumerateDevices();
   const namesHidden = devices.some(
     (d) => d.kind === "audioinput" && !d.deviceId,
@@ -237,21 +273,30 @@ async function listMics(): Promise<void> {
     });
     devices = await navigator.mediaDevices.enumerateDevices();
   }
-  const inputs = devices.filter((d) => d.kind === "audioinput");
+  return devices.filter((d) => d.kind === "audioinput");
+}
+
+function showMics(mics: MicView): void {
   const select = el<HTMLSelectElement>("mic");
   select.replaceChildren(
-    new Option("System default", ""),
-    ...inputs.map(
-      (d, i) => new Option(d.label || `Microphone ${i + 1}`, d.deviceId),
-    ),
+    ...mics.options.map((o) => new Option(o.label, o.value)),
   );
-  select.value = settings.mic;
+  select.value = mics.value;
+  const hint = el("micHint");
+  hint.hidden = !mics.hint;
+  hint.textContent = mics.hint;
 }
+
+const listMics = createMicList({
+  read: readMics,
+  savedMic: () => settings.mic,
+  show: showMics,
+});
 
 function reloaded(): void {
   settings = settingsState.current();
   fillForm(true);
-  el<HTMLSelectElement>("mic").value = settings.mic;
+  void listMics.reload();
 }
 
 function saveControls(): HTMLButtonElement[] {
@@ -293,6 +338,8 @@ async function save(): Promise<string> {
       settings = next;
       settingsState.set(next);
       fillForm();
+      // why: a new saved mic drops the old unplugged choice and its hint.
+      void listMics();
     },
     announce: () => tauri.event.emit("settings-changed"),
   });
@@ -319,22 +366,35 @@ function cell(text: string, className = ""): HTMLDivElement {
 
 function renderChart(): void {
   const half = SITES_PER_TOOTH / 2;
+  const status = drill?.status();
+  const misses = new Set(status?.mismatches ?? []);
   const cells = [
     cell("tooth", "head"),
     cell(`buccal 1-${half}`, "head span split"),
     cell(`lingual ${half + 1}-${SITES_PER_TOOTH}`, "head span"),
   ];
-  for (let tooth = 0; tooth < TEETH; tooth += 1) {
+  for (let tooth = 0; tooth < teethIn(chart); tooth += 1) {
     cells.push(cell(String(tooth + 1), "tooth"));
     for (let site = 0; site < SITES_PER_TOOTH; site += 1) {
       const index = tooth * SITES_PER_TOOTH + site;
       const box = cell(chart.values[index], site === half - 1 ? "split" : "");
-      box.classList.toggle("cursor", index === chart.cursor);
+      box.classList.toggle("cursor", index === chart.path[chart.cursor]);
       box.classList.toggle("bleed", chart.bleed.has(index));
+      box.classList.toggle("miss", misses.has(index));
       cells.push(box);
     }
   }
   el("grid").replaceChildren(...cells);
+  el("drill").textContent = status ? drillLine(status) : "";
+  el("drill").hidden = !status;
+  el("drillToggle").textContent = drill
+    ? "end full-mouth drill"
+    : "full-mouth drill (32 teeth)";
+}
+
+function resetChart(withDrill: boolean): void {
+  drill = withDrill ? createDrill() : null;
+  chart = drill ? drill.chart : emptyChart();
 }
 
 function cadence(): string {
@@ -388,7 +448,8 @@ await tauri.event.listen<Record<string, unknown>>(
       renderState();
       if (first) fillForm();
     } else if (payload.type === "entry" && view?.mode === "practice") {
-      const note = applyToChart(chart, payload.actions as Action[]);
+      const actions = payload.actions as Action[];
+      const note = drill ? drill.apply(actions) : applyToChart(chart, actions);
       if (note) el("note").textContent = note;
       renderChart();
     } else if (payload.type === "heard") {
@@ -443,8 +504,13 @@ el<HTMLFormElement>("simulate").addEventListener("submit", (event) => {
   if (text) send({ type: "simulate", text });
   el("phrase").value = "";
 });
+el("drillToggle").addEventListener("click", () => {
+  resetChart(!drill);
+  renderChart();
+  send({ type: "clear" });
+});
 el("clear").addEventListener("click", () => {
-  Object.assign(chart, emptyChart());
+  resetChart(drill !== null);
   log = [];
   renderChart();
   renderLog();
@@ -732,6 +798,47 @@ el("markTarget").addEventListener("click", () => {
 el("keys").addEventListener("input", () => renderTester());
 el("keys").addEventListener("change", () => renderTester());
 el<HTMLSelectElement>("provider").addEventListener("change", () => fillBaa());
+
+const HOTKEY_HINT = el("hotkeyHint").textContent ?? "";
+let stopCapture: (() => void) | null = null;
+
+// why: capture waits past a lone Ctrl, Alt, or Shift for the real key; Escape cancels and keeps the old hotkey.
+function captureHotkey(): void {
+  stopCapture?.();
+  const hint = el("hotkeyHint");
+  hint.textContent = "Press the key or step on the pedal now. Escape cancels.";
+  const onKey = (event: KeyboardEvent): void => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") return finish(HOTKEY_HINT);
+    if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) return;
+    const hotkey = captureHotkeyFromEvent(event);
+    if (!hotkey) return finish(BAD_HOTKEY);
+    el("hotkey").value = hotkey;
+    finish(`Captured ${hotkey}. Press save to use it.`);
+  };
+  // why: clicking elsewhere or leaving the window cancels, so a later key press is never taken as the hotkey.
+  const onAway = (event: Event): void => {
+    if (
+      event.type === "pointerdown" &&
+      el("captureHotkey").contains(event.target as Node)
+    )
+      return;
+    finish(HOTKEY_HINT);
+  };
+  const finish = (text: string): void => {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("blur", onAway);
+    window.removeEventListener("pointerdown", onAway, true);
+    stopCapture = null;
+    hint.textContent = text;
+  };
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("blur", onAway);
+  window.addEventListener("pointerdown", onAway, true);
+  stopCapture = () => finish(HOTKEY_HINT);
+}
+el("captureHotkey").addEventListener("click", captureHotkey);
 
 fillForm();
 if (settingsState.unread()) el("saved").textContent = SETTINGS_READ_ERROR;

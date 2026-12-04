@@ -10,10 +10,16 @@ import {
 } from "./host.ts";
 import { withVerifiedFlag } from "./onboarding.ts";
 import {
+  BAD_HOTKEY,
+  MIC_UNPLUGGED_HINT,
+  createMicList,
+  micOptions,
   saveForm,
   showKeyStatus,
   type Field,
   type FieldId,
+  type MicInput,
+  type MicView,
   type SettingsForm,
 } from "./save-form.ts";
 
@@ -676,3 +682,216 @@ for (const [what, edit, unproven] of [
     assert.equal(verified.skip, true);
   });
 }
+
+async function saveHotkey(
+  hotkey: string,
+  mode?: string,
+  mic = "",
+): Promise<{
+  note: string;
+  commands: string[];
+  env: Record<string, string>;
+  mic: string;
+}> {
+  const { form } = fakeForm({
+    provider: "deepgram",
+    openaiKey: "",
+    deepgramKey: "dg-new",
+    hotkey,
+    profile: "eaglesoft",
+    mic,
+  });
+  const commands: string[] = [];
+  let env: Record<string, string> = {};
+  let savedMic = "";
+  const note = await saveForm({
+    form: mode === undefined ? form : { ...form, hotkeyMode: () => mode },
+    settings: settingsFrom('{"env":{"PERIOKEY_HOTKEY_MODE":"hold"}}'),
+    invoke: async <T>(
+      command: string,
+      args?: Record<string, unknown>,
+    ): Promise<T> => {
+      commands.push(command);
+      if (command === "save_settings") {
+        const json = JSON.parse(String(args?.json));
+        env = json.env;
+        savedMic = json.mic;
+      }
+      return (
+        command === "api_key_status" ? { openai: false, deepgram: true } : null
+      ) as T;
+    },
+    keysSaved: () => {},
+    refill: () => {},
+    announce: async () => {},
+  });
+  return { note, commands, env, mic: savedMic };
+}
+
+// why: a bare letter or Space would be typed into the chart all day, so Save refuses it before writing anything.
+test("Save refuses a hotkey that cannot be used and writes nothing, not even a typed key", async () => {
+  for (const bad of ["A", "Space", "7", "F25", "Ctrl+"]) {
+    const { note, commands } = await saveHotkey(bad);
+    assert.equal(note, BAD_HOTKEY, bad);
+    assert.deepEqual(commands, [], bad);
+  }
+});
+
+test("Save writes a hotkey in its one spelling and the chosen toggle or hold mode", async () => {
+  const pedal = await saveHotkey("control + shift + f9", "hold");
+  assert.equal(pedal.note, "Saved.");
+  assert.equal(pedal.env.PERIOKEY_HOTKEY, "Ctrl+Shift+F9");
+  assert.equal(pedal.env.PERIOKEY_HOTKEY_MODE, "hold");
+  const toggle = await saveHotkey("pause", "toggle");
+  assert.equal(toggle.env.PERIOKEY_HOTKEY, "Pause");
+  assert.equal(toggle.env.PERIOKEY_HOTKEY_MODE, "toggle");
+  const blank = await saveHotkey("", "anything else");
+  assert.equal(blank.env.PERIOKEY_HOTKEY, "F9");
+  assert.equal(blank.env.PERIOKEY_HOTKEY_MODE, "toggle");
+});
+
+test("a form without a mode control keeps the saved hotkey mode", async () => {
+  const { env } = await saveHotkey("F8");
+  assert.equal(env.PERIOKEY_HOTKEY_MODE, "hold");
+});
+
+// why: a USB mic unplugged while Settings is open must survive Save, so the pill switches back when it returns.
+test("an unplugged saved mic stays a choice and Save keeps it", async () => {
+  const inputs = [{ deviceId: "built-in", label: "MacBook Mic" }];
+  const { options, unplugged } = micOptions(inputs, "usb-headset");
+  assert.equal(unplugged, true);
+  assert.deepEqual(options.at(-1), {
+    value: "usb-headset",
+    label: "Saved microphone (unplugged)",
+  });
+  assert.deepEqual(
+    options.map((o) => o.value),
+    ["", "built-in", "usb-headset"],
+  );
+  const { mic, note } = await saveHotkey("F9", undefined, "usb-headset");
+  assert.equal(note, "Saved.");
+  assert.equal(mic, "usb-headset");
+});
+
+test("a plugged-in saved mic is listed once, and hidden ids never claim it is unplugged", () => {
+  const plugged = micOptions(
+    [
+      { deviceId: "built-in", label: "" },
+      { deviceId: "usb-headset", label: "USB Headset" },
+    ],
+    "usb-headset",
+  );
+  assert.equal(plugged.unplugged, false);
+  assert.deepEqual(
+    plugged.options.map((o) => o.label),
+    ["System default", "Microphone 1", "USB Headset"],
+  );
+  const hidden = micOptions([{ deviceId: "", label: "" }], "usb-headset");
+  assert.equal(hidden.unplugged, false);
+  assert.equal(hidden.options.at(-1)?.label, "Saved microphone");
+  assert.equal(micOptions([], "").options.length, 1);
+});
+
+// why: a browser select keeps only a value it has an option for, like Settings' #mic.
+const chosenValue = (view: MicView): string =>
+  view.options.some((o) => o.value === view.value) ? view.value : "";
+
+function pendingReads(): {
+  read(): Promise<MicInput[]>;
+  answer(i: number, inputs: MicInput[]): void;
+} {
+  const replies: ((inputs: MicInput[]) => void)[] = [];
+  return {
+    read: () => new Promise((resolve) => replies.push(resolve)),
+    answer: (i, inputs) => replies[i]?.(inputs),
+  };
+}
+
+test("Save while the mic list is still loading keeps the saved mic", async () => {
+  const views: MicView[] = [];
+  const reads = pendingReads();
+  const refresh = createMicList({
+    read: reads.read,
+    savedMic: () => "usb-headset",
+    show: (view) => views.push(view),
+  });
+  void refresh();
+  assert.equal(views.length, 1);
+  const shown = views[0];
+  assert.ok(shown);
+  assert.equal(shown.hint, "");
+  const { mic } = await saveHotkey("F9", undefined, chosenValue(shown));
+  assert.equal(mic, "usb-headset");
+});
+
+// why: R2.2: a failed first load shows "" as the mic; after settings recover, Save before the new list loads must keep the saved USB mic.
+test("Save after a settings reload, while the mic list is still loading, keeps the recovered saved mic", async () => {
+  let saved = "";
+  const views: MicView[] = [];
+  const reads = pendingReads();
+  const list = createMicList({
+    read: reads.read,
+    savedMic: () => saved,
+    show: (view) => views.push(view),
+  });
+  const first = list();
+  reads.answer(0, [{ deviceId: "built-in", label: "MacBook Mic" }]);
+  await first;
+  const before = views.at(-1);
+  assert.ok(before);
+  assert.equal(chosenValue(before), "");
+  saved = "usb-1";
+  void list.reload();
+  const shown = views.at(-1);
+  assert.ok(shown);
+  const { mic } = await saveHotkey("F9", undefined, chosenValue(shown));
+  assert.equal(mic, "usb-1");
+});
+
+test("after Save picks another mic, a refresh drops the unplugged choice and hint", async () => {
+  let saved = "usb-headset";
+  const views: MicView[] = [];
+  const reads = pendingReads();
+  const refresh = createMicList({
+    read: reads.read,
+    savedMic: () => saved,
+    show: (view) => views.push(view),
+  });
+  const inputs = [{ deviceId: "built-in", label: "MacBook Mic" }];
+  const first = refresh();
+  reads.answer(0, inputs);
+  await first;
+  assert.equal(views.at(-1)?.hint, MIC_UNPLUGGED_HINT);
+  saved = "built-in";
+  const second = refresh();
+  reads.answer(1, inputs);
+  await second;
+  const last = views.at(-1);
+  assert.equal(last?.hint, "");
+  assert.deepEqual(
+    last?.options.map((o) => o.value),
+    ["", "built-in"],
+  );
+});
+
+test("overlapping mic list refreshes show only the newest list", async () => {
+  const views: MicView[] = [];
+  const reads = pendingReads();
+  const refresh = createMicList({
+    read: reads.read,
+    savedMic: () => "usb-headset",
+    show: (view) => views.push(view),
+  });
+  const older = refresh();
+  const newer = refresh();
+  reads.answer(1, [{ deviceId: "usb-headset", label: "USB Headset" }]);
+  await newer;
+  reads.answer(0, [{ deviceId: "built-in", label: "MacBook Mic" }]);
+  await older;
+  const last = views.at(-1);
+  assert.equal(last?.hint, "");
+  assert.deepEqual(
+    last?.options.map((o) => o.value),
+    ["", "usb-headset"],
+  );
+});

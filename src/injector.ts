@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { Keystroke } from "./keymap.ts";
+import { hotkeyToWinSpec } from "./hotkey.ts";
 import {
   typeReplyLog,
   typeReplyProblem,
@@ -88,13 +89,14 @@ export function toAppleScript(stroke: Keystroke): string {
 }
 
 export function hotkeyToVirtualKey(hotkey: string): number | null {
-  const match = /^F([1-9]|1[0-9]|2[0-4])$/.exec(hotkey);
-  return match ? 0x6f + Number(match[1]) : null;
+  return hotkeyToWinSpec(hotkey)?.vk ?? null;
 }
 
-// why: an unsupported key sends 0, which tells the helper to stop watching the old key.
+// why: an unsupported key sends 0, which tells the helper to stop watching the old key; modifiers ride along only when set.
 export function hotkeyCommand(hotkey: string): string {
-  return `H\t${hotkeyToVirtualKey(hotkey) ?? 0}`;
+  const spec = hotkeyToWinSpec(hotkey);
+  if (!spec) return "H\t0";
+  return spec.mods ? `H\t${spec.vk}\t${spec.mods}` : `H\t${spec.vk}`;
 }
 
 function base64(text: string): string {
@@ -133,6 +135,10 @@ export function desktopFromLine(line: string): string | null {
 export type HelperLineHandlers = {
   desktop(name: string): void;
   hotkey(): void;
+  // why: "HR" is the hotkey coming back up, which ends push-to-talk in hold mode.
+  hotkeyRelease?(): void;
+  // why: a click on the helper's pill is always a toggle, even in hold mode, which has no release for a click.
+  click?(): void;
   reply(line: string): void;
 };
 
@@ -143,9 +149,11 @@ export function routeHelperLine(
 ): void {
   const desktop = desktopFromLine(line);
   if (desktop !== null) handlers.desktop(desktop);
-  else if (line === "HOTKEY") handlers.hotkey();
+  else if (line === "HOTKEY") (handlers.click ?? handlers.hotkey)();
   else if (line === "H") {
     if (hotkeyActive) handlers.hotkey();
+  } else if (line === "HR") {
+    if (hotkeyActive) handlers.hotkeyRelease?.();
   } else handlers.reply(line);
 }
 
@@ -182,11 +190,15 @@ export function windowsInjectorFromProcess(
   const waiting: Waiter[] = [];
   let dead: Error | null = null;
   let onHotkey: (() => void) | null = null;
+  let onRelease: (() => void) | null = null;
+  let onClick: (() => void) | null = null;
   let hotkeyActive = false;
   createInterface({ input: helper.stdout }).on("line", (line) => {
     routeHelperLine(line, hotkeyActive, {
       desktop: (name) => onDesktop?.(name),
       hotkey: () => onHotkey?.(),
+      hotkeyRelease: () => onRelease?.(),
+      click: () => (onClick ?? onHotkey)?.(),
       reply: (reply) => waiting.shift()?.resolve(reply),
     });
   });
@@ -231,9 +243,11 @@ export function windowsInjectorFromProcess(
         await ask(focusCommand(windowMatch, programMatch)),
       );
     },
-    watchHotkey(hotkey, onPress) {
+    watchHotkey(hotkey, onPress, release, click) {
       const vk = hotkeyToVirtualKey(hotkey);
       onHotkey = onPress;
+      onRelease = release ?? null;
+      onClick = click ?? null;
       hotkeyActive = !dead && vk !== null;
       if (!dead) helper.stdin.write(`${hotkeyCommand(hotkey)}\n`);
       return hotkeyActive;

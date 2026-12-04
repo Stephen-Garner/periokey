@@ -1,0 +1,3 @@
+- src/chart.test.ts: Adds new 32-tooth chart and drill tests; the one changed line (Round 1 fix R1.1) now expects only the sites still left in the prompt, which is the corrected behavior.
+- src/desktop/save-form.test.ts: Imports BAD_HOTKEY, micOptions, createMicList, and the mic types for new hotkey, hold mode, and mic list tests without altering any existing test.
+- src/desktop/mic-sync.test.ts: Imports createMicSwitch for new page mic switch tests (Round 1 fix R1.2) without altering any existing test.

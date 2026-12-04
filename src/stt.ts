@@ -36,7 +36,10 @@ const PREFIX_PADDING_MS = 300;
 export type SttHandlers = {
   onReady(): void;
   onPhrase(text: string, timing?: PhraseTiming): void;
-  onError(message: string): void;
+  // why: fatal is true when the service itself refused (bad key, model, or request), so a retry would only repeat it.
+  onError(message: string, fatal?: boolean): void;
+  // why: set only by withReconnect; a drop after the socket was ready can be retried, while a key or protocol error cannot.
+  onDisconnect?(): void;
 };
 
 export const CLOSED_MESSAGE =
@@ -112,25 +115,101 @@ function parseJson(data: unknown): Record<string, unknown> | null {
   }
 }
 
+// why: one socket can fire error then close; only the first report counts, and a drop after ready goes to onDisconnect when the caller can retry.
+function createLossReporter(handlers: SttHandlers): {
+  ready(): void;
+  lost(message: string): void;
+  fail(message: string): void;
+} {
+  let isReady = false;
+  let reported = false;
+  return {
+    ready() {
+      isReady = true;
+    },
+    lost(message) {
+      if (reported) return;
+      reported = true;
+      if (isReady && handlers.onDisconnect) handlers.onDisconnect();
+      else handlers.onError(message);
+    },
+    fail(message) {
+      if (reported) return;
+      reported = true;
+      handlers.onError(message, true);
+    },
+  };
+}
+
+// why: a ws handshake refused with 401 or 403 reports only this fixed text; the body and key are never read.
+function refusedKey(event: SocketEvent): boolean {
+  const text =
+    typeof event.message === "string"
+      ? event.message
+      : event.error instanceof Error
+        ? event.error.message
+        : "";
+  return /^Unexpected server response: 40[13]$/.test(text);
+}
+
+export const DEEPGRAM_KEY_REFUSED =
+  "Deepgram refused the key. Check DEEPGRAM_API_KEY.";
+export const OPENAI_KEY_REFUSED =
+  "OpenAI refused the key. Check OPENAI_API_KEY.";
+
+type SocketEvent = { data?: unknown; message?: unknown; error?: unknown };
+type SocketLike = {
+  readyState: number;
+  send(data: string | Uint8Array): void;
+  close(): void;
+  addEventListener(type: string, listener: (event: SocketEvent) => void): void;
+};
+export type SttConnect = (url: string, apiKey: string) => SocketLike;
+export type OpenAiConnect = SttConnect;
+
+// why: the Node ws socket shows the handshake's HTTP status, so a refused key is told apart from a drop.
+export const deepgramHeaderConnect: SttConnect = (url, apiKey) =>
+  new WsSocket(url, ["token", apiKey]) as unknown as SocketLike;
+
+export const deepgramBrowserConnect: SttConnect = (url, apiKey) =>
+  new WebSocket(url, ["token", apiKey]) as unknown as SocketLike;
+
+const OPEN = 1;
+
+export type DeepgramOptions = { keepAliveMs?: number; connect?: SttConnect };
+
 export function deepgramProvider(
   apiKey: string,
   url = deepgramUrl(),
+  options: DeepgramOptions = {},
 ): SttProvider {
   return {
     name: "deepgram",
     start(handlers) {
       const opened = openSafely(
-        () => new WebSocket(url, ["token", apiKey]),
+        () => (options.connect ?? deepgramHeaderConnect)(url, apiKey),
         handlers,
         "The Deepgram key has characters a key cannot have. Paste it again.",
       );
       if ("dead" in opened) return opened.dead;
       const socket = opened.socket;
       const collector = createDeepgramCollector();
+      const loss = createLossReporter(handlers);
       let closing = false;
-      socket.addEventListener("open", () => handlers.onReady());
+      let keepAlive: ReturnType<typeof setInterval> | undefined;
+      socket.addEventListener("open", () => {
+        loss.ready();
+        // why: Deepgram closes a stream after about 10 seconds with no audio; KeepAlive holds it open through quiet stretches.
+        if (options.keepAliveMs && options.keepAliveMs > 0)
+          keepAlive = setInterval(() => {
+            if (socket.readyState === OPEN)
+              socket.send(JSON.stringify({ type: "KeepAlive" }));
+          }, options.keepAliveMs);
+        handlers.onReady();
+      });
       socket.addEventListener("close", () => {
-        if (!closing) handlers.onError(CLOSED_MESSAGE);
+        clearInterval(keepAlive);
+        if (!closing) loss.lost(CLOSED_MESSAGE);
       });
       socket.addEventListener("message", (event) => {
         const message = parseJson(event.data);
@@ -138,17 +217,19 @@ export function deepgramProvider(
         const phrase = collector.handle(message as DeepgramMessage);
         if (phrase) handlers.onPhrase(phrase);
       });
-      socket.addEventListener("error", () =>
-        handlers.onError("Deepgram connection failed. Check DEEPGRAM_API_KEY."),
-      );
+      socket.addEventListener("error", (event) => {
+        if (closing) return;
+        if (refusedKey(event)) loss.fail(DEEPGRAM_KEY_REFUSED);
+        else loss.lost("Deepgram connection failed. Check DEEPGRAM_API_KEY.");
+      });
       return {
         sendAudio(pcm16) {
-          if (socket.readyState === WebSocket.OPEN)
-            socket.send(new Uint8Array(pcm16));
+          if (socket.readyState === OPEN) socket.send(new Uint8Array(pcm16));
         },
         close() {
           closing = true;
-          if (socket.readyState === WebSocket.OPEN)
+          clearInterval(keepAlive);
+          if (socket.readyState === OPEN)
             socket.send(JSON.stringify({ type: "CloseStream" }));
           socket.close();
         },
@@ -270,17 +351,6 @@ export function createOpenAiCollector(
   };
 }
 
-type SocketLike = {
-  readyState: number;
-  send(data: string): void;
-  close(): void;
-  addEventListener(
-    type: string,
-    listener: (event: { data?: unknown }) => void,
-  ): void;
-};
-export type OpenAiConnect = (url: string, apiKey: string) => SocketLike;
-
 export const headerConnect: OpenAiConnect = (url, apiKey) =>
   new WsSocket(url, {
     headers: { Authorization: `Bearer ${apiKey}` },
@@ -300,8 +370,6 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(text);
 }
 
-const OPEN = 1;
-
 export function openAiProvider(
   apiKey: string,
   model: string,
@@ -320,16 +388,19 @@ export function openAiProvider(
       if ("dead" in opened) return opened.dead;
       const socket = opened.socket;
       const collector = createOpenAiCollector(silenceMs);
+      const loss = createLossReporter(handlers);
       let closing = false;
       socket.addEventListener("open", () => {
         socket.send(JSON.stringify(openAiSessionUpdate(model, silenceMs)));
+        loss.ready();
         handlers.onReady();
       });
       socket.addEventListener("message", (event) => {
         const message = parseJson(event.data);
         if (!message) return;
+        // why: an error message means a bad key, model, or request; retrying would only repeat it.
         if (message.type === "error") {
-          handlers.onError(
+          loss.fail(
             "OpenAI transcription error. Check OPENAI_API_KEY and OPENAI_STT_MODEL.",
           );
           return;
@@ -337,11 +408,13 @@ export function openAiProvider(
         for (const phrase of collector.handle(message))
           handlers.onPhrase(phrase.text, phrase.timing);
       });
-      socket.addEventListener("error", () =>
-        handlers.onError("OpenAI connection failed. Check OPENAI_API_KEY."),
-      );
+      socket.addEventListener("error", (event) => {
+        if (closing) return;
+        if (refusedKey(event)) loss.fail(OPENAI_KEY_REFUSED);
+        else loss.lost("OpenAI connection failed. Check OPENAI_API_KEY.");
+      });
       socket.addEventListener("close", () => {
-        if (!closing) handlers.onError(CLOSED_MESSAGE);
+        if (!closing) loss.lost(CLOSED_MESSAGE);
       });
       return {
         sendAudio(pcm16) {
@@ -356,6 +429,113 @@ export function openAiProvider(
         close() {
           closing = true;
           socket.close();
+        },
+      };
+    },
+  };
+}
+
+export const DEFAULT_RECONNECT_DELAYS = [500, 1500, 3000];
+
+export const RECONNECT_FAILED_MESSAGE =
+  "Speech connection dropped and did not come back. Check the internet, then press Start.";
+
+type Timer = unknown;
+
+export type ReconnectOptions = {
+  delays?: number[];
+  onReconnecting?(attempt: number, maxAttempts: number): void;
+  setTimer?(run: () => void, ms: number): Timer;
+  clearTimer?(timer: Timer): void;
+};
+
+// why: a short internet blip should not end charting; the same provider is retried a few times, never another one (INV-5).
+export function withReconnect(
+  provider: SttProvider,
+  options: ReconnectOptions = {},
+): SttProvider {
+  const delays = options.delays ?? DEFAULT_RECONNECT_DELAYS;
+  const setTimer =
+    options.setTimer ?? ((run: () => void, ms: number) => setTimeout(run, ms));
+  const clearTimer =
+    options.clearTimer ??
+    ((timer: Timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
+  return {
+    name: provider.name,
+    start(handlers) {
+      let done = false;
+      let attempt = 0;
+      let reconnecting = false;
+      let timer: Timer | undefined;
+      let inner: SttSession | null = null;
+      let current = 0;
+
+      function finish(message: string): void {
+        done = true;
+        if (timer !== undefined) clearTimer(timer);
+        timer = undefined;
+        inner?.close();
+        inner = null;
+        handlers.onError(message);
+      }
+
+      function retry(): void {
+        inner?.close();
+        inner = null;
+        current += 1;
+        if (attempt >= delays.length) return finish(RECONNECT_FAILED_MESSAGE);
+        attempt += 1;
+        reconnecting = true;
+        options.onReconnecting?.(attempt, delays.length);
+        if (done) return;
+        timer = setTimer(
+          () => {
+            timer = undefined;
+            if (!done) open();
+          },
+          delays[attempt - 1] ?? 0,
+        );
+      }
+
+      function open(): void {
+        const mine = ++current;
+        const live = (): boolean => !done && mine === current;
+        let ready = false;
+        inner = provider.start({
+          onReady() {
+            if (!live()) return;
+            ready = true;
+            reconnecting = false;
+            attempt = 0;
+            handlers.onReady();
+          },
+          onPhrase(text, timing) {
+            if (live()) handlers.onPhrase(text, timing);
+          },
+          onError(message, fatal) {
+            if (!live()) return;
+            // why: while reconnecting, a socket that cannot connect is one more failed try; a refusal from the service ends it now.
+            if (reconnecting && !ready && !fatal) retry();
+            else finish(message);
+          },
+          onDisconnect() {
+            if (live()) retry();
+          },
+        });
+      }
+
+      open();
+      return {
+        sendAudio(pcm16) {
+          // why: audio spoken during a reconnect is dropped, never queued, so no half phrase is typed later (INV-1).
+          if (!done && !reconnecting) inner?.sendAudio(pcm16);
+        },
+        close() {
+          done = true;
+          if (timer !== undefined) clearTimer(timer);
+          timer = undefined;
+          inner?.close();
+          inner = null;
         },
       };
     },

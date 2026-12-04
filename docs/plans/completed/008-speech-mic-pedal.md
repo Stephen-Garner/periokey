@@ -1,0 +1,89 @@
+---
+id: 8
+status: done
+depends_on: [7]
+builder: "claude/claude-opus-5-5"
+reviewer: "codex/gpt-6.2-astra"
+tests: [src/stt.test.ts, src/engine.test.ts, src/config.test.ts, src/hotkey.test.ts, src/injector.test.ts, src/chart.test.ts, src/page-modules.test.ts, src/desktop/mic-sync.test.ts, src/desktop/save-form.test.ts, src/desktop/baa-guidance.test.ts]
+code: [src/stt.ts, src/engine.ts, src/config.ts, src/hotkey.ts, src/injector.ts, src/win-helper.ps1, src/chart.ts, src/page-modules.ts, src/server.ts, src/desktop/mic-sync.ts, src/desktop/pill.ts, src/desktop/save-form.ts, src/desktop/settings.ts, src/desktop/baa-guidance.ts, src-tauri/src/lib.rs, desktop/settings.html, desktop/style.css, public/app.js, public/index.html, public/style.css]
+log: docs/plans/logs/008-speech-mic-pedal.md
+invariants: [INV-1, INV-3, INV-4, INV-5, INV-7]
+risk: high
+undo: revert the Task 1 and Task 2 merge commits
+owns: [src/stt.ts, src/engine.ts, src/config.ts, src/injector.ts, src/win-helper.ps1, src/chart.ts, src/desktop/, src-tauri/src/lib.rs, desktop/settings.html, desktop/style.css]
+proof: node --test src/stt.test.ts src/engine.test.ts src/config.test.ts src/hotkey.test.ts src/injector.test.ts src/chart.test.ts src/page-modules.test.ts src/desktop/mic-sync.test.ts src/desktop/save-form.test.ts src/desktop/baa-guidance.test.ts, pnpm test, pnpm run build:desktop, cargo test --manifest-path src-tauri/Cargo.toml, and node scripts/merge-pr.mjs --check
+matched_plan: no, also added src/page-modules.ts and src/server.ts type-stripped module serving so public/app.js shares src/chart.ts, src/hotkey.ts, and src/desktop/mic-sync.ts directly without duplicating logic
+---
+
+# 008: Speech, mic, and foot-pedal hardening
+
+## Goal
+
+Keep voice charting running across transient OpenAI or Deepgram drops, USB mic hot-swaps, and flexible keyboard or foot-pedal hotkeys (toggle or hold), while adding HIPAA BAA provider guidance in Settings and a full-mouth 32-tooth Practice drill.
+
+## Done when
+
+- [x] `src/stt.ts` and `src/engine.ts` reconnect Deepgram (with optional `KeepAlive`) and OpenAI after unexpected post-ready drops using bounded exponential backoff, dropping audio while reconnecting (`INV-1`, `INV-3`), never falling back to another provider (`INV-5`), never quoting keys, audio, or transcripts (`INV-3`, `INV-5`), failing immediately on pre-ready/auth/protocol/malformed-key errors, and cancelling retries on Stop, focus loss (`INV-4`), profile/mode change, reconfigure, or close.
+- [x] `src/hotkey.ts`, `src/config.ts`, `src/engine.ts`, `src/injector.ts`, `src/win-helper.ps1`, `src-tauri/src/lib.rs`, and `src/desktop/pill.ts` support flexible hotkeys and USB HID foot pedals (`F1`-`F24`, `Pause`, `ScrollLock`, `Insert`, media keys, and `Ctrl`/`Alt`/`Shift` combos; rejecting bare letters, digits, and Space) plus `PERIOKEY_HOTKEY_MODE` (`toggle` or `hold` push-to-talk with press/release handling in Tauri Rust and Windows helper), verified by Node and Rust unit tests.
+- [x] `src/desktop/mic-sync.ts` and `src/desktop/pill.ts` detect USB mic unplugs (`track` `ended`) and `devicechange` hot-swaps with token-guarded recovery: reopening an available mic on unplug, switching back to the saved USB mic on re-plug, ignoring unrelated USB events while the preferred mic is healthy, and pausing cleanly via `onBlocked` if no mic remains.
+- [x] `src/desktop/baa-guidance.ts`, `src/desktop/save-form.ts`, `src/desktop/settings.ts`, `desktop/settings.html`, and `desktop/style.css` show provider-specific HIPAA BAA guidance for Deepgram and OpenAI (explicitly non-legal setup guidance preserving `INV-7`), Settings hotkey capture and toggle/hold foot-pedal controls, and `"Saved microphone (unplugged)"` preservation so Save never wipes an unplugged USB mic preference.
+- [x] `src/chart.ts`, `src/desktop/settings.ts`, `desktop/settings.html`, `desktop/style.css`, `public/app.js`, `public/index.html`, and `public/style.css` provide a 32-tooth (192-site) Practice chart and deterministic full-mouth guided drill (`1-16 B -> 16-1 L -> 32-17 L -> 17-32 B`, 3-site spoken prompts, site/tooth progress, accuracy/mismatch highlights, undo/back/`prev_tooth`, injectable-clock timing, and completion summary), keeping `emptyChart()` 16-tooth default intact and passing all Node tests, `pnpm run build:desktop`, `cargo test`, and `node scripts/merge-pr.mjs --check`.
+
+## Not in this slice
+
+- macOS native `CGEvent` injection and `.dmg` CI (Slice 009).
+- Full security/spec sweep and Office Deployment Guide (Slice 010).
+- On-site Eaglesoft verification and live patient charting with signed BAA (Slices 011 and 012, blocked on Stephen).
+
+## Tasks
+
+1. **Speech reconnect resilience, USB mic hot-swap detection, and flexible hotkey/foot-pedal support (`build/008-speech-mic-pedal`, PR #99)**:
+   - Implemented `withReconnect` + Deepgram `KeepAlive` + HTTP 401/403 fatal refusal detection (`src/stt.ts`, `src/engine.ts`), `src/hotkey.ts` + `PERIOKEY_HOTKEY_MODE` (`toggle`/`hold`) + exact modifier Windows helper/Tauri release events (`src/config.ts`, `src/injector.ts`, `src/win-helper.ps1`, `src-tauri/src/lib.rs`), and token-guarded USB mic hot-swap + `createLatestRunner` (`src/desktop/mic-sync.ts`, `src/desktop/pill.ts`).
+
+2. **HIPAA BAA provider guidance in Settings, Settings hotkey/mic UI, and full-mouth 32-tooth Practice drill (`build/008-speech-mic-pedal-2`, PR #106)**:
+   - Implemented `src/desktop/baa-guidance.ts`, hotkey validation/capture + `PERIOKEY_HOTKEY_MODE` + `createMicList` (seeding and `reload()` preserving unplugged USB mics) in `src/desktop/save-form.ts` and `src/desktop/settings.ts`, full-mouth 32-tooth chart and 64-prompt Eaglesoft-order drill in `src/chart.ts`, `createMicSwitch` in `src/desktop/mic-sync.ts`, and type-stripped browser module sharing in `src/page-modules.ts`, `src/server.ts`, and `public/`.
+
+## Decision log
+
+- Split Slice 008 into 2 focused tasks (Task 1: runtime speech reconnect, USB mic hot-swap, and flexible hotkey/foot-pedal backend; Task 2: Settings HIPAA BAA guidance, hotkey/mic UI, and full-mouth 32-tooth Practice drill) to converge cleanly within `maxTaskReviewRounds` (4).
+- Keep `emptyChart()` defaulting to `TEETH = 16` and `hotkeyToVirtualKey("Space") === null` so all existing unit tests pass without weakenings, while adding `FULL_MOUTH_TEETH = 32` and `src/hotkey.ts`.
+- Reject bare printable letters, digits, and bare `Space` as global hotkeys so charting keys typed into dental software can never be hijacked.
+- `owns` stays within `maxOwnsPerSlice` (10) without claiming `productPaths` roots (`src/`, `public/`); new files `src/hotkey.ts` and `public/` updates are listed in `code:` at close.
+- Task 1 (builder): `hotkeyCommand` adds `<TAB><mods>` only when set, so the old helper test stays untouched.
+- Task 1 (builder): the helper pill's own click (`HOTKEY`) always toggles, via `watchHotkey`'s optional `onClick`; a click has no release.
+- Task 1 (builder): `withReconnect` retries only a drop after ready; during a retry, a socket that fails before ready is one more failed try.
+- Task 1 (builder): providers report only the first of a paired `error`+`close`.
+- Task 1 (builder): the engine sends Deepgram `KeepAlive` every 5 s, so a USB mic swap does not trip Deepgram's ~10 s idle close.
+- Task 1 (builder): `readConfig` gives a known hotkey one spelling (`Ctrl+Shift+F9`) and keeps an unknown one as typed, so the pill can say it cannot be used instead of silently picking F9.
+- Task 1 (builder): `hotkeyToVirtualKey` now returns the key code for every valid hotkey (not only F-keys), still `null` for bare `Space`, F25, and bare letters.
+- Task 1 (builder, R1 fix): a device change while a mic opens is rechecked once it opens.
+- Task 1 (builder): toggle mode ignores the release event; Tauri registers with `MOD_NOREPEAT` and the helper is edge-triggered, so a held key never toggles twice.
+- Task 1 (builder): the pill keeps the mic swap note in its own `micNote`, so clearing it never wipes a hotkey or update note.
+- Task 1 (builder, R1 fix): `onError` has a `fatal` flag that `withReconnect` never retries (see plan log).
+- Task 1 (builder, R1 fix): `stop()` clears the swap note; virtual mic ids never force a swap.
+- Task 1 (builder, R2 fix): Deepgram defaults to Node `ws` (pill passes `deepgramBrowserConnect`); a 401/403 handshake is a fatal key error.
+- Task 1 (builder, R2 fix): `devicechange` numbering moved to `createLatestRunner` (`mic-sync.ts`) for a test.
+- Task 2 (builder): `Chart.cursor` counts steps along `Chart.path`; a 32-tooth chart walks the full-mouth order, the 16-tooth one plain order.
+- Task 2 (builder): the page loads `src/chart.ts` and `src/hotkey.ts` with types stripped (`src/page-modules.ts`, `server.ts`), so there is no JS copy.
+- Task 2 (builder): drill scores the sites behind the cursor; a site is right only if depth and bleed both match.
+- Task 2 (builder, R2 fix): `recover` drops the ended mic before reopening, so a device change during recovery sees no mic and stays out.
+- Task 2 (builder): Save refuses a bad hotkey before any key or setting is written; a form without a mode control keeps the saved mode.
+- Task 2 (builder): with mic ids hidden, a saved mic shows "Saved microphone" and no unplugged hint.
+- Task 2 (builder, R1 fix): the drill line asks only for the sites still empty in its group.
+- Task 2 (builder, R1 fix): the page's mic switch lives in `mic-sync.ts` (`createMicSwitch`, served as `/mic-sync.js`); a failed switch keeps the working mic.
+- Task 2 (builder, R1 fix): Settings' mic list (`createMicList`) shows the saved mic before the list loads and refreshes after Save.
+- Task 2 (builder, R3 fix): `createMicList` returns the refresh function with a `reload()` that re-seeds the saved mic then refreshes; `settings.ts` `reloaded()` calls it.
+
+## Review
+
+Task 1 (`008-1`, PR #99):
+- R1: 9d3745b, changes needed, 4 imp (Astra `008-1-305028c6.json`); Neon High 3 imp, 2 nit.
+- R2: f470fca, changes needed, 1 imp, 1 nit (Astra `008-1-e9003aeb.json`, SECURITY clear); Neon High approve (0/0, SECURITY clear).
+- R3: 203c016, approve, 0/0 (Astra `008-1-1d59b014.json` + Neon High, deep, SECURITY clear, 3 weakenings allowed). Merged PR #99 at `07b4843`.
+
+Task 2 (`008-2`, PR #106):
+- R1: 587af83, changes needed, 3 imp (Astra `008-2-ebbd7959.json`); Neon High 2 imp, 2 nit.
+- R2: 3a1dc71, changes needed, 1 imp (Astra `008-2-f6f6372c.json`); Neon High approve (0 imp, 1 nit).
+- R3: bd1a276, changes needed, 1 imp (Astra `008-2-aa3fc165.json`); Neon High approve (0/0).
+- R4: c8b8537, approve, 0/0 (Astra `008-2-afdaa863.json` + Neon High, standard, 3 weakenings allowed). Merged PR #106 at `3d0adae`.
+Review: approved by codex/gpt-6.2-astra on 2026-12-04
