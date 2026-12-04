@@ -1,4 +1,5 @@
 import { updateBaaAckEnv } from "../config.ts";
+import { normalizeHotkey, parseHotkeyMode } from "../hotkey.ts";
 import { VERIFIABLE_KEYS, type Profile } from "../keymap.ts";
 import {
   cleanKey,
@@ -16,6 +17,7 @@ import {
   type ProfileEdits,
   type Settings,
 } from "./host.ts";
+import { createLatestRunner } from "./mic-sync.ts";
 
 export type Field = { value: string; placeholder: string };
 export type FieldId =
@@ -25,7 +27,81 @@ export type SettingsForm = {
   keyFields(): { value: string; dataset: { key?: string } }[];
   // why: the HIPAA BAA checkbox speaks for the chosen service only (INV-7).
   baaAck?: () => boolean;
+  hotkeyMode?: () => string;
 };
+
+export const BAD_HOTKEY =
+  "That hotkey cannot be used. Pick an F-key (F1 to F24), Pause, Scroll Lock, Insert, a media key, or a letter or number with Ctrl, Alt, or Shift.";
+
+export type MicInput = { deviceId: string; label: string };
+export type MicOption = { value: string; label: string };
+
+// why: a saved USB mic that is unplugged right now stays a choice, so Save never quietly swaps it for the system default.
+export function micOptions(
+  inputs: MicInput[],
+  savedMic: string,
+): { options: MicOption[]; unplugged: boolean } {
+  const options: MicOption[] = [
+    { value: "", label: "System default" },
+    ...inputs.map((d, i) => ({
+      value: d.deviceId,
+      label: d.label || `Microphone ${i + 1}`,
+    })),
+  ];
+  if (!savedMic || inputs.some((d) => d.deviceId === savedMic))
+    return { options, unplugged: false };
+  // why: before the mic is allowed once, every id is hidden, so an absent id does not prove the mic is unplugged.
+  const idsKnown = inputs.every((d) => d.deviceId !== "");
+  options.push({
+    value: savedMic,
+    label: idsKnown ? "Saved microphone (unplugged)" : "Saved microphone",
+  });
+  return { options, unplugged: idsKnown };
+}
+
+export const MIC_UNPLUGGED_HINT =
+  "The saved microphone is unplugged. Plug it back in, or pick another one and press save.";
+
+export type MicView = { options: MicOption[]; value: string; hint: string };
+
+// why: null inputs means the list has not loaded yet; the saved mic is still the choice, so Save before the list arrives keeps it.
+export function micView(inputs: MicInput[] | null, savedMic: string): MicView {
+  if (!inputs)
+    return {
+      options: [
+        { value: "", label: "System default" },
+        ...(savedMic ? [{ value: savedMic, label: "Saved microphone" }] : []),
+      ],
+      value: savedMic,
+      hint: "",
+    };
+  const { options, unplugged } = micOptions(inputs, savedMic);
+  return {
+    options,
+    value: savedMic,
+    hint: unplugged ? MIC_UNPLUGGED_HINT : "",
+  };
+}
+
+// why: shows the saved mic at once, then the real list; refreshes that overlap (devicechange, focus, Save) show only the newest list.
+export function createMicList(deps: {
+  read(): Promise<MicInput[]>;
+  savedMic(): string;
+  show(view: MicView): void;
+}): (() => Promise<void>) & { reload(): Promise<void> } {
+  const seed = (): void => deps.show(micView(null, deps.savedMic()));
+  seed();
+  const refresh = createLatestRunner(deps.read, (inputs) =>
+    deps.show(micView(inputs, deps.savedMic())),
+  );
+  // why: after settings reload, show the recovered saved mic at once, so a Save before the list loads keeps it instead of saving "".
+  return Object.assign(refresh, {
+    reload: (): Promise<void> => {
+      seed();
+      return refresh();
+    },
+  });
+}
 
 export const UNKNOWN_KEYS: KeyStatus = { openai: false, deepgram: false };
 
@@ -189,7 +265,11 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
       return "That key has spaces or symbols a key cannot have. Paste it again.";
     typedKeys.push([id, name, key]);
   }
-  env.PERIOKEY_HOTKEY = form.field("hotkey").value.trim() || "F9";
+  const hotkey = normalizeHotkey(form.field("hotkey").value.trim() || "F9");
+  if (!hotkey) return BAD_HOTKEY;
+  env.PERIOKEY_HOTKEY = hotkey;
+  if (form.hotkeyMode)
+    env.PERIOKEY_HOTKEY_MODE = parseHotkeyMode(form.hotkeyMode());
   const profile = form.field("profile").value;
   env.PMS_PROFILE = profile;
   const fresh = formEdits(form);

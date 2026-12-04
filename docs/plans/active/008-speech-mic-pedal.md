@@ -65,6 +65,16 @@ Keep voice charting running across transient OpenAI or Deepgram drops, USB mic h
 - Task 1 (builder, R1 fix): `stop()` clears the swap note; virtual mic ids never force a swap.
 - Task 1 (builder, R2 fix): Deepgram defaults to Node `ws` (pill passes `deepgramBrowserConnect`); a 401/403 handshake is a fatal key error.
 - Task 1 (builder, R2 fix): `devicechange` numbering moved to `createLatestRunner` (`mic-sync.ts`) for a test.
+- Task 2 (builder): `Chart.cursor` counts steps along `Chart.path`; a 32-tooth chart walks the full-mouth order, the 16-tooth one plain order.
+- Task 2 (builder): the page loads `src/chart.ts` and `src/hotkey.ts` with types stripped (`src/page-modules.ts`, `server.ts`), so there is no JS copy.
+- Task 2 (builder): drill scores the sites behind the cursor; a site is right only if depth and bleed both match.
+- Task 2 (builder, R2 fix): `recover` drops the ended mic before reopening, so a device change during recovery sees no mic and stays out.
+- Task 2 (builder): Save refuses a bad hotkey before any key or setting is written; a form without a mode control keeps the saved mode.
+- Task 2 (builder): with mic ids hidden, a saved mic shows "Saved microphone" and no unplugged hint.
+- Task 2 (builder, R1 fix): the drill line asks only for the sites still empty in its group.
+- Task 2 (builder, R1 fix): the page's mic switch lives in `mic-sync.ts` (`createMicSwitch`, served as `/mic-sync.js`); a failed switch keeps the working mic.
+- Task 2 (builder, R1 fix): Settings' mic list (`createMicList`) shows the saved mic before the list loads and refreshes after Save.
+- Task 2 (builder, R3 fix): `createMicList` returns the refresh function with a `reload()` that re-seeds the saved mic then refreshes; `settings.ts` `reloaded()` calls it.
 
 ## Review
 

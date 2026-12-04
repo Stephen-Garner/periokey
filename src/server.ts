@@ -7,6 +7,7 @@ import { loadProfiles } from "./load-profiles.ts";
 import { createOsInjector, isolatedDesktopWarning } from "./injector.ts";
 import { missingKeyNote, readConfig } from "./config.ts";
 import { createEngine, providerFor } from "./engine.ts";
+import { pageModule } from "./page-modules.ts";
 
 try {
   process.loadEnvFile();
@@ -58,6 +59,11 @@ const server = createServer((request, response) => {
   const type = contentTypes[extname(path)];
   if (!type || !/^\/[a-z-]+\.[a-z]+$/.test(path)) {
     response.writeHead(404).end();
+    return;
+  }
+  const shared = pageModule(path);
+  if (shared !== null) {
+    response.writeHead(200, { "content-type": type }).end(shared);
     return;
   }
   readFile(join(root, "public", path))

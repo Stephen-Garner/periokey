@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   createLatestRunner,
+  createMicSwitch,
   createMicSync,
   type MicHandle,
 } from "./mic-sync.ts";
@@ -379,4 +380,146 @@ test("two device lists that come back in reverse order: only the newer one is us
   replies[0]?.(["old-list"]);
   await first;
   assert.deepEqual(used, [["usb-mic"]]);
+});
+
+type PageRequest = {
+  deviceId: string;
+  give(): void;
+  fail(): void;
+  closed: () => boolean;
+};
+
+function fakePageMics() {
+  const requests: PageRequest[] = [];
+  const notes: string[] = [];
+  const mics = createMicSwitch<{ deviceId: string; close(): void }>({
+    open(deviceId) {
+      return new Promise((resolve, reject) => {
+        let closed = false;
+        const handle = {
+          deviceId: deviceId || "builtin",
+          close() {
+            closed = true;
+          },
+        };
+        requests.push({
+          deviceId,
+          give: () => resolve(handle),
+          fail: () => reject(new Error("no mic")),
+          closed: () => closed,
+        });
+      });
+    },
+    onFallback: () => notes.push("fallback"),
+    onBlocked: () => notes.push("blocked"),
+  });
+  return { mics, requests, notes };
+}
+
+test("page: a failed switch back to the USB mic keeps the working fallback mic", async () => {
+  const { mics, requests, notes } = fakePageMics();
+  const first = mics.open("");
+  requests[0]?.give();
+  assert.equal(await first, true);
+  const change = mics.deviceChange(["builtin", "usb"], "usb");
+  assert.equal(requests[1]?.deviceId, "usb");
+  requests[1]?.fail();
+  await change;
+  assert.equal(mics.current()?.deviceId, "builtin");
+  assert.equal(requests[0]?.closed(), false);
+  assert.deepEqual(notes, []);
+});
+
+test("page: a switch closes the old mic only once the new one is open", async () => {
+  const { mics, requests } = fakePageMics();
+  const first = mics.open("");
+  requests[0]?.give();
+  await first;
+  const change = mics.deviceChange(["builtin", "usb"], "usb");
+  assert.equal(requests[0]?.closed(), false);
+  requests[1]?.give();
+  await change;
+  assert.equal(requests[0]?.closed(), true);
+  assert.equal(mics.current()?.deviceId, "usb");
+});
+
+test("page: virtual default and communications ids never tear down a working mic", async () => {
+  const { mics, requests } = fakePageMics();
+  const first = mics.open("");
+  requests[0]?.give();
+  await first;
+  // why: not awaited, so a wrongly started open fails the count instead of hanging the test.
+  for (const id of ["default", "communications"])
+    void mics.deviceChange(["builtin", "default", "communications"], id);
+  await settle();
+  assert.equal(requests.length, 1);
+  assert.equal(mics.current()?.deviceId, "builtin");
+});
+
+test("page: recovery replaced by a newer open shows no fallback note and keeps the newer mic", async () => {
+  const { mics, requests, notes } = fakePageMics();
+  const first = mics.open("usb");
+  requests[0]?.give();
+  await first;
+  const recovering = mics.recover("usb");
+  requests[1]?.fail();
+  await settle();
+  assert.equal(requests[2]?.deviceId, "");
+  const chosen = mics.open("usb2");
+  requests[3]?.give();
+  assert.equal(await chosen, true);
+  requests[2]?.give();
+  await recovering;
+  assert.deepEqual(notes, []);
+  assert.equal(mics.current()?.deviceId, "usb2");
+  assert.equal(requests[2]?.closed(), true);
+});
+
+test("page: with no mic left, recovery stops listening", async () => {
+  const { mics, requests, notes } = fakePageMics();
+  const first = mics.open("usb");
+  requests[0]?.give();
+  await first;
+  const recovering = mics.recover("usb");
+  requests[1]?.fail();
+  await settle();
+  requests[2]?.fail();
+  await recovering;
+  assert.deepEqual(notes, ["blocked"]);
+  assert.equal(mics.current(), null);
+  assert.equal(requests[0]?.closed(), true);
+});
+
+test("page: recovery falls back to the system mic with a note", async () => {
+  const { mics, requests, notes } = fakePageMics();
+  const first = mics.open("usb");
+  requests[0]?.give();
+  await first;
+  const recovering = mics.recover("usb");
+  requests[1]?.fail();
+  await settle();
+  requests[2]?.give();
+  await recovering;
+  assert.deepEqual(notes, ["fallback"]);
+  assert.equal(mics.current()?.deviceId, "builtin");
+});
+
+test("page: a failed recovery overlapped by a failed device change still stops listening", async () => {
+  const { mics, requests, notes } = fakePageMics();
+  const first = mics.open("");
+  requests[0]?.give();
+  await first;
+  const recovering = mics.recover("usb");
+  assert.equal(requests[1]?.deviceId, "usb");
+  const change = mics.deviceChange(["usb"], "usb");
+  // why: the ended mic is gone, so the device change must not start a second open behind recovery's back.
+  assert.equal(requests.length, 2);
+  requests[1]?.fail();
+  await settle();
+  assert.equal(requests[2]?.deviceId, "");
+  requests[2]?.fail();
+  await Promise.all([recovering, change]);
+  assert.deepEqual(notes, ["blocked"]);
+  assert.equal(mics.current(), null);
+  assert.equal(requests[0]?.closed(), true);
 });
