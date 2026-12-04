@@ -45,5 +45,9 @@ Reference code for both tasks exists on `origin/build/000-tauri-desktop` and `do
 
 - Split the parked Slice 000 Tauri work into Slice 001 (runtime-agnostic core engine and shared modules) and Slice 002 (Tauri v2 shell and Rust backend) so each PR stays small and focused (REV-6).
 - Separated leaf core modules (Task 1) from stateful engine extraction (Task 2) so reviewers inspect concurrency, Stop, focus-loss, and provider-safety state logic in a small 3-file PR.
+- Task 1 (builder): ported the reference files from `origin/build/000-tauri-desktop` as they were (already reviewed in four rounds there), with no desktop files.
+- Task 1 (builder): until Task 2's engine lands, `src/server.ts` builds no speech provider when `keyMissing` is true (it logs `missingKeyNote`, which holds no key), and refuses any `prev_tooth` phrase in Live mode, so the profile's new Left key can never be typed into Eaglesoft unchecked.
+- Task 1 (builder): `README.md` is head-agent-only per the rule checker, so the `prev_tooth` note from `docs/drafts/readme-prev-tooth.patch` is not applied; the head agent applies it.
+- Task 1 (builder): added one `src/injector.test.ts` test for the new `STOPPED` reply and `stoppedCount` in `src/focus.ts`, since the plan names that file as the focus proof.
 
 ## Review
