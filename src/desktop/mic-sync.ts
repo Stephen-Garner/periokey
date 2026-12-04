@@ -201,6 +201,9 @@ export function createMicSwitch<M extends PageMic>(deps: {
 
   // why: the open mic ended (USB unplug): reopen the chosen mic, else the system default.
   async function recover(chosen: string): Promise<void> {
+    // why: drop the ended mic first, so an overlapping device change never mistakes it for a working mic.
+    mic?.close();
+    mic = null;
     try {
       await open(chosen);
       return;

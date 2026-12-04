@@ -503,3 +503,23 @@ test("page: recovery falls back to the system mic with a note", async () => {
   assert.deepEqual(notes, ["fallback"]);
   assert.equal(mics.current()?.deviceId, "builtin");
 });
+
+test("page: a failed recovery overlapped by a failed device change still stops listening", async () => {
+  const { mics, requests, notes } = fakePageMics();
+  const first = mics.open("");
+  requests[0]?.give();
+  await first;
+  const recovering = mics.recover("usb");
+  assert.equal(requests[1]?.deviceId, "usb");
+  const change = mics.deviceChange(["usb"], "usb");
+  // why: the ended mic is gone, so the device change must not start a second open behind recovery's back.
+  assert.equal(requests.length, 2);
+  requests[1]?.fail();
+  await settle();
+  assert.equal(requests[2]?.deviceId, "");
+  requests[2]?.fail();
+  await Promise.all([recovering, change]);
+  assert.deepEqual(notes, ["blocked"]);
+  assert.equal(mics.current(), null);
+  assert.equal(requests[0]?.closed(), true);
+});
