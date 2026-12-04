@@ -1,0 +1,40 @@
+{
+  "task": "003-1",
+  "verdict": "approve",
+  "model": "gpt-6.2-astra",
+  "tool": "codex",
+  "at": "2026-12-04T13:15:41.790Z",
+  "session": "/Users/stephengarner/.codex/archived_sessions/rollout-2026-12-04T06-14-34-01a24131-38f4-70e2-8a12-87ed578256f5.jsonl",
+  "fingerprints": [
+    {
+      "fingerprint": "e9a2c10063df8ffc773964142934265f0bfef160",
+      "commit": "2732696ff3beb0b2ef1965bffd19785d44cc4d10"
+    },
+    {
+      "fingerprint": "884b20914d10ca5747dd5afa14773e39de0b9390",
+      "commit": "3a0e495a9f52df8707231ca2dcb393ab0a31e938"
+    },
+    {
+      "fingerprint": "f1d5b5ed517593722fe19be21726c88ffbb5cd3b",
+      "commit": "804d4a7d2dc1f30727eba8704306a1813f2dc3fd"
+    }
+  ],
+  "protectedTests": [
+    {
+      "file": "eslint.config.mjs",
+      "ruling": "allowed"
+    }
+  ],
+  "weakenings": ["e73512945ac4"],
+  "counts": {
+    "important": 0,
+    "nit": 0,
+    "preExisting": 0
+  },
+  "level": "standard",
+  "recheck": {
+    "receipt": "docs/receipts/003-1-43a54d09.json",
+    "uncovered": ["804d4a7d2dc1f30727eba8704306a1813f2dc3fd"]
+  },
+  "slice": 3
+}
