@@ -74,6 +74,7 @@ Keep voice charting running across transient OpenAI or Deepgram drops, USB mic h
 - Task 2 (builder, R1 fix): the drill line asks only for the sites still empty in its group.
 - Task 2 (builder, R1 fix): the page's mic switch lives in `mic-sync.ts` (`createMicSwitch`, served as `/mic-sync.js`); a failed switch keeps the working mic.
 - Task 2 (builder, R1 fix): Settings' mic list (`createMicList`) shows the saved mic before the list loads and refreshes after Save.
+- Task 2 (builder, R3 fix): `createMicList` returns the refresh function with a `reload()` that re-seeds the saved mic then refreshes; `settings.ts` `reloaded()` calls it.
 
 ## Review
 

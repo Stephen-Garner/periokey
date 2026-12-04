@@ -90,3 +90,11 @@ Handoff: files `src/chart.ts` + test, `src/desktop/mic-sync.ts` + test, `src/des
 - Checks: `node scripts/merge-pr.mjs --check --fast` all 12 pass; single files: mic-sync 21/21, save-form 38/38, reload 5/5, settings-actions 8/8, page-modules 2/2. `test-changes.mjs` flagged no new weakening.
 
 Handoff: files `src/desktop/mic-sync.ts` + test, `src/desktop/settings.ts`, findings file, plan Decision log. Branch merged `origin/main` (receipt `008-2-f6f6372c.json` present). Nothing left for R2. Setup: `pnpm install`.
+
+## 2026-12-04 builder: Task 2 Round 3 fix (R3.1)
+
+- R3.1 done (`0ca0f25`): `createMicList` in `src/desktop/save-form.ts` now returns the refresh function plus `reload()`, which shows `micView(null, savedMic())` at once and then refreshes. `reloaded()` in `src/desktop/settings.ts` calls `listMics.reload()` instead of its own `showMics(micView(...))` line. New test in `src/desktop/save-form.test.ts`: first load answers with saved mic `""`, settings recover `usb-1`, `reload()` runs while the read is pending, and Save keeps `usb-1`. With the seed call in `reload()` removed: 1 fail (actual `''`, expected `usb-1`), 38 pass; restored: 39 pass.
+- Verify recipe: only desktop Settings code changed; `pnpm run build:desktop` builds. Settings not opened (no desktop run here); logic covered by the unit test. Commit stamped `Verified: tests, checks`.
+- Checks: `node scripts/merge-pr.mjs --check --fast` all 12 pass (test skipped by --fast); single files: save-form 39/39, mic-sync 21/21, reload 5/5, settings-actions 8/8. `test-changes.mjs` flagged no new weakening (the new test is a whole new test).
+
+Handoff: files `src/desktop/save-form.ts` + test, `src/desktop/settings.ts`, findings file, plan Decision log. Branch merged `origin/main` (receipt `008-2-aa3fc165.json` present). Nothing left for R3. Setup: `pnpm install`.
