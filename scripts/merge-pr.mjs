@@ -2668,6 +2668,43 @@ export function cleanupIgnorePids(root, mainRoot, { pid = process.pid, ppid = pr
   return pids;
 }
 
+// Splits one `kept:` line from clean-worktrees.mjs into its reasons, with the details that change
+// from run to run dropped: anything in brackets (which may hold "; " or more brackets), a T3 Code
+// thread's title, and how long ago a file changed.
+function blockerReasons(text) {
+  const plain = text.replace(/T3 Code thread ".*?" works in it/g, 'T3 Code thread works in it');
+  const reasons = [''];
+  let depth = 0;
+  for (let i = 0; i < plain.length; i++) {
+    const c = plain[i];
+    if (c === '(') depth++;
+    else if (c === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && plain.startsWith('; ', i)) { reasons.push(''); i++; }
+    else if (depth === 0) reasons[reasons.length - 1] += c;
+  }
+  return reasons.map((s) => s.replace(/\s+/g, ' ').trim().replace(/^a file changed .* ago$/, 'a file changed recently')).filter(Boolean);
+}
+
+// " (N kept, top: R; M left alone)" for worktrees other than the main checkout, or "" when there are none.
+// A tie for the top reason goes to the one first in code-unit order, so the line never depends on locale.
+function summarizeCleanupOutput(lines) {
+  const MAIN = ['it is the main checkout', 'this script runs from it'];
+  const tally = new Map();
+  let kept = 0;
+  for (const l of lines) {
+    const m = /^\s*kept: (.*)$/.exec(l);
+    if (!m) continue;
+    const reasons = blockerReasons(m[1]);
+    if (reasons.some((x) => MAIN.includes(x))) continue;
+    kept++;
+    for (const x of new Set(reasons)) tally.set(x, (tally.get(x) ?? 0) + 1);
+  }
+  const leftAlone = lines.filter((l) => /^\s*left alone: /.test(l)).length;
+  const top = [...tally].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
+  const parts = [kept ? `${kept} kept${top ? `, top: ${top}` : ''}` : '', leftAlone ? `${leftAlone} left alone` : ''].filter(Boolean);
+  return parts.length ? ` (${parts.join('; ')})` : '';
+}
+
 // Runs clean-worktrees.mjs after a successful merge, from the main checkout so the merged worktree
 // is never "the copy this runs from". Exported so tests cover argument passing,
 // partial failures, timeouts, and non-zero exits without spawning a live cleanup over real repos.
@@ -2680,16 +2717,17 @@ export function runPostMergeCleanup({ baseRef, branch, commit = '', noFetch = fa
   if (commit) args.push('--merged-commit', commit);
   for (const pid of ignorePids) args.push('--ignore-pid', String(pid));
   const r = execFn(process.execPath, args, mainRoot, undefined, 120_000);
-  if (r.timedOut) return { line: 'note  worktrees: cleanup timed out after 120 s (some finished worktrees may already have been removed).' };
   const lines = String(r.stdout ?? '').trim().split('\n').filter(Boolean);
+  const summary = summarizeCleanupOutput(lines);
+  if (r.timedOut) return { line: `note  worktrees: cleanup timed out after 120 s (some finished worktrees may already have been removed).${summary}` };
   const doneLine = [...lines].reverse().find((l) => l.startsWith('Done.'));
-  if (r.code === 0 && doneLine) return { line: `note  worktrees: ${doneLine}` };
+  if (r.code === 0 && doneLine) return { line: `note  worktrees: ${doneLine}${summary}` };
   if (doneLine) {
     const detail = lines.find((l) => /^\s*(could not remove it:|not removed:)/.test(l))?.trim();
-    return { line: `note  worktrees (partial): ${doneLine}${detail ? ` (${detail})` : ''}` };
+    return { line: `note  worktrees (partial): ${doneLine}${detail ? ` (${detail})` : ''}${summary}` };
   }
   const reason = (r.stderr || r.stdout || '').trim().split('\n').at(-1) || `exit ${r.code}`;
-  return { line: `note  worktree cleanup skipped: ${reason}` };
+  return { line: `note  worktree cleanup skipped: ${reason}${summary}` };
 }
 
 // ---------- Talking to the real machine ----------

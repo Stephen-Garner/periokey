@@ -427,6 +427,14 @@ test('log files: a builder may add to or change its own log, and no other slice 
   assert.ok(has(guard([{ status: 'R', oldPath: 'docs/plans/logs/002-theme.md', path: LOG }]), 'never delete or rename'));
 });
 
+test('head note files: a build branch may add one in its own slice note folder, never another, and never delete or rename one', () => {
+  const NOTE = 'docs/plans/logs/001-app-shell/head-t2-r1-findings.md';
+  assert.deepEqual(guard([{ status: 'A', path: NOTE }]), [], 'own slice note folder');
+  assert.ok(has(guard([{ status: 'A', path: 'docs/plans/logs/002-theme/head-t2-r1-findings.md' }]), "its own slice's log"), 'another slice');
+  assert.ok(has(guard([{ status: 'D', path: NOTE }]), 'never delete or rename'), 'delete');
+  assert.ok(has(guard([{ status: 'R', oldPath: NOTE, path: 'docs/plans/logs/001-app-shell/head-t2-r2-findings.md' }]), 'never delete or rename'), 'rename');
+});
+
 test('log files: other branches may not touch logs; checkNewPlans flags only new plans with no log field', () => {
   assert.ok(has(checkOtherChanges({ branch: 'fix/x', changes: [{ status: 'M', path: LOG }] }), 'may not change this file'));
   const old = { folder: 'active', file: '001-app-shell.md', path: P, header: parsePlan(plan()).header };
