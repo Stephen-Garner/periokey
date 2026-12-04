@@ -52,6 +52,10 @@ Reference code for both tasks exists on `origin/build/000-tauri-desktop` and `do
 - Task 1 fix round 1 (builder): an unknown, non-blank `STT_PROVIDER` sets a new `providerInvalid` flag on `Config` (provider stays `null`), rather than overloading `keyMissing`, so the note names the real problem; the note never echoes the setting's value, in case a key was pasted there by mistake.
 - Task 1 fix round 1 (builder): when the mic is off, the page note now shows `missingKeyNote(config)` when there is one, so the setting error reaches the page, not only the log.
 - Task 1 fix round 1 (builder): `openSafely` returns either the socket or a dead session with its own timer, replacing the shared `DEAD_SESSION`.
+- Task 2 (builder): ported `src/engine.ts`, `src/engine.test.ts`, and the slim `src/server.ts` from `origin/build/000-tauri-desktop`, then made `providerFor` and Start refuse `providerInvalid` as well as `keyMissing` (the reference only checked `keyMissing`).
+- Task 2 (builder): dropped the reference's `micBlockedNote`, `noTargetNote`, and `hello` message, since nothing in this slice uses them; Slice 002 can add them back with its desktop caller. Kept `noProgramNote`, `setConfigBlock`, and `setDesktopWarning` because the plan names them or the server uses them.
+- Task 2 (builder): kept Task 1's `↶tooth` label for `prev_tooth` in the recent list (the reference used `←T`), so the page looks the same as after Task 1.
+- Task 2 (builder): `src/server.ts` still logs `missingKeyNote` at startup, and its "speech" line uses `providerFor(config)` so it says "none" when the chosen service has no key, rather than naming that service.
 
 ## Review
 

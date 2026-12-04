@@ -51,3 +51,24 @@ Handoff:
 - Files: `src/config.ts` (R1.1), `src/server.ts` (R1.1 note and log), `src/stt.ts` (R1.6), `src/chart.ts` and `public/app.js` (R1.2 comments), `src/config.test.ts`, `src/stt.test.ts`, `src/keymap.test.ts`, `src/audio.test.ts` (tests), `docs/findings/build-001-core-engine.md` (answers), `docs/weakenings/build-001-core-engine.md` (the `src/stt.test.ts` reason now also covers the new 5 ms waits, which `test-changes.mjs` flags as `wait-added`).
 - Left: Task 2 (engine extraction). The engine should keep `providerInvalid` as a refusal reason next to `keyMissing`.
 - Traps: this worktree had no `node_modules`; run `pnpm install --frozen-lockfile` first, or `src/stt.test.ts` fails to import `ws`. A `fix` commit needs its `Fixes:` line as the very last line, after any `Co-Authored-By` line.
+
+## 2026-12-04 builder: task 2 (engine extraction)
+
+Branch `build/001-core-engine-2`, from `a1ff622`.
+
+- Engine done. `src/engine.ts` holds all session state; `src/server.ts` is now only the web server, WebSocket, and `createEngine` wiring.
+- Strict provider refusal done. `keyMissing` and `providerInvalid` both block Start and connect nothing. Tests: "Deepgram/OpenAI chosen with only the other key...", "a misspelled STT_PROVIDER blocks Start...". The second fails when `providerInvalid` is removed from Start.
+- `configBlock` done. Test "a config block stops listening, refuses Start and typed phrases, and lifts cleanly" (fails when the Start guard is removed).
+- Focus loss done. Tests: "losing focus after it was seen pauses listening", "focus never seen yet does not pause" (fails when `targetSeen` is dropped), "a failed focus check right before typing pauses and types nothing" (fails when the pre-type check is removed).
+- Mid-phrase Stop races done. Tests: "Stop pressed during the focus check...", "Stop while keys are being typed tells the typer to stop", and the late `stopped after 0` / `stopped after 2` pair.
+- Live vs Practice done. "live: no message to the page ever holds the spoken words" (fails when the practice-only `heard` guard is removed), "practice: the page hears the words...", `prev_tooth` live refusal and practice Left key, tooth jumps (`goto_tooth`, `set_tooth`) refused live, `not_set` 10 to 15 refused live (fails when that guard is removed) and labeled in practice.
+- `noProgramNote`, `reconfigure`, `close` done. `close` test fails (focus checks continue) when `clearInterval` is removed; `reconfigure` test fails when the vanished-profile fallback is removed.
+- One untested line: the `providerInvalid` check inside `providerFor` is a second guard; `readConfig` already gives `provider: null` then, so no test can tell it apart.
+- Checks: `node scripts/merge-pr.mjs --check --fast` passed all 11. `node --test src/engine.test.ts` 26 pass; config, injector, serial, parser test files pass.
+- Practice recipe (`docs/verify.md`) on port 4318 through the page's WebSocket: generic profile, "three two bleeding" sent 3 2 B, "twelve" sent 1 2, "back" sent ⌫; no error. Also `STT_PROVIDER=openai` with only a fake Deepgram key: the log shows the OpenAI missing-key note, "speech none", and never the key.
+
+Handoff:
+
+- Files: `src/engine.ts` (new, the engine), `src/engine.test.ts` (new, 26 tests), `src/server.ts` (now wires `createEngine`), plan Decision log, this note.
+- Left: the plan's last box (`merge-pr.mjs --check` full run at merge). Head agent: `docs/architecture.md` should list the engine as its own part.
+- Traps: I stopped the recipe server with `pkill -f "node src/server.ts"`, which matches any PerioKey server on this Mac; if another thread's server stopped at about this time, that was it. Use the process ID instead. The `close` test waits 600 ms, and focus tests wait for the 500 ms focus timer.
