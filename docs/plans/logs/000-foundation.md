@@ -168,3 +168,14 @@ Handoff:
 - Decision log: `load_settings_at` stays lenient on read errors (it never writes after a failed read); TS caller unchanged.
 - Left: none from round 4. Still open from round 3: on-site check of the key move into Windows Credential Manager.
 - Trap: the unreadable-file tests set mode 000 and set it back before reading; a test run as root would read the file anyway and fail.
+
+## 2026-12-04: kit 5.5.1 verification review of the Tauri app (Astra + Neon High)
+
+Astra verdict: changes needed on 672c649 (1 important, 1 nit, level deep, security open; all 6 weakenings allowed).
+Neon High verdict: approve on 672c649 (0 important, 4 nit, level deep, security clear; all 6 weakenings allowed).
+
+- R1.1 Important (Astra), `src/desktop/settings.ts:59` / `src/config.ts` / `src/desktop/host.ts`: speech can go to a different service than the one shown in Settings. Selecting Deepgram with only an OpenAI key saved fell back to OpenAI and enabled its AI filter, which would send audio to OpenAI even if the office only approved Deepgram. Block microphone startup when the selected service lacks a key, never fall back to the other provider, and test both services with only the other service's key saved.
+- R1.2 Nit (Astra & Neon High), `profiles/eaglesoft.json:10`: README still omits unverified `prev_tooth` Left key (staged in `docs/drafts/readme-prev-tooth.patch` for head agent to apply on `lead/000-close`; answer `later`).
+- N1 Nit (Neon High), `src-tauri/src/secrets.rs:173-177`: in Windows `os::get`, guard `if cred.CredentialBlob.is_null() || cred.CredentialBlobSize == 0` before `std::slice::from_raw_parts` and return `Ok(None)` after `CredFree` to avoid null-slice UB on empty Win32 credentials.
+- N2 Nit (Neon High), `src/desktop/settings.ts:159` and `:277`: wrap `saveSettings` in `try/catch`, display a clear error in `#saved`, and still refresh key status / clear inputs / emit `"settings-changed"` if keys were saved.
+- N3 Nit (Neon High), `src-tauri/src/lib.rs:67`, `src/desktop/pill.ts:44`, `src/desktop/settings.ts:41`: ignore cleanup rewrite failure in `load_settings_at` (`let _ = write_settings(path, &cleaned);`) so next launch retries cleanup instead of aborting startup, and add `.catch(() => settingsFrom(""))` to top-level `loadSettings()` in both windows.

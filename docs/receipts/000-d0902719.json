@@ -1,0 +1,49 @@
+{
+  "task": "000",
+  "verdict": "changes needed",
+  "model": "gpt-6.2-astra",
+  "tool": "codex",
+  "at": "2026-12-04T09:03:02.129Z",
+  "session": "/Users/stephengarner/.codex/archived_sessions/rollout-2026-12-04T01-56-55-01a24045-550b-78a2-b0e2-21b080ffeb37.jsonl",
+  "fingerprints": [],
+  "protectedTests": [
+    {
+      "file": "eslint.config.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/ai-filter.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/engine.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/keymap.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/stt.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "tsconfig.json",
+      "ruling": "allowed"
+    }
+  ],
+  "counts": {
+    "important": 1,
+    "nit": 1,
+    "preExisting": 0
+  },
+  "level": "deep",
+  "security": "open",
+  "checklist": [
+    {
+      "id": "CL-1",
+      "answer": "finding"
+    }
+  ],
+  "slice": 0
+}
