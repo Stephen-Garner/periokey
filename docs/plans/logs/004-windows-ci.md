@@ -30,3 +30,16 @@ Handoff:
 - Files: `src/version-sync.ts` (the five fixes), `src/version-sync.test.ts` (6 new tests), `docs/findings/build-004-version-installer.md` (answers), the plan's Decision log, and this log.
 - Left: re-review (R2). Task 2 is unchanged.
 - Traps: the minisign key's algorithm bytes are `Ed`, which show as `RW` only in base64 text.
+
+## 2026-12-04 builder: Task 1 R2 review fixes
+
+- Done R2.1: `checkPubkey` no longer skips blank lines. It drops one trailing `\r?\n`, splits on `\r?\n`, and needs exactly two lines (header, then key data). Proof: "a pubkey with a blank line before, between, or after its two lines is rejected" (blank line between, CRLF blank line between, leading blank line, extra trailing blank line), which also checks that a key with no trailing newline and a CRLF key still pass.
+- Done N2.1: the symlinked-folder CLI test uses `symlinkSync(..., "junction")`. Proof: "the CLI runs when started through a symlinked folder" still passes on macOS; Windows is first proven by Task 2's `windows-latest` job.
+- CORE-9: with the old blank-line filter put back in `src/version-sync.ts`, the new test fails (24 pass, 1 fail); with the fix, 25 of 25 pass.
+- Code commit `c485633`, stamp `Verified: tests, checks` (no UI, so no `docs/verify.md` section fits).
+
+Handoff:
+
+- Files: `src/version-sync.ts` (R2.1), `src/version-sync.test.ts` (new test, junction link), `docs/findings/build-004-version-installer.md` (answers), this log.
+- Left: re-review (R3). Task 2 is unchanged.
+- Traps: none new.
