@@ -5,3 +5,4 @@
 - src/stt.test.ts: the test server now also records the WebSocket subprotocol so a new test can check the browser sign-in path; no old assertion was changed.
 - tsconfig.json: it adds the DOM library and JSON imports that the new desktop browser code needs; no strictness setting was turned off.
 - src/config.test.ts: Astra R1.1 keeps a chosen service with no key chosen (keyMissing, Start blocked) instead of falling back, so the old fallback assertion was replaced by tests asserting no fallback; both-keys case still runs.
+- src/desktop/host.test.ts: new R2.1 test uses two 20 ms waits to confirm no async speech or AI call starts while blocked, and swaps globalThis.WebSocket with a counting stub restored in finally.
