@@ -1,5 +1,5 @@
 import { createEngine, type EngineMessage } from "../engine.ts";
-import { browserConnect } from "../stt.ts";
+import { browserConnect, deepgramBrowserConnect } from "../stt.ts";
 import {
   FRAMES_PER_SEND,
   SAMPLE_RATE,
@@ -97,6 +97,7 @@ const engine = createEngine({
   makeInjector: desktopInjectorFor(navigator.platform || navigator.userAgent),
   emit,
   openAiConnect: browserConnect,
+  deepgramConnect: deepgramBrowserConnect,
   micBlockedNote:
     "Microphone blocked or missing. Open Settings, pick a mic, then press Start.",
   noTargetNote:

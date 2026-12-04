@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
+import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import {
   CLOSED_MESSAGE,
@@ -17,6 +18,8 @@ import {
   toBase64,
   withReconnect,
   RECONNECT_FAILED_MESSAGE,
+  DEEPGRAM_KEY_REFUSED,
+  OPENAI_KEY_REFUSED,
   type SttHandlers,
   type SttProvider,
 } from "./stt.ts";
@@ -652,4 +655,101 @@ test("closing during a reconnect wait cancels the retry and opens nothing", () =
 test("withReconnect keeps the provider name, so it never stands in for another service", () => {
   const fake = fakeProvider();
   assert.equal(withReconnect(fake.provider).name, "deepgram");
+});
+
+// why: the first upgrade is accepted and then dropped; every later upgrade is refused with this HTTP status.
+async function withRefusingServer(
+  status: number,
+  run: (url: string, upgrades: () => number) => Promise<void>,
+): Promise<void> {
+  const http = createServer();
+  const wss = new WebSocketServer({ noServer: true });
+  let upgrades = 0;
+  http.on("upgrade", (request, socket, head) => {
+    upgrades += 1;
+    if (upgrades > 1) {
+      socket.end(
+        `HTTP/1.1 ${status} Unauthorized\r\nContent-Length: 9\r\nConnection: close\r\n\r\nsecret123`,
+      );
+      return;
+    }
+    wss.handleUpgrade(request, socket, head, (client) =>
+      setTimeout(() => client.terminate(), 20),
+    );
+  });
+  http.listen(0, "127.0.0.1");
+  await once(http, "listening");
+  const { port } = http.address() as AddressInfo;
+  try {
+    await run(`ws://127.0.0.1:${port}`, () => upgrades);
+  } finally {
+    wss.close();
+    http.closeAllConnections();
+    http.close();
+  }
+}
+
+for (const [name, make, note] of [
+  [
+    "Deepgram",
+    (url: string) => deepgramProvider("dg", url),
+    DEEPGRAM_KEY_REFUSED,
+  ],
+  [
+    "OpenAI header",
+    (url: string) => openAiProvider("oa", "gpt-4o-transcribe", url),
+    OPENAI_KEY_REFUSED,
+  ],
+] as const) {
+  for (const status of [401, 403]) {
+    test(`${name}: a reconnect refused with HTTP ${status} stops after one try with the key note`, async () => {
+      await withRefusingServer(status, async (url, upgrades) => {
+        const errors: string[] = [];
+        let ready = 0;
+        const session = withReconnect(make(url), { delays: [1, 1, 1] }).start({
+          onReady: () => (ready += 1),
+          onPhrase: () => {},
+          onError: (message) => errors.push(message),
+        });
+        try {
+          await until(() => errors.length > 0);
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          assert.equal(ready, 1);
+          assert.deepEqual(errors, [note]);
+          assert.equal(upgrades(), 2, "one reconnect try, no more");
+          assert.ok(!errors[0].includes("secret123"));
+        } finally {
+          session.close();
+        }
+      });
+    });
+  }
+}
+
+test("a refused key reports itself as fatal, so withReconnect does not retry it", async () => {
+  for (const make of [
+    (url: string) => deepgramProvider("dg", url),
+    (url: string) => openAiProvider("oa", "m", url),
+  ]) {
+    const http = createServer();
+    http.on("upgrade", (_request, socket) =>
+      socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"),
+    );
+    http.listen(0, "127.0.0.1");
+    await once(http, "listening");
+    const { port } = http.address() as AddressInfo;
+    const fatal: (boolean | undefined)[] = [];
+    const session = make(`ws://127.0.0.1:${port}`).start({
+      onReady: () => {},
+      onPhrase: () => {},
+      onError: (_message, isFatal) => fatal.push(isFatal),
+    });
+    try {
+      await until(() => fatal.length > 0);
+      assert.deepEqual(fatal, [true]);
+    } finally {
+      session.close();
+      http.close();
+    }
+  }
 });

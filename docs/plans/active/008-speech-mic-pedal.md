@@ -54,11 +54,11 @@ Keep voice charting running across transient OpenAI or Deepgram drops, USB mic h
 - Keep `emptyChart()` defaulting to `TEETH = 16` and `hotkeyToVirtualKey("Space") === null` so all existing unit tests pass without weakenings, while adding `FULL_MOUTH_TEETH = 32` and `src/hotkey.ts`.
 - Reject bare printable letters, digits, and bare `Space` as global hotkeys so charting keys typed into dental software can never be hijacked.
 - `owns` stays within `maxOwnsPerSlice` (10) without claiming `productPaths` roots (`src/`, `public/`); new files `src/hotkey.ts` and `public/` updates are listed in `code:` at close.
-- Task 1 (builder): `hotkeyCommand` keeps the old two-field `H<TAB><vk>` line when a hotkey has no modifiers and adds `<TAB><mods>` only when set, so the existing helper test stays untouched.
-- Task 1 (builder): the Windows helper pill's own click (`HOTKEY`) always toggles, even in hold mode, through a new optional `onClick` argument to `watchHotkey`; a click has no release, so hold semantics would leave the mic on.
-- Task 1 (builder): `withReconnect` fails at once on an error before the first ready and on any error after ready (such as OpenAI `type:"error"`); only a drop after ready starts retries, and during a retry a socket that fails before ready counts as one more failed try.
-- Task 1 (builder): providers report only the first of a paired `error`+`close`, for every caller; the engine already acted only on the first, so old callers see no change.
-- Task 1 (builder): the engine turns Deepgram `KeepAlive` on every 5 seconds, so a short mic gap (USB swap) does not trip Deepgram's roughly 10-second idle close.
+- Task 1 (builder): `hotkeyCommand` adds `<TAB><mods>` only when set, so the old helper test stays untouched.
+- Task 1 (builder): the helper pill's own click (`HOTKEY`) always toggles, via `watchHotkey`'s optional `onClick`; a click has no release.
+- Task 1 (builder): `withReconnect` retries only a drop after ready; during a retry, a socket that fails before ready is one more failed try.
+- Task 1 (builder): providers report only the first of a paired `error`+`close`.
+- Task 1 (builder): the engine sends Deepgram `KeepAlive` every 5 s, so a USB mic swap does not trip Deepgram's ~10 s idle close.
 - Task 1 (builder): `readConfig` gives a known hotkey one spelling (`Ctrl+Shift+F9`) and keeps an unknown one as typed, so the pill can say it cannot be used instead of silently picking F9.
 - Task 1 (builder): `hotkeyToVirtualKey` now returns the key code for every valid hotkey (not only F-keys), still `null` for bare `Space`, F25, and bare letters.
 - Task 1 (builder, R1 fix): a device change while a mic opens is rechecked once it opens.
@@ -66,6 +66,8 @@ Keep voice charting running across transient OpenAI or Deepgram drops, USB mic h
 - Task 1 (builder): the pill keeps the mic swap note in its own `micNote`, so clearing it never wipes a hotkey or update note.
 - Task 1 (builder, R1 fix): `onError` has a `fatal` flag that `withReconnect` never retries (see plan log).
 - Task 1 (builder, R1 fix): `stop()` clears the swap note; virtual mic ids never force a swap.
+- Task 1 (builder, R2 fix): Deepgram defaults to Node `ws` (pill passes `deepgramBrowserConnect`); a 401/403 handshake is a fatal key error.
+- Task 1 (builder, R2 fix): `devicechange` numbering moved to `createLatestRunner` (`mic-sync.ts`) for a test.
 
 ## Review
 

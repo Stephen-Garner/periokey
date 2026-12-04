@@ -23,7 +23,9 @@ import {
   deepgramProvider,
   openAiProvider,
   headerConnect,
+  deepgramHeaderConnect,
   withReconnect,
+  type SttConnect,
   type OpenAiConnect,
   type PhraseTiming,
   type SttProvider,
@@ -47,6 +49,7 @@ export type EngineDeps = {
   makeInjector(): Injector | null;
   emit(message: EngineMessage): void;
   openAiConnect?: OpenAiConnect;
+  deepgramConnect?: SttConnect;
   filter?: typeof filterWithNano;
   // why: set by the desktop app, whose mic and window setting live in Settings, not a browser tab or .env.
   micBlockedNote?: string;
@@ -79,12 +82,14 @@ const DEEPGRAM_KEEPALIVE_MS = 5000;
 export function providerFor(
   config: Config,
   connect: OpenAiConnect = headerConnect,
+  deepgramConnect: SttConnect = deepgramHeaderConnect,
 ): SttProvider | null {
   if (config.keyMissing || config.providerInvalid) return null;
   // why: KeepAlive holds the Deepgram stream open through a short mic gap, such as a USB mic being swapped.
   if (config.provider === "deepgram")
     return deepgramProvider(config.deepgramKey, undefined, {
       keepAliveMs: DEEPGRAM_KEEPALIVE_MS,
+      connect: deepgramConnect,
     });
   if (config.provider === "openai")
     return openAiProvider(
@@ -166,9 +171,10 @@ export function createEngine(deps: EngineDeps): Engine {
   let config = deps.config;
   let profiles = deps.profiles;
   const connect = deps.openAiConnect ?? headerConnect;
+  const deepgramConnect = deps.deepgramConnect ?? deepgramHeaderConnect;
   const filter = deps.filter ?? filterWithNano;
   const emit = deps.emit;
-  let provider = providerFor(config, connect);
+  let provider = providerFor(config, connect, deepgramConnect);
   const state = {
     listening: false,
     connecting: false,
@@ -605,7 +611,7 @@ export function createEngine(deps: EngineDeps): Engine {
           toggle,
         );
       profiles = nextProfiles;
-      provider = providerFor(config, connect);
+      provider = providerFor(config, connect, deepgramConnect);
       if (!profiles.has(state.profile)) state.profile = config.profile;
       broadcastState();
     },

@@ -141,7 +141,42 @@ function createLossReporter(handlers: SttHandlers): {
   };
 }
 
-export type DeepgramOptions = { keepAliveMs?: number };
+// why: a ws handshake refused with 401 or 403 reports only this fixed text; the body and key are never read.
+function refusedKey(event: SocketEvent): boolean {
+  const text =
+    typeof event.message === "string"
+      ? event.message
+      : event.error instanceof Error
+        ? event.error.message
+        : "";
+  return /^Unexpected server response: 40[13]$/.test(text);
+}
+
+export const DEEPGRAM_KEY_REFUSED =
+  "Deepgram refused the key. Check DEEPGRAM_API_KEY.";
+export const OPENAI_KEY_REFUSED =
+  "OpenAI refused the key. Check OPENAI_API_KEY.";
+
+type SocketEvent = { data?: unknown; message?: unknown; error?: unknown };
+type SocketLike = {
+  readyState: number;
+  send(data: string | Uint8Array): void;
+  close(): void;
+  addEventListener(type: string, listener: (event: SocketEvent) => void): void;
+};
+export type SttConnect = (url: string, apiKey: string) => SocketLike;
+export type OpenAiConnect = SttConnect;
+
+// why: the Node ws socket shows the handshake's HTTP status, so a refused key is told apart from a drop.
+export const deepgramHeaderConnect: SttConnect = (url, apiKey) =>
+  new WsSocket(url, ["token", apiKey]) as unknown as SocketLike;
+
+export const deepgramBrowserConnect: SttConnect = (url, apiKey) =>
+  new WebSocket(url, ["token", apiKey]) as unknown as SocketLike;
+
+const OPEN = 1;
+
+export type DeepgramOptions = { keepAliveMs?: number; connect?: SttConnect };
 
 export function deepgramProvider(
   apiKey: string,
@@ -152,7 +187,7 @@ export function deepgramProvider(
     name: "deepgram",
     start(handlers) {
       const opened = openSafely(
-        () => new WebSocket(url, ["token", apiKey]),
+        () => (options.connect ?? deepgramHeaderConnect)(url, apiKey),
         handlers,
         "The Deepgram key has characters a key cannot have. Paste it again.",
       );
@@ -167,7 +202,7 @@ export function deepgramProvider(
         // why: Deepgram closes a stream after about 10 seconds with no audio; KeepAlive holds it open through quiet stretches.
         if (options.keepAliveMs && options.keepAliveMs > 0)
           keepAlive = setInterval(() => {
-            if (socket.readyState === WebSocket.OPEN)
+            if (socket.readyState === OPEN)
               socket.send(JSON.stringify({ type: "KeepAlive" }));
           }, options.keepAliveMs);
         handlers.onReady();
@@ -182,19 +217,19 @@ export function deepgramProvider(
         const phrase = collector.handle(message as DeepgramMessage);
         if (phrase) handlers.onPhrase(phrase);
       });
-      socket.addEventListener("error", () => {
-        if (!closing)
-          loss.lost("Deepgram connection failed. Check DEEPGRAM_API_KEY.");
+      socket.addEventListener("error", (event) => {
+        if (closing) return;
+        if (refusedKey(event)) loss.fail(DEEPGRAM_KEY_REFUSED);
+        else loss.lost("Deepgram connection failed. Check DEEPGRAM_API_KEY.");
       });
       return {
         sendAudio(pcm16) {
-          if (socket.readyState === WebSocket.OPEN)
-            socket.send(new Uint8Array(pcm16));
+          if (socket.readyState === OPEN) socket.send(new Uint8Array(pcm16));
         },
         close() {
           closing = true;
           clearInterval(keepAlive);
-          if (socket.readyState === WebSocket.OPEN)
+          if (socket.readyState === OPEN)
             socket.send(JSON.stringify({ type: "CloseStream" }));
           socket.close();
         },
@@ -316,17 +351,6 @@ export function createOpenAiCollector(
   };
 }
 
-type SocketLike = {
-  readyState: number;
-  send(data: string): void;
-  close(): void;
-  addEventListener(
-    type: string,
-    listener: (event: { data?: unknown }) => void,
-  ): void;
-};
-export type OpenAiConnect = (url: string, apiKey: string) => SocketLike;
-
 export const headerConnect: OpenAiConnect = (url, apiKey) =>
   new WsSocket(url, {
     headers: { Authorization: `Bearer ${apiKey}` },
@@ -345,8 +369,6 @@ export function toBase64(bytes: Uint8Array): string {
     text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(text);
 }
-
-const OPEN = 1;
 
 export function openAiProvider(
   apiKey: string,
@@ -386,9 +408,10 @@ export function openAiProvider(
         for (const phrase of collector.handle(message))
           handlers.onPhrase(phrase.text, phrase.timing);
       });
-      socket.addEventListener("error", () => {
-        if (!closing)
-          loss.lost("OpenAI connection failed. Check OPENAI_API_KEY.");
+      socket.addEventListener("error", (event) => {
+        if (closing) return;
+        if (refusedKey(event)) loss.fail(OPENAI_KEY_REFUSED);
+        else loss.lost("OpenAI connection failed. Check OPENAI_API_KEY.");
       });
       socket.addEventListener("close", () => {
         if (!closing) loss.lost(CLOSED_MESSAGE);
