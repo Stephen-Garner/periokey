@@ -33,3 +33,21 @@ Fix all 6 findings below on a fresh builder branch (`build/001-core-engine-fix1`
 - **R1.4 [Important, Neon High]** `src/keymap.test.ts:154`: Add unit tests in `src/keymap.test.ts` proving a valid string `program_match` passes `validateProfile` and a non-string `program_match` (for example `123`) throws `/program_match must be text/`.
 - **R1.5 [Nit, Neon High]** `src/audio.test.ts:5`: Test `resample` with non-zero sample values (such as a ramp or constant) rather than all zeros, and add a direct unit test for `merge`.
 - **R1.6 [Nit, Neon High]** `src/stt.ts:57`: When `openSafely` catches a socket constructor error, return a dead session whose `close()` calls `clearTimeout` on the deferred `onError` timer so calling `close()` before the tick suppresses `onError` (consistent with live sessions), and cover this in `src/stt.test.ts`.
+
+## 2026-12-04 builder: task 1 fix round 1 (R1.1 to R1.6)
+
+Branch `build/001-core-engine-fix1`, from `eef5c36`. Fix commit `4c02653`.
+
+- R1.1 done. `src/config.ts`: a non-blank unknown `STT_PROVIDER` gives `provider: null`, `providerInvalid: true`, `aiFilter: false`, and `INVALID_PROVIDER_NOTE` in `keyStatus` and `missingKeyNote`. `src/server.ts` logs that note at startup and shows it on the page; no provider is built, so the mic stays off. Test: `src/config.test.ts` "a misspelled STT_PROVIDER picks no service..." (fails when the `if (choice) return null` guard is removed). Run: `STT_PROVIDER=opneai DEEPGRAM_API_KEY=<fake>` started with speech "none", the note in the log and page, and the fake key absent from the log.
+- R1.2 done. `src/chart.ts` and `public/app.js` comments now say the `prev_tooth` Left jump is simulated and unverified until checked in real Eaglesoft.
+- R1.3 done. `src/stt.test.ts` "a malformed key never throws..." covers Deepgram and OpenAI browser (`"bad key secret123"`) and OpenAI header (`"bad\r\nkey secret123"`). Fails when `openSafely` rethrows.
+- R1.4 done. `src/keymap.test.ts` "program_match is optional text...". Fails when the `program_match` check is removed.
+- R1.5 done. `src/audio.test.ts`: ramp and steady-level resample at 48 kHz, interpolation at 32 kHz, and a direct `merge` test. Fail when `merge` stops advancing its offset or resample stops interpolating.
+- R1.6 done. `src/stt.ts` `openSafely` returns a dead session whose `close()` clears the error timer. Test: `src/stt.test.ts` "closing a malformed-key session before the next tick silences its error" (fails when `close()` is a no-op).
+- Practice recipe (`docs/verify.md`) run on port 4318 through the page's WebSocket: generic profile, "three two bleeding" sent 3 2 B, "twelve" sent 1 2, "back" sent ⌫; no error in the terminal. Server stopped.
+
+Handoff:
+
+- Files: `src/config.ts` (R1.1), `src/server.ts` (R1.1 note and log), `src/stt.ts` (R1.6), `src/chart.ts` and `public/app.js` (R1.2 comments), `src/config.test.ts`, `src/stt.test.ts`, `src/keymap.test.ts`, `src/audio.test.ts` (tests), `docs/findings/build-001-core-engine.md` (answers), `docs/weakenings/build-001-core-engine.md` (the `src/stt.test.ts` reason now also covers the new 5 ms waits, which `test-changes.mjs` flags as `wait-added`).
+- Left: Task 2 (engine extraction). The engine should keep `providerInvalid` as a refusal reason next to `keyMissing`.
+- Traps: this worktree had no `node_modules`; run `pnpm install --frozen-lockfile` first, or `src/stt.test.ts` fails to import `ws`. A `fix` commit needs its `Fixes:` line as the very last line, after any `Co-Authored-By` line.
