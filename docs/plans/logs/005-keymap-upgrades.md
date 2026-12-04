@@ -125,3 +125,26 @@ index 8439ec7..9ce81af 100644
 - Checks: `node scripts/merge-pr.mjs --check --fast` passed all 12 checks (test skipped by `--fast`). `node --test src/keymap.test.ts`: 26 pass, 0 fail.
 
 Handoff: files changed are `src/keymap.ts` (raw control-char check), `src/keymap.test.ts` (new test), `docs/findings/build-005-keymap-engine.md` (R1.1, R1.2 answers), plus the plan Decision log and this note. Work was on local branch `build/005-keymap-engine-fix1` because `build/005-keymap-engine` is checked out in another worktree; pushed to `origin/build/005-keymap-engine`. Nothing left for this round.
+
+## 2026-12-04 builder: Task 2 OS typing backends, Live verified enforcement, software-agnostic messages
+
+Each item, with what the run showed and the test that proves it:
+
+- Done: `focusProblem(status, windowMatch, profileLabel?)` names `profileLabel?.trim() || "Dental software"`. Test: "the not-focused note names the profile's software..." (`src/injector.test.ts`); engine passes the label ("live: the focus pause names the profile's software, not Eaglesoft").
+- Done: `f1`..`f12` in `SENDKEYS_NAMED` (`{F1}`..`{F12}`) and `MAC_KEY_CODES` (122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111). `isolatedDesktopWarning` says "the dental software". Tests: "F1 to F12 become SendKeys..." and the extended isolated-desktop test.
+- Done: engine uses `parseProgramMatch` in `targetProgram()` (cleaned list joined by `,`), label-based tooth-jump and missing-`prev_tooth` notes, and Live refusal of unchecked keys (buzz, zero keys, note "Not checked in <label> yet: <key names>. ..."). Practice still runs every key. Tests in `src/engine.test.ts`: one per unchecked key (bleeding, undo, skip, prev_tooth, ten_to_fifteen, after_each_depth), mixed all-or-nothing, checked modifier combos + F-key + prev_tooth + 10 to 15 typing, single digits 1 to 9 still type, missing prev_tooth key, Practice fills the chart, comma-only/blank `program_match` blocks Start, multi-program list reaches every check.
+- Done: `src-tauri/src/keys.rs` `named_vk(key) -> Option<(u16, bool)>` (F1..F12 = 0x70..0x7B) used by `win::virtual_key`; `program_is` matches a comma list exactly, case-insensitively, and refuses empty or comma-only. Rust tests: `named_keys_map_to_windows_virtual_key_codes`, `program_may_list_several_file_names_split_by_commas`, `several_programs_still_need_the_title_to_match`, plus Windows-only `named_codes_equal_the_windows_constants`.
+- Done: `profilesWith` merges `{ ...base.verified, ...edit.verified }` and sets `verified[field] = false` when an edit changes a field's value (for `ten_to_fifteen`, the style or `ten_to_fifteen_keys`) without an explicit `edit.verified[field]`. A non-object `verified` is passed through so validation refuses it. `saveForm` carries `ten_to_fifteen_keys` and keeps `verified` only for fields whose form value equals the value shown before. Tests in `src/desktop/host.test.ts` and `src/desktop/save-form.test.ts`.
+- Done: pill `noProgramNote` is software-agnostic and mentions comma lists; Settings heading reads `${profile.label} keys` (`#keysHeading`), each key's `unverified` badge has `data-verified` and hides via `isKeyVerified`; the `ten_to_fifteen` dropdown is refilled in `fillKeys` and offers `custom` only when the profile has `ten_to_fifteen_keys` or is already `custom` (`tenToFifteenChoices`, in `host.ts` so it is testable).
+
+Run (`docs/verify.md` practice page, port 4323, driven over its WebSocket): generic gave `3 2 B`, `1 2`, `⌫`; eaglesoft gave `3 2 B`, `(10-15 key not set for Patterson Eaglesoft)`, `⌫` (Practice still runs unchecked keys). No server errors. Server stopped by PID.
+
+CORE-9: with each fix turned off the tests fail: Live refusal off, 8 engine fails; `verified` reset off, 2 host/save-form fails; `saveForm` carry off, 2 fails; `parseProgramMatch` off, 3 engine fails; `{F5}` removed, 1 injector fail; Rust `program_is` first-entry only, 2 Rust fails. All restored.
+
+Checks: `node scripts/merge-pr.mjs --check --fast`: all 12 passed. `node --test src/keymap.test.ts src/injector.test.ts src/engine.test.ts src/desktop/host.test.ts src/desktop/save-form.test.ts`: all pass. `cargo fmt --check` clean, `cargo test`: 34 passed, `cargo clippy --all-targets`: no warnings. `pnpm run build:desktop`: built. `pnpm test` (full run): not run here; builders run single files, and merge runs it.
+
+Handoff:
+- Files: `src/focus.ts` (label in focus note), `src/injector.ts` (F-keys, agnostic warning), `src/engine.ts` (Live enforcement, program list, label notes), `src-tauri/src/keys.rs` (`named_vk`, multi-exe `program_is`, tests), `src/desktop/host.ts` (`verified` merge/reset, `tenToFifteenChoices`), `src/desktop/save-form.ts` (carry `verified` and `ten_to_fifteen_keys`), `src/desktop/pill.ts` (note), `src/desktop/settings.ts` + `desktop/settings.html` (heading, badges, dropdown), tests, `docs/weakenings/build-005-focus-and-backends.md`.
+- Trap: the Windows Rust build could not be checked on macOS (`ring` needs Windows C headers), so `win::virtual_key` and the Windows-only test are checked only by Windows CI. Types were reasoned: `named_vk` gives `u16`, flags map to `KEYBD_EVENT_FLAGS`.
+- Left: nothing in scope. `README.md` (head-only) could mention comma lists in `program_match` under Live mode; the Task 1 README text already covers it.
+- Code commit: 03d3643.
