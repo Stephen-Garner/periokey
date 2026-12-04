@@ -821,3 +821,86 @@ test("R2.3: a custom 10 to 15 list previews as custom, not as not set", () => {
   );
   assert.equal(testerPreview("undo", withKeys({ undo: "" })), "not set");
 });
+
+const clinicProfile = {
+  name: "clinic",
+  label: "Clinic",
+  window_match: "Chart",
+  program_match: "chart.exe",
+  ten_to_fifteen: "two_digits",
+  after_each_depth: "none",
+  bleeding: "b",
+  undo: "backspace",
+  skip: "right",
+  inter_key_delay_ms: 40,
+  bleeding_steps_back_first: false,
+  verified: { window_match: true, program_match: true, bleeding: true },
+};
+
+const clinicSettings = (): Settings =>
+  settingsFrom(
+    JSON.stringify({ env: {}, customProfiles: { clinic: clinicProfile } }),
+  );
+
+test("the key tester reads a custom profile with the form's values", () => {
+  const form: SettingsForm = {
+    field: () => ({ value: "", placeholder: "" }),
+    keyFields: () => [
+      { value: "n", dataset: { key: "bleeding" } },
+      { value: "", dataset: { key: "window_match" } },
+    ],
+  };
+  const profile = testerProfile(clinicSettings(), "clinic", form);
+  assert.ok(typeof profile !== "string", String(profile));
+  assert.equal(profile.bleeding, "n");
+  assert.equal(profile.window_match, "", "a cleared filter is never filled in");
+  assert.equal(profile.program_match, "chart.exe");
+});
+
+test("marking a custom profile's key saves the check in the profile itself", () => {
+  const values = { bleeding: "b", undo: "backspace" };
+  const next = withVerifiedFlag(
+    clinicSettings(),
+    "clinic",
+    values,
+    new Set(Object.keys(values)),
+    "undo",
+    true,
+  );
+  assert.ok(typeof next !== "string", String(next));
+  assert.equal("clinic" in next.profileEdits, false);
+  const verified = next.customProfiles?.clinic?.verified;
+  assert.equal(verified?.undo, true);
+  assert.equal(verified?.bleeding, true);
+  assert.equal(verified?.window_match, true);
+});
+
+for (const [what, move] of [
+  ["program", { program_match: "other.exe" }],
+  ["window", { window_match: "Other Chart" }],
+] as const) {
+  test(`marking a custom profile's window and program after moving the ${what} drops its key checks`, () => {
+    const values = {
+      window_match: "Chart",
+      program_match: "chart.exe",
+      bleeding: "b",
+      ...move,
+    };
+    const next = withVerifiedFlag(
+      clinicSettings(),
+      "clinic",
+      values,
+      new Set(Object.keys(values)),
+      ["window_match", "program_match"],
+      true,
+    );
+    assert.ok(typeof next !== "string", String(next));
+    const profile = profilesWith(next.profileEdits, next.customProfiles).get(
+      "clinic",
+    );
+    assert.ok(profile);
+    assert.equal(isKeyVerified(profile, "program_match"), true);
+    assert.equal(isKeyVerified(profile, "window_match"), true);
+    assert.equal(isKeyVerified(profile, "bleeding"), false);
+  });
+}

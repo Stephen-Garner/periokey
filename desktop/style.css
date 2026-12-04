@@ -311,6 +311,14 @@ body.settings {
   gap: 10px;
   margin-top: 12px;
 }
+.row.custom .in {
+  flex: 1 1 160px;
+  width: auto;
+  min-width: 0;
+}
+label.btn {
+  cursor: pointer;
+}
 .msg {
   font: 12px/1.4 var(--mono);
   color: var(--ink-3);

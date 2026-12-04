@@ -10,9 +10,12 @@ import pattersonFuse from "../../profiles/patterson_fuse.json" with { type: "jso
 import tab32 from "../../profiles/tab32.json" with { type: "json" };
 import generic from "../../profiles/generic.json" with { type: "json" };
 import {
+  TEN_TO_FIFTEEN_DEPTHS,
   TEN_TO_FIFTEEN_STYLES,
   VERIFIABLE_KEYS,
+  isProfileName,
   profilesFrom,
+  validateProfile,
   type Keystroke,
   type Profile,
   type VerifiableKey,
@@ -46,6 +49,7 @@ export type Settings = {
   env: Record<string, string>;
   mic: string;
   profileEdits: ProfileEdits;
+  customProfiles?: Record<string, Profile>;
 };
 
 export const BASE_PROFILES: unknown[] = [
@@ -66,6 +70,74 @@ export const BASE_PROFILE_NAMES: ReadonlySet<string> = new Set(
   BASE_PROFILES.map((raw) => (raw as { name: string }).name),
 );
 
+export const isShippedProfile = (name: string): boolean =>
+  BASE_PROFILE_NAMES.has(name);
+
+export const PROFILE_FIELDS = [
+  "name",
+  "label",
+  "window_match",
+  "program_match",
+  "ten_to_fifteen",
+  "ten_to_fifteen_keys",
+  "after_each_depth",
+  "bleeding",
+  "undo",
+  "skip",
+  "prev_tooth",
+  "inter_key_delay_ms",
+  "bleeding_steps_back_first",
+  "verified",
+] as const satisfies readonly (keyof Profile)[];
+
+function pick(
+  from: Record<string, unknown>,
+  names: readonly string[],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const name of names)
+    if (Object.hasOwn(from, name) && from[name] !== undefined)
+      out[name] = Array.isArray(from[name]) ? [...from[name]] : from[name];
+  return out;
+}
+
+// why: a profile can come from a file a person picked, which may hold API keys or other secrets; only known profile fields are ever copied (INV-5).
+export function sanitizeProfile(raw: unknown): Record<string, unknown> {
+  if (!isPlainObject(raw)) return {};
+  const out = pick(raw, PROFILE_FIELDS);
+  if (isPlainObject(out.ten_to_fifteen_keys))
+    out.ten_to_fifteen_keys = pick(
+      out.ten_to_fifteen_keys,
+      TEN_TO_FIFTEEN_DEPTHS,
+    );
+  if (isPlainObject(out.verified))
+    out.verified = pick(out.verified, VERIFIABLE_KEYS);
+  return out;
+}
+
+// why: the map key names the profile; a shipped name, a bad name, or an entry that fails the rules is dropped so one broken entry cannot block startup or Save.
+function customProfilesFrom(value: unknown): Record<string, Profile> {
+  const out: Record<string, Profile> = {};
+  if (!isPlainObject(value)) return out;
+  for (const [name, raw] of Object.entries(value)) {
+    if (!isProfileName(name) || isShippedProfile(name)) continue;
+    try {
+      out[name] = validateProfile({ ...sanitizeProfile(raw), name });
+    } catch {
+      // why: a hand-edited entry that breaks the rules is left out, never quoted (INV-3).
+    }
+  }
+  return out;
+}
+
+const withCustom = (
+  settings: Omit<Settings, "customProfiles">,
+  custom: Record<string, Profile>,
+): Settings =>
+  Object.keys(custom).length > 0
+    ? { ...settings, customProfiles: custom }
+    : settings;
+
 // why: keys live in the OS credential store (decision 001), never in settings.json.
 export const KEY_NAMES = ["OPENAI_API_KEY", "DEEPGRAM_API_KEY"] as const;
 export type KeyName = (typeof KEY_NAMES)[number];
@@ -77,6 +149,10 @@ const isKeyName = (name: string): boolean =>
 
 const withoutKeyNames = (env: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.entries(env).filter(([name]) => !isKeyName(name)));
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 const record = (value: unknown): Record<string, never> =>
   typeof value === "object" && value !== null
@@ -105,15 +181,15 @@ export function settingsFrom(raw: string): Settings {
   const p = (typeof parsed === "object" && parsed ? parsed : {}) as Partial<
     Record<keyof Settings, unknown>
   >;
-  return {
-    env: withoutKeyNames(textOnly(p.env)),
-    mic: typeof p.mic === "string" ? p.mic : "",
-    profileEdits: record(p.profileEdits),
-  };
+  return withCustom(
+    {
+      env: withoutKeyNames(textOnly(p.env)),
+      mic: typeof p.mic === "string" ? p.mic : "",
+      profileEdits: record(p.profileEdits),
+    },
+    customProfilesFrom(p.customProfiles),
+  );
 }
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 // why: JSON.stringify turns undefined into null inside arrays, so a dropped null value looked unchanged and kept its check.
 function sameValue(a: unknown, b: unknown): boolean {
@@ -171,16 +247,60 @@ function mergeVerified(
   return verified;
 }
 
-export function profilesWith(edits: ProfileEdits): Map<string, Profile> {
-  return profilesFrom(
-    BASE_PROFILES.map((raw) => {
-      const base = raw as Record<string, unknown>;
-      const name = base.name as string;
-      const edit = (edits[name] ?? {}) as Record<string, unknown>;
-      const merged = { ...base, ...edit, name };
-      return { ...merged, verified: mergeVerified(base, edit, merged) };
-    }),
+function withEdit(
+  base: Record<string, unknown>,
+  name: string,
+  edits: ProfileEdits,
+): Record<string, unknown> {
+  const edit = (
+    Object.hasOwn(edits, name) ? (edits[name] ?? {}) : {}
+  ) as Record<string, unknown>;
+  const merged = { ...base, ...edit, name };
+  return { ...merged, verified: mergeVerified(base, edit, merged) };
+}
+
+// why: a custom profile may never take a shipped name, so a shipped profile cannot be overwritten.
+const customEntries = (
+  custom: Record<string, Profile> | undefined,
+): [string, Record<string, unknown>][] =>
+  Object.entries((custom ?? {}) as Record<string, unknown>).filter(
+    (entry): entry is [string, Record<string, unknown>] =>
+      isProfileName(entry[0]) &&
+      !isShippedProfile(entry[0]) &&
+      isPlainObject(entry[1]),
   );
+
+export function profilesWith(
+  edits: ProfileEdits,
+  customProfiles?: Record<string, Profile>,
+): Map<string, Profile> {
+  return profilesFrom([
+    ...BASE_PROFILES.map((raw) => {
+      const base = raw as Record<string, unknown>;
+      return withEdit(base, base.name as string, edits);
+    }),
+    ...customEntries(customProfiles).map(([name, base]) =>
+      withEdit(base, name, edits),
+    ),
+  ]);
+}
+
+// why: the form keeps a custom profile's edit in profileEdits while it works; saved, the edit is folded into the custom profile itself.
+export function foldCustomEdits(settings: Settings): Settings {
+  const custom = settings.customProfiles;
+  if (!custom) return settings;
+  const names = Object.keys(settings.profileEdits).filter((name) =>
+    Object.hasOwn(custom, name),
+  );
+  if (names.length === 0) return settings;
+  const merged = profilesWith(settings.profileEdits, custom);
+  const customProfiles = { ...custom };
+  const profileEdits = { ...settings.profileEdits };
+  for (const name of names) {
+    customProfiles[name] = sanitizeProfile(merged.get(name)) as Profile;
+    delete profileEdits[name];
+  }
+  return { ...settings, profileEdits, customProfiles };
 }
 
 // why: "custom" needs a 10 to 15 key list, so it is offered only on a profile that has one.
@@ -191,13 +311,42 @@ export function tenToFifteenChoices(profile: Profile): string[] {
   return TEN_TO_FIFTEEN_STYLES.filter((style) => style !== "custom" || custom);
 }
 
-export function profilesSafe(edits: ProfileEdits): Map<string, Profile> {
+function shippedSafe(edits: ProfileEdits): Map<string, Profile> {
   try {
     return profilesWith(edits);
   } catch {
     return profilesWith({});
   }
 }
+
+// why: one broken custom profile is skipped; the shipped and the other custom profiles still load.
+export function profilesSafe(
+  edits: ProfileEdits,
+  customProfiles?: Record<string, Profile>,
+): Map<string, Profile> {
+  try {
+    return profilesWith(edits, customProfiles);
+  } catch {
+    const profiles = shippedSafe(edits);
+    for (const [name, base] of customEntries(customProfiles)) {
+      for (const tryEdits of [edits, {}]) {
+        try {
+          profiles.set(name, validateProfile(withEdit(base, name, tryEdits)));
+          break;
+        } catch {
+          // why: try the saved profile without its edit, then skip it.
+        }
+      }
+    }
+    return profiles;
+  }
+}
+
+// why: a deleted or broken custom profile must not leave the engine or the dropdown on a name that no longer exists.
+export const activeProfile = (
+  name: string,
+  profiles: Map<string, Profile>,
+): string => (profiles.has(name) ? name : "eaglesoft");
 
 // why: people paste "Bearer sk-..." or stray spaces; a key is only these characters.
 export function cleanKey(typed: string): string | null {
@@ -220,7 +369,21 @@ export const saveSettings = (
   invoke: Invoke = hostInvoke,
 ): Promise<void> =>
   invoke("save_settings", {
-    json: JSON.stringify({ ...settings, env: withoutKeyNames(settings.env) }),
+    json: JSON.stringify(
+      withCustom(
+        {
+          env: withoutKeyNames(settings.env),
+          mic: settings.mic,
+          profileEdits: settings.profileEdits,
+        },
+        Object.fromEntries(
+          customEntries(settings.customProfiles).map(([name, raw]) => [
+            name,
+            { ...sanitizeProfile(raw), name } as Profile,
+          ]),
+        ),
+      ),
+    ),
   });
 
 export const SETTINGS_UNREAD_NOTE =

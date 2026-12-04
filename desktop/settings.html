@@ -87,7 +87,45 @@
         >
       </div>
       <div class="pane-body">
+        <div class="row custom" id="customProfiles" style="margin: 0 0 12px">
+          <input
+            id="newLabel"
+            class="in"
+            maxlength="80"
+            placeholder="new profile name"
+            autocomplete="off"
+          />
+          <button id="newProfile" class="btn" type="button" data-write>
+            new
+          </button>
+          <button id="duplicateProfile" class="btn" type="button" data-write>
+            duplicate
+          </button>
+          <button
+            id="deleteProfile"
+            class="btn"
+            type="button"
+            data-write
+            hidden
+          >
+            delete
+          </button>
+          <label class="btn" for="importProfile">import json</label>
+          <input
+            id="importProfile"
+            type="file"
+            accept=".json,application/json"
+            hidden
+          />
+          <button id="exportProfile" class="btn" type="button">
+            export json
+          </button>
+        </div>
         <div class="flds" id="keys">
+          <label class="fld" id="labelField" hidden
+            ><span>profile label</span
+            ><input data-key="label" class="in" maxlength="80" disabled
+          /></label>
           <label class="fld"
             ><span
               >window title contains<i data-verified="window_match"

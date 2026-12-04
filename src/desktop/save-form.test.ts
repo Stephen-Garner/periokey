@@ -8,6 +8,7 @@ import {
   type KeyStatus,
   type Settings,
 } from "./host.ts";
+import { withVerifiedFlag } from "./onboarding.ts";
 import {
   saveForm,
   showKeyStatus,
@@ -489,5 +490,189 @@ for (const [what, move] of [
     const profile = profilesWith(next?.profileEdits ?? {}).get("eaglesoft");
     assert.equal(profile?.verified?.bleeding, false);
     assert.equal(profile?.verified?.undo, false);
+  });
+}
+
+const clinic = {
+  name: "clinic",
+  label: "Clinic",
+  window_match: "Chart",
+  program_match: "chart.exe",
+  ten_to_fifteen: "two_digits",
+  after_each_depth: "none",
+  bleeding: "b",
+  undo: "backspace",
+  skip: "right",
+  prev_tooth: "left",
+  inter_key_delay_ms: 40,
+  bleeding_steps_back_first: false,
+  verified: {
+    window_match: true,
+    program_match: true,
+    bleeding: true,
+    undo: true,
+    skip: true,
+  },
+};
+
+function customForm(keys: Record<string, string>): SettingsForm {
+  const { form } = fakeForm({
+    provider: "deepgram",
+    openaiKey: "",
+    deepgramKey: "",
+    hotkey: "F9",
+    profile: "clinic",
+    mic: "",
+  });
+  return {
+    ...form,
+    keyFields: () =>
+      Object.entries(keys).map(([key, value]) => ({
+        value,
+        dataset: { key },
+      })),
+  };
+}
+
+async function saveCustom(
+  keys: Record<string, string>,
+  clinicEdit?: Record<string, unknown>,
+): Promise<Settings> {
+  let written: Settings | null = null;
+  const invoke = async <T>(
+    command: string,
+    args?: Record<string, unknown>,
+  ): Promise<T> => {
+    if (command === "save_settings") written = settingsFrom(String(args?.json));
+    return (command === "api_key_status" ? {} : null) as T;
+  };
+  const note = await saveForm({
+    form: customForm(keys),
+    settings: settingsFrom(
+      JSON.stringify({
+        env: { PMS_PROFILE: "clinic" },
+        profileEdits: {
+          eaglesoft: { bleeding: "x" },
+          ...(clinicEdit ? { clinic: clinicEdit } : {}),
+        },
+        customProfiles: { clinic },
+      }),
+    ),
+    invoke,
+    keysSaved: () => {},
+    refill: () => {},
+    announce: async () => {},
+  });
+  assert.equal(note, "Saved.");
+  assert.ok(written);
+  return written;
+}
+
+const onFormNow = {
+  label: "Clinic",
+  window_match: "Chart",
+  program_match: "chart.exe",
+  bleeding: "b",
+  undo: "backspace",
+  skip: "right",
+};
+
+test("Save on a custom profile stores the edit in the profile itself and keeps other edits", async () => {
+  const saved = await saveCustom({ ...onFormNow, label: "Clinic Room 2" });
+  const profile = saved.customProfiles?.clinic;
+  assert.equal(profile?.label, "Clinic Room 2");
+  assert.equal("clinic" in saved.profileEdits, false);
+  assert.deepEqual(saved.profileEdits.eaglesoft, { bleeding: "x" });
+  assert.equal(profile?.verified?.bleeding, true, "a label edit keeps checks");
+  assert.equal(profile?.verified?.window_match, true);
+});
+
+test("Save on a custom profile drops only the check on a key that changed", async () => {
+  const saved = await saveCustom({ ...onFormNow, bleeding: "n" });
+  const verified = saved.customProfiles?.clinic?.verified;
+  assert.equal(verified?.bleeding, false);
+  assert.equal(verified?.undo, true);
+});
+
+for (const [what, move] of [
+  ["window", { window_match: "Other Chart" }],
+  ["program", { program_match: "other.exe" }],
+] as const) {
+  test(`Save on a custom profile after moving the ${what} drops every key check`, async () => {
+    const saved = await saveCustom({ ...onFormNow, ...move });
+    const verified = saved.customProfiles?.clinic?.verified ?? {};
+    for (const field of ["bleeding", "undo", "skip"] as const)
+      assert.equal(verified[field], false, field);
+  });
+}
+
+// why: these keys stay on the form while a target is cleared or a hand edit is loaded.
+const keyFieldsOnForm = new Set(Object.keys(onFormNow));
+
+const clinicSettings = (clinicEdit?: Record<string, unknown>): Settings =>
+  settingsFrom(
+    JSON.stringify({
+      env: { PMS_PROFILE: "clinic" },
+      profileEdits: clinicEdit ? { clinic: clinicEdit } : {},
+      customProfiles: { clinic },
+    }),
+  );
+
+for (const target of ["window_match", "program_match"] as const) {
+  test(`INV-4, INV-6: clearing ${target} on a verified custom profile saves it empty and drops every check`, async () => {
+    const saved = await saveCustom({ ...onFormNow, [target]: "" });
+    const profile = saved.customProfiles?.clinic;
+    assert.equal(profile?.[target], "");
+    const verified = profile?.verified ?? {};
+    assert.equal(verified[target], false, target);
+    for (const field of ["bleeding", "undo", "skip"] as const)
+      assert.equal(verified[field], false, field);
+  });
+
+  test(`INV-4, INV-6: Mark verified after clearing ${target} on a custom profile keeps it cleared`, () => {
+    const { [target]: _cleared, ...rest } = onFormNow;
+    const next = withVerifiedFlag(
+      clinicSettings(),
+      "clinic",
+      rest,
+      keyFieldsOnForm,
+      "undo",
+      true,
+    );
+    assert.ok(typeof next !== "string", String(next));
+    const profile = next.customProfiles?.clinic;
+    assert.equal(profile?.[target], "");
+    assert.equal(profile?.verified?.[target], false);
+    assert.equal(profile?.verified?.bleeding, false);
+    assert.equal(profile?.verified?.undo, true);
+  });
+}
+
+for (const [what, edit, unproven] of [
+  ["key", { bleeding: "x" }, ["bleeding"]],
+  ["window", { window_match: "Other" }, ["window_match", "bleeding", "undo"]],
+] as const) {
+  test(`INV-6: Save does not re-mark a custom profile check a saved ${what} edit already moved`, async () => {
+    const saved = await saveCustom(
+      { ...onFormNow, ...edit },
+      edit as Record<string, unknown>,
+    );
+    const verified = saved.customProfiles?.clinic?.verified ?? {};
+    for (const field of unproven) assert.equal(verified[field], false, field);
+  });
+
+  test(`INV-6: Mark verified does not re-mark a custom profile check a saved ${what} edit already moved`, () => {
+    const next = withVerifiedFlag(
+      clinicSettings(edit as Record<string, unknown>),
+      "clinic",
+      { ...onFormNow, ...edit },
+      keyFieldsOnForm,
+      "skip",
+      true,
+    );
+    assert.ok(typeof next !== "string", String(next));
+    const verified = next.customProfiles?.clinic?.verified ?? {};
+    for (const field of unproven) assert.equal(verified[field], false, field);
+    assert.equal(verified.skip, true);
   });
 }
