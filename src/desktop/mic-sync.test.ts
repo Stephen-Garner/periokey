@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createMicSync, type MicHandle } from "./mic-sync.ts";
+import {
+  createLatestRunner,
+  createMicSync,
+  type MicHandle,
+} from "./mic-sync.ts";
 
 type Request = {
   give(): void;
@@ -359,4 +363,20 @@ test("a saved mic of default or communications never forces a switch back", asyn
   assert.equal(fake.requests.length, 1);
   assert.equal(fake.requests[0]?.handle.closed, false);
   assert.deepEqual(notes, []);
+});
+
+test("two device lists that come back in reverse order: only the newer one is used", async () => {
+  const replies: ((ids: string[]) => void)[] = [];
+  const used: string[][] = [];
+  const run = createLatestRunner(
+    () => new Promise<string[]>((resolve) => replies.push(resolve)),
+    (ids) => used.push(ids),
+  );
+  const first = run();
+  const second = run();
+  replies[1]?.(["usb-mic"]);
+  await second;
+  replies[0]?.(["old-list"]);
+  await first;
+  assert.deepEqual(used, [["usb-mic"]]);
 });

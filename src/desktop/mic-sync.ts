@@ -138,3 +138,16 @@ export function createMicSync(deps: {
     handleDeviceChange,
   };
 }
+
+// why: replies to a repeated async read can come back out of order; only the newest reply is used.
+export function createLatestRunner<T>(
+  read: () => Promise<T>,
+  use: (value: T) => void,
+): () => Promise<void> {
+  let seq = 0;
+  return async () => {
+    const mine = ++seq;
+    const value = await read();
+    if (mine === seq) use(value);
+  };
+}

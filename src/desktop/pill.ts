@@ -23,7 +23,11 @@ import {
 } from "./host.ts";
 import type { Config } from "../config.ts";
 import type { Profile } from "../keymap.ts";
-import { createMicSync, type MicHandle } from "./mic-sync.ts";
+import {
+  createLatestRunner,
+  createMicSync,
+  type MicHandle,
+} from "./mic-sync.ts";
 import { formatTauriShortcut } from "../hotkey.ts";
 import { createPendingProfile, createReloadRunner } from "./reload.ts";
 
@@ -228,19 +232,15 @@ async function openMic(): Promise<MicHandle> {
   return handle;
 }
 
-// why: replies to enumerateDevices can come back out of order; only the newest list reaches the mic sync.
-let deviceChangeSeq = 0;
-
 // why: a USB mic plugged in or out; device ids only, never labels, go to the mic sync.
-async function onDeviceChange(): Promise<void> {
-  const mine = ++deviceChangeSeq;
-  const devices = await navigator.mediaDevices.enumerateDevices();
-  if (mine !== deviceChangeSeq) return;
-  mic.handleDeviceChange(
-    devices.filter((d) => d.kind === "audioinput").map((d) => d.deviceId),
-    settings.mic,
-  );
-}
+const onDeviceChange = createLatestRunner(
+  () => navigator.mediaDevices.enumerateDevices(),
+  (devices) =>
+    mic.handleDeviceChange(
+      devices.filter((d) => d.kind === "audioinput").map((d) => d.deviceId),
+      settings.mic,
+    ),
+);
 
 async function applyHotkey(): Promise<void> {
   const hotkey = configOf(settings).hotkey;
