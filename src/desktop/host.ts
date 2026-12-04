@@ -1,4 +1,13 @@
 import eaglesoft from "../../profiles/eaglesoft.json" with { type: "json" };
+import openDental from "../../profiles/open_dental.json" with { type: "json" };
+import dentrix from "../../profiles/dentrix.json" with { type: "json" };
+import dentrixAscend from "../../profiles/dentrix_ascend.json" with { type: "json" };
+import curveHero from "../../profiles/curve_hero.json" with { type: "json" };
+import denticon from "../../profiles/denticon.json" with { type: "json" };
+import softdent from "../../profiles/softdent.json" with { type: "json" };
+import practiceworks from "../../profiles/practiceworks.json" with { type: "json" };
+import pattersonFuse from "../../profiles/patterson_fuse.json" with { type: "json" };
+import tab32 from "../../profiles/tab32.json" with { type: "json" };
 import generic from "../../profiles/generic.json" with { type: "json" };
 import {
   TEN_TO_FIFTEEN_STYLES,
@@ -39,7 +48,23 @@ export type Settings = {
   profileEdits: ProfileEdits;
 };
 
-export const BASE_PROFILES: unknown[] = [eaglesoft, generic];
+export const BASE_PROFILES: unknown[] = [
+  eaglesoft,
+  openDental,
+  dentrix,
+  dentrixAscend,
+  curveHero,
+  denticon,
+  softdent,
+  practiceworks,
+  pattersonFuse,
+  tab32,
+  generic,
+];
+
+export const BASE_PROFILE_NAMES: ReadonlySet<string> = new Set(
+  BASE_PROFILES.map((raw) => (raw as { name: string }).name),
+);
 
 // why: keys live in the OS credential store (decision 001), never in settings.json.
 export const KEY_NAMES = ["OPENAI_API_KEY", "DEEPGRAM_API_KEY"] as const;
