@@ -1,0 +1,5 @@
+- src/ai-filter.test.ts: Decision 002 sends clean single depths ("10", "okay ten") down the instant path, so the old test that routed them to the AI is replaced by tests asserting the new routing, plus new correction and redo phrases that must reach the AI.
+- src/config.test.ts: the old test asserted the silent fallback (OpenAI chosen, Deepgram used) that the plan forbids; it is replaced by tests proving a chosen provider with no key stays chosen, is marked missing, and never falls back.
+- src/injector.test.ts: only an import line was added, for a new test of the Stop reply and stoppedCount; no existing test or assertion changed.
+- src/keymap.test.ts: only the loadProfiles import moved to src/load-profiles.ts (the file reader was split out of keymap.ts); every existing test and assertion is unchanged, and two prev_tooth tests were added.
+- src/stt.test.ts: the test server's Seen record gained a protocol field for the browser sign-in test, and the new malformed-key tests wait 5 ms because the safe error is sent on the next timer tick by design; no existing assertion changed.
