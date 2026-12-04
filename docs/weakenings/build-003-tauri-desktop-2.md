@@ -1,0 +1,2 @@
+- src/desktop/host.test.ts: new test uses two 20 ms waits to confirm no async speech or AI call starts while blocked, and swaps globalThis.WebSocket with a counting stub restored in finally.
+- tsconfig.json: it adds the DOM library and JSON imports that the new desktop browser code needs; no strictness setting was turned off.
