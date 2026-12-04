@@ -5,3 +5,4 @@
 - R1.5 Nit: fixed: mergeVerified keeps any non-undefined edit check, so a non-boolean value reaches validateProfile and is refused; test covers a changed window_match with "yes".
 - R2.1 Important: fixed: saveForm keeps a hidden profile value only if it validates and drops its check if dropped, so Save recovers to the shipped default; tests cover invalid after_each_depth, stepping back, and 10 to 15 keys.
 - R2.2 Important: fixed: PkWin.ProgramMatchesPath and PkWin.RunKeys hold the program and per-key guards; tests read the real script on every OS (removing any guard fails) and run its new -SelfTest live on Windows.
+- R3.1 Important: fixed: keptFromEdit compares each check against the shipped profile plus old edit vs. what Save writes, including bleeding_steps_back_first and ten_to_fifteen_keys; tests cover fallback defaults on eaglesoft and dropped companions.

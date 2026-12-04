@@ -105,6 +105,12 @@ function valueOf(
   return profile[field];
 }
 
+export const sameChecked = (
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+  field: VerifiableKey,
+): boolean => sameValue(valueOf(a, field), valueOf(b, field));
+
 // why: a check holds only for the tested value; an edit that changes it is unchecked unless the edit says otherwise.
 function mergeVerified(
   base: Record<string, unknown>,
@@ -122,8 +128,7 @@ function mergeVerified(
     // why: a non-boolean value is kept so validateProfile rejects it, not silently replaced.
     if (Object.hasOwn(editVerified, field) && editVerified[field] !== undefined)
       continue;
-    if (!sameValue(valueOf(base, field), valueOf(merged, field)))
-      verified[field] = false;
+    if (!sameChecked(base, merged, field)) verified[field] = false;
   }
   return verified;
 }

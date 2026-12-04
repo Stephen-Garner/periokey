@@ -2,8 +2,8 @@ import { VERIFIABLE_KEYS, type Profile } from "../keymap.ts";
 import {
   cleanKey,
   loadKeyStatus,
-  profilesSafe,
   profilesWith,
+  sameChecked,
   saveKey,
   saveSettings,
   type Invoke,
@@ -63,12 +63,11 @@ const passes = (candidate: ProfileEdits): boolean => {
   }
 };
 
-// why: Save keeps saved values the form cannot show; a check stays on a value the form left alone or cannot show.
+// why: Save keeps saved values the form cannot show; a check stays only if the saved value it covers, with its companion fields, is unchanged.
 // why: a hidden value the form cannot fix is dropped when invalid, so Save falls back to the shipped default instead of failing forever.
 function keptFromEdit(
   profile: string,
   previous: Partial<Profile> | undefined,
-  shown: Profile | undefined,
   fresh: Partial<Profile>,
   onForm: Set<string>,
 ): Partial<Profile> {
@@ -87,13 +86,17 @@ function keptFromEdit(
       );
   // why: a hand-edited "verified": null or [] reads as no checks, so Save can still repair the file.
   const verified = old.verified;
-  if (!isPlainObject(verified) || !shown) return kept as Partial<Profile>;
+  // why: compare against the shipped profile, not the fallback Settings shows when the saved edit is invalid.
+  const base = profilesWith({}).get(profile) as
+    Record<string, unknown> | undefined;
+  if (!isPlainObject(verified) || !base) return kept as Partial<Profile>;
+  const before = { ...base, ...old };
+  const after = { ...base, ...kept, ...fresh };
   kept.verified = Object.fromEntries(
     VERIFIABLE_KEYS.filter(
       (field) =>
         typeof verified[field] === "boolean" &&
-        (onForm.has(field) || Object.hasOwn(kept, field) || !(field in old)) &&
-        (!onForm.has(field) || fresh[field] === shown[field]),
+        sameChecked(before, after, field),
     ).map((field) => [field, verified[field]]),
   );
   return kept as Partial<Profile>;
@@ -138,7 +141,6 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
         ...keptFromEdit(
           profile,
           settings.profileEdits[profile],
-          profilesSafe(settings.profileEdits).get(profile),
           fresh,
           new Set(form.keyFields().map((field) => field.dataset.key ?? "")),
         ),

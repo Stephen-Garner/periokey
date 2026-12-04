@@ -181,3 +181,23 @@ Branch `build/005-focus-and-backends` (merged `origin/main` first).
 Checks: `node --test src/keymap.test.ts src/injector.test.ts src/engine.test.ts src/desktop/host.test.ts src/desktop/save-form.test.ts`: 154 pass, 0 fail, 0 skipped. `pnpm run build:desktop`: built. `cargo fmt --check`: clean. `cargo test`: 34 passed. `node scripts/merge-pr.mjs --check --fast`: see commit report.
 
 Handoff: files changed: `src/desktop/save-form.ts` (R2.1), `src/desktop/save-form.test.ts` (R2.1 tests; `saveEdit` takes an optional profile), `src/win-helper.ps1` (R2.2), `src/injector.test.ts` (R2.2 tests). Left: Windows CI must pass the live self-test. Trap: keep the exact `K` handler text in step with the regex in `src/injector.test.ts`.
+
+## 2026-12-04 builder: Task 2 R3.1
+
+Branch `build/005-focus-and-backends` (built on local `build/005-focus-and-backends-fix3`, merged `origin/main` first).
+
+- R3.1 done. `src/desktop/save-form.ts`: `keptFromEdit` no longer takes the Settings fallback (`shown`). It builds `before = {shipped base, ...old edit}` and `after = {shipped base, ...kept hidden values, ...form values}` and keeps a check only if `sameChecked(before, after, field)`. `src/desktop/host.ts`: new exported `sameChecked` (wraps the existing `valueOf`, so `bleeding` includes `bleeding_steps_back_first` and `ten_to_fifteen` includes `ten_to_fifteen_keys`); `mergeVerified` now calls it (same behavior).
+- Tests (`src/desktop/save-form.test.ts`): the R2.1 loop now runs on `eaglesoft` with only real verifiable keys in `verified`, and checks that the dropped value's check (or its parent's: `bleeding` for `bleeding_steps_back_first`, `ten_to_fifteen` for `ten_to_fifteen_keys`) is gone and reads `false`, while the others stay `true`. New: "Save from shipped defaults shown after an invalid edit does not keep the bleeding / ten_to_fifteen check" (form filled from `profilesSafe`).
+- CORE-9: with the old `save-form.ts` and `host.ts`, 4 of these tests fail (after_each_depth, bleeding_steps_back_first, fallback bleeding, fallback ten_to_fifteen). The ten_to_fifteen_keys case already passed before, because the old rule dropped any check on an unkept hidden field. Restored: all pass.
+- Run: not run. No `docs/verify.md` section covers the desktop Settings page.
+- Plan file was over `planMaxBytes` after the merge. Moved these Task 1 Decision log lines here (unchanged) and merged the Task 2 R1/R2 pointers:
+- Task 1 builder: `parseKeySpec` peels `ctrl+`/`alt+`/`shift+` prefixes only while a non-empty base remains, so `+` and `shift++` parse as the plus key and `alt+` is refused. Modifier order is kept as written. Single-character base keys keep their case (as before); named keys and modifiers are lowercased.
+- Task 1 builder: a blank or whitespace-only `program_match` stays valid (means "not set", as today); only a non-blank string with zero entries (`","`) is refused. Path-like entries are refused with one message.
+- Task 1 builder: `ten_to_fifteen_keys` is validated whenever present, even if the style is not `custom`, so a typo is caught before someone switches to `custom`.
+- Task 1 builder: `encodeActions` returns `null` (refuses the phrase) if a command key fails to parse; a fail-closed backstop behind validation.
+- Task 1 builder: README is head-agent only; the proposed patch is in the plan log.
+- Task 1 R1 builder: any control character anywhere in `program_match` (even alone, like `"\n"`) is refused with the existing "file names, not paths" message; a blank or spaces-only value stays valid as "not set".
+
+Checks: `node --test src/keymap.test.ts src/injector.test.ts src/engine.test.ts src/desktop/host.test.ts src/desktop/save-form.test.ts`: 156 pass, 0 fail, 0 skipped. `pnpm run build:desktop`: built. `cargo fmt --check`: ok. `cargo test`: 34 pass. `node scripts/merge-pr.mjs --check --fast`: see report.
+
+Handoff: files changed: `src/desktop/save-form.ts` and `src/desktop/host.ts` (R3.1), `src/desktop/save-form.test.ts` (tests), `docs/findings/build-005-focus-and-backends.md` (R3.1 answer), plan Decision log (trimmed). Left: nothing in scope.

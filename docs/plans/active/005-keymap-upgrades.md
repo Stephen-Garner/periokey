@@ -62,15 +62,9 @@ Upgrade the keymap, focus, and OS typing layers for modifier combos, function ke
 
 - Marked only `window_match: true` in `profiles/eaglesoft.json` and kept `program_match`, `ten_to_fifteen`, `after_each_depth`, `bleeding`, `undo`, `skip`, and `prev_tooth` explicitly `false`, matching `docs/spec.md` section 9, `CL-1`, and `INV-6`. Single digits 1 to 9 with `after_each_depth: "none"` remain allowed in Live mode because plain number keys were confirmed on-site.
 - Split Slice 005 into Task 1 (`build/005-keymap-engine`) and Task 2 (`build/005-focus-and-backends`) to keep each PR small and reviewable within round limits.
-- Task 1 builder: `parseKeySpec` peels `ctrl+`/`alt+`/`shift+` prefixes only while a non-empty base remains, so `+` and `shift++` parse as the plus key and `alt+` is refused. Modifier order is kept as written. Single-character base keys keep their case (as before); named keys and modifiers are lowercased.
-- Task 1 builder: a blank or whitespace-only `program_match` stays valid (means "not set", as today); only a non-blank string with zero entries (`","`) is refused. Path-like entries are refused with one message.
-- Task 1 builder: `ten_to_fifteen_keys` is validated whenever present, even if the style is not `custom`, so a typo is caught before someone switches to `custom`.
-- Task 1 builder: `encodeActions` returns `null` (refuses the phrase) if a command key fails to parse; a fail-closed backstop behind validation.
-- Task 1 builder: README is head-agent only; the proposed patch is in the plan log.
-- Task 1 R1 builder: any control character anywhere in `program_match` (even alone, like `"\n"`) is refused with the existing "file names, not paths" message; a blank or spaces-only value stays valid as "not set".
+- Task 1 builder and R1 choices: see plan log (2026-12-04 builder: Task 2 R3.1 note).
 - Task 2 builder: Live checks a missing key ("not set") before unchecked keys. `named_vk` uses numeric codes, matched to `windows-sys` by a Windows test. Changing `ten_to_fifteen_keys` unchecks `ten_to_fifteen`; `saveForm` keeps `verified` for untouched values and `ten_to_fifteen_keys`. Details: plan log.
-- Task 2 R1: see plan log.
-- Task 2 R2: see plan log.
+- Task 2 R1 to R3: see plan log. R3.1: a check stays only when its value and companion fields (`bleeding_steps_back_first`, `ten_to_fifteen_keys`) match the shipped-base view before and after Save.
 
 ## Review
 
