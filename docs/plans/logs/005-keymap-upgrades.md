@@ -201,3 +201,17 @@ Branch `build/005-focus-and-backends` (built on local `build/005-focus-and-backe
 Checks: `node --test src/keymap.test.ts src/injector.test.ts src/engine.test.ts src/desktop/host.test.ts src/desktop/save-form.test.ts`: 156 pass, 0 fail, 0 skipped. `pnpm run build:desktop`: built. `cargo fmt --check`: ok. `cargo test`: 34 pass. `node scripts/merge-pr.mjs --check --fast`: see report.
 
 Handoff: files changed: `src/desktop/save-form.ts` and `src/desktop/host.ts` (R3.1), `src/desktop/save-form.test.ts` (tests), `docs/findings/build-005-focus-and-backends.md` (R3.1 answer), plan Decision log (trimmed). Left: nothing in scope.
+
+## 2026-12-04 builder: Task 2 R4.1
+
+Branch `build/005-focus-and-backends` (built on local `build/005-focus-and-backends-fix4`, merged `origin/main` first; the one conflict in the plan Decision log kept the branch's lines, which already point to the moved Task 1 notes).
+
+- R4.1 done. `src/desktop/host.ts`: removed `valueOf` and the `JSON.stringify` `sameValue`. New recursive `sameValue` uses `Object.is`, then element-by-element for arrays, then own keys for plain objects (key order ignored; `null` vs missing, `NaN` vs `null`, `{a: undefined}` vs `{}` all unequal). `sameChecked` now compares the field and its companion (`ten_to_fifteen_keys`, `bleeding_steps_back_first`) as two separate values. `mergeVerified` and `keptFromEdit` use it unchanged.
+- Tests: `src/desktop/host.test.ts` new "a check compares its companion strictly" (null vs missing for both companions is unequal; reordered key maps equal; a changed key unequal). `src/desktop/save-form.test.ts` R2.1 loop gained `ten_to_fifteen_keys: null` and `bleeding_steps_back_first: null` on `eaglesoft`: Save drops the value and the check reads `false`.
+- CORE-9: with the old `host.ts`, 2 tests fail (the new host test and the `ten_to_fifteen_keys: null` Save test). The `bleeding_steps_back_first: null` case already passed, because shipped eaglesoft sets it to `false`, and `null` vs `false` differed even as JSON. Restored: all pass.
+- Decision: own-key compare treats a key holding `undefined` as different from a missing key (strictest choice; saved JSON never holds `undefined`).
+- Run: not run. No `docs/verify.md` section covers the desktop Settings page.
+
+Checks: `node --test src/keymap.test.ts src/injector.test.ts src/engine.test.ts src/desktop/host.test.ts src/desktop/save-form.test.ts`: 159 pass, 0 fail, 0 skipped. `pnpm run build:desktop`: built. `cargo fmt --check`: ok. `cargo test`: 34 pass. `node scripts/merge-pr.mjs --check --fast`: see report.
+
+Handoff: files changed: `src/desktop/host.ts` (R4.1), `src/desktop/host.test.ts` and `src/desktop/save-form.test.ts` (tests), `docs/findings/build-005-focus-and-backends.md` (R4.1 answer), plan Decision log (one short R4.1 line). Left: nothing in scope.

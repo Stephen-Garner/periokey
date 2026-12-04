@@ -64,7 +64,7 @@ Upgrade the keymap, focus, and OS typing layers for modifier combos, function ke
 - Split Slice 005 into Task 1 (`build/005-keymap-engine`) and Task 2 (`build/005-focus-and-backends`) to keep each PR small and reviewable within round limits.
 - Task 1 builder and R1 choices: see plan log (2026-12-04 builder: Task 2 R3.1 note).
 - Task 2 builder: Live checks a missing key ("not set") before unchecked keys. `named_vk` uses numeric codes, matched to `windows-sys` by a Windows test. Changing `ten_to_fifteen_keys` unchecks `ten_to_fifteen`; `saveForm` keeps `verified` for untouched values and `ten_to_fifteen_keys`. Details: plan log.
-- Task 2 R1 to R3: see plan log. R3.1: a check stays only when its value and companion fields (`bleeding_steps_back_first`, `ten_to_fifteen_keys`) match the shipped-base view before and after Save.
+- Task 2 R1 to R3: see plan log. R3.1: a check stays only when its value and companion fields (`bleeding_steps_back_first`, `ten_to_fifteen_keys`) match the shipped-base view before and after Save. R4.1: strict deep compare, no JSON.stringify.
 
 ## Review
 
