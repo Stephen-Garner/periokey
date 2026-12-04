@@ -3,3 +3,5 @@
 - R1.3 Important: fixed: Live mode no longer adds chart readings to state.recent or emits entry (only the tick earcon), and switching to Live clears state.recent; the Live privacy test now also checks entry, recent, and depth values.
 - R1.4 Important: fixed: the focus watch captures sessionId and ignores a reply once closed, the session changed, or listening stopped; test "a slow focus reply from before Stop and Start does not judge the new session".
 - R1.5 Nit: fixed: reconfigure re-registers the hotkey with the live helper when it changed; test "reconfigure with a new hotkey makes the helper watch the new key".
+- R2.1 Important: fixed: startListening, toggle, setMode, handle, sendAudio, reconfigure, setDesktopWarning, and setConfigBlock now return at once after close; test "after close, a late hotkey press or page call opens no speech, makes no helper, and sends nothing".
+- R2.2 Important: fixed: new hotkeyCommand sends H\t0 for an unsupported key so the Windows helper drops the old key; watchHotkey always sends it, and keyboard H lines count only while a key is active (pill clicks still work). Tests in injector and engine test files.
