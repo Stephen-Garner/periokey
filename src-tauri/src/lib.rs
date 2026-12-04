@@ -31,6 +31,46 @@ async fn send_keys(
     .unwrap_or_else(|_| "ERR typing thread stopped".into())
 }
 
+// why: the pill checks the window before Live mode and Settings runs the office check; no other window may look.
+fn may_detect_foreground(label: &str) -> bool {
+    matches!(label, "settings" | "pill")
+}
+
+// why: only the Settings key tester, run by a person at the chart, may send test keys.
+fn may_test_send_keys(label: &str) -> bool {
+    label == "settings"
+}
+
+#[tauri::command]
+fn detect_foreground(
+    window: Window,
+    window_match: String,
+    program_match: String,
+) -> Result<keys::ForegroundReport, String> {
+    if !may_detect_foreground(window.label()) {
+        return Err("this window may not check the active program".into());
+    }
+    Ok(keys::detect_foreground(&window_match, &program_match))
+}
+
+#[tauri::command]
+async fn test_send_keys(
+    window: Window,
+    keys: Vec<Key>,
+    delay_ms: u64,
+    window_match: String,
+    program_match: String,
+) -> String {
+    if !may_test_send_keys(window.label()) {
+        return "ERR key tests run only from Settings".into();
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        keys::test_send_keys(&keys, delay_ms, &window_match, &program_match)
+    })
+    .await
+    .unwrap_or_else(|_| "ERR typing thread stopped".into())
+}
+
 #[tauri::command]
 fn stop_typing(up_to: u64) {
     keys::stop_typing(up_to);
@@ -282,6 +322,8 @@ pub fn run() {
             send_keys,
             stop_typing,
             focus_check,
+            detect_foreground,
+            test_send_keys,
             load_settings,
             save_settings,
             read_api_keys,
@@ -623,6 +665,23 @@ mod tests {
         assert!(!err.contains("sk-old") && !err.contains("sk-new"));
         assert_eq!(fs::read_to_string(&path).unwrap(), OLD);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn only_settings_and_the_pill_may_detect_the_foreground_program() {
+        assert!(may_detect_foreground("settings"));
+        assert!(may_detect_foreground("pill"));
+        assert!(!may_detect_foreground("main"));
+        assert!(!may_detect_foreground(""));
+        assert!(!may_detect_foreground("Settings"));
+    }
+
+    #[test]
+    fn only_settings_may_send_test_keys() {
+        assert!(may_test_send_keys("settings"));
+        assert!(!may_test_send_keys("pill"));
+        assert!(!may_test_send_keys("main"));
+        assert!(!may_test_send_keys(""));
     }
 
     #[test]

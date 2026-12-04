@@ -17,6 +17,8 @@ export type Config = {
   hotkey: string;
   targetWindow: string;
   port: number;
+  // why: a BAA signed with one service must never unlock Live mode for the other (INV-7).
+  baaAcknowledged: Provider[];
 };
 
 const NAMES: Record<Provider, string> = {
@@ -39,6 +41,16 @@ export function pickProvider(
   if (saved.deepgram) return "deepgram";
   if (saved.openai) return "openai";
   return null;
+}
+
+// why: only the exact service names count; "true", "yes", or "all" must not unlock Live mode for a service with no signed BAA.
+export function parseBaaAck(raw: string | undefined): Provider[] {
+  const found = new Set<Provider>();
+  for (const token of (raw ?? "").split(",")) {
+    const name = token.trim().toLowerCase();
+    if (isProvider(name)) found.add(name);
+  }
+  return [...found];
 }
 
 export function readConfig(env: Record<string, string | undefined>): Config {
@@ -74,6 +86,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     hotkey: env.PERIOKEY_HOTKEY?.trim() || "F9",
     targetWindow: env.TARGET_WINDOW?.trim() ?? "",
     port: Number(env.PORT) || 4317,
+    baaAcknowledged: parseBaaAck(env.PERIOKEY_BAA_ACK),
   };
 }
 
@@ -93,4 +106,18 @@ export function keyStatus(config: Config): string {
   if (config.provider === "deepgram") return "Deepgram key set";
   if (config.provider === "openai") return "OpenAI key set";
   return "No API key: type phrases below to practice";
+}
+
+export function baaAcknowledgedFor(config: Config): boolean {
+  return (
+    config.provider !== null && config.baaAcknowledged.includes(config.provider)
+  );
+}
+
+export function missingBaaNote(config: Config): string {
+  if (baaAcknowledgedFor(config)) return "";
+  if (!config.provider)
+    return "Live mode needs a speech service with a signed HIPAA BAA. Choose a service, then confirm its BAA in Settings, or use Practice mode.";
+  const name = NAMES[config.provider];
+  return `Live mode is off until the office confirms a signed HIPAA BAA with ${name}. Add ${config.provider} to PERIOKEY_BAA_ACK, or use Practice mode.`;
 }

@@ -28,7 +28,14 @@ import {
   type SttProvider,
   type SttSession,
 } from "./stt.ts";
-import { keyStatus, missingKeyNote, type Config, type Mode } from "./config.ts";
+import {
+  baaAcknowledgedFor,
+  keyStatus,
+  missingBaaNote,
+  missingKeyNote,
+  type Config,
+  type Mode,
+} from "./config.ts";
 import { createSerialQueue } from "./serial.ts";
 
 export type EngineMessage = Record<string, unknown>;
@@ -45,6 +52,8 @@ export type EngineDeps = {
   noTargetNote?: string;
   // why: set by the desktop app, whose typing also checks the program that owns the window.
   noProgramNote?: string;
+  // why: set by the desktop app, whose BAA choice is a Settings checkbox, not a .env line.
+  noBaaNote?: string;
 };
 
 export type Engine = {
@@ -211,6 +220,7 @@ export function createEngine(deps: EngineDeps): Engine {
       })),
       provider: provider?.name ?? "none",
       keyStatus: keyStatus(config),
+      baaAcknowledged: baaAcknowledgedFor(config),
       hotkey: config.hotkey,
       globalHotkey,
       targetWindow: targetWindow(),
@@ -256,6 +266,9 @@ export function createEngine(deps: EngineDeps): Engine {
       return stopListening(missingKeyNote(config));
     // why: settings that failed to load are not a first launch; guessing could pick the other service.
     if (configBlock) return stopListening(configBlock);
+    // why: real patient audio goes to the speech service only once the office confirms a signed BAA with that service (INV-7).
+    if (state.mode === "live" && !baaAcknowledgedFor(config))
+      return stopListening(deps.noBaaNote ?? missingBaaNote(config));
     state.listening = true;
     state.note = provider
       ? ""
