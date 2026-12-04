@@ -477,7 +477,8 @@ export function desktopInjectorFor(
   platform: string,
   invoke: Invoke = hostInvoke,
 ): () => Injector | null {
-  return /^win|windows/i.test(platform)
+  return /^win|windows/i.test(platform) ||
+    /^mac|macintosh|darwin/i.test(platform)
     ? () => desktopInjector(invoke)
     : () => null;
 }

@@ -36,6 +36,8 @@ export type ForegroundReport = {
   selfElevated: boolean | null;
   targetElevation: ElevationState;
   uipiStatus: UipiStatus;
+  // why: macOS only; null on Windows, where no Accessibility permission exists.
+  accessibilityGranted: boolean | null;
 };
 
 const ELEVATIONS: readonly ElevationState[] = [
@@ -82,6 +84,10 @@ export function parseForegroundReport(raw: unknown): ForegroundReport {
       ? oneOf(r.targetElevation, ELEVATIONS, "unknown")
       : "unknown",
     uipiStatus: hasWindow ? oneOf(r.uipiStatus, UIPI, "unknown") : "unknown",
+    accessibilityGranted:
+      supported && typeof r.accessibilityGranted === "boolean"
+        ? r.accessibilityGranted
+        : null,
   };
 }
 
@@ -98,12 +104,16 @@ export async function detectForeground(
 export const UIPI_WARNING =
   "Windows blocks PerioKey from typing into this program, because the program runs as administrator and PerioKey does not. Start both the same way (both normal is best), then try again.";
 
+export const ACCESSIBILITY_WARNING =
+  "macOS has not let PerioKey check windows or type. Open System Settings > Privacy & Security > Accessibility, turn on PerioKey, then try again.";
+
 export function describeForeground(
   report: ForegroundReport,
   profileLabel: string,
 ): string {
   if (!report.supported)
-    return "Window detection needs Windows. Practice mode works here.";
+    return "Window detection needs Windows or macOS. Practice mode works here.";
+  if (report.accessibilityGranted === false) return ACCESSIBILITY_WARNING;
   if (!report.hasWindow)
     return `No window was in front. Click the ${profileLabel} window during the countdown, then try again.`;
   const program = report.programName ?? "a program PerioKey could not name";
@@ -116,6 +126,8 @@ export function describeForeground(
       ? "The program file name matches."
       : "The program file name does not match.",
   ];
+  // why: Windows admin blocking (UIPI) does not exist on macOS, so its notes would only confuse.
+  if (report.accessibilityGranted === true) return lines.join(" ");
   if (report.uipiStatus === "blocked") lines.push(UIPI_WARNING);
   else if (report.uipiStatus === "unknown")
     lines.push(
@@ -426,6 +438,22 @@ export const MARKED = "Marked verified.";
 
 export type DetectedTarget = { report: ForegroundReport; target: string };
 
+// why: a window may be marked verified only when the last check passed every test for the profile on screen now.
+export function canMarkTarget(
+  detected: DetectedTarget | null,
+  profile: Profile | string,
+): boolean {
+  if (!detected || typeof profile === "string") return false;
+  const { report } = detected;
+  return (
+    report.titleMatches &&
+    report.programMatches &&
+    report.uipiStatus !== "blocked" &&
+    report.accessibilityGranted !== false &&
+    detected.target === targetSignature(profile)
+  );
+}
+
 export type OnboardingView = {
   testStatus(text: string): void;
   detectStatus(text: string): void;
@@ -542,15 +570,11 @@ export function createOnboarding(deps: OnboardingDeps) {
       const label =
         typeof profile === "string" ? "dental software" : profile.label;
       view.detectStatus(describeForeground(report, label));
-      const good =
-        report.titleMatches &&
-        report.programMatches &&
-        report.uipiStatus !== "blocked";
-      view.detectTone(good ? "" : "warn");
       detected = {
         report,
         target: typeof profile === "string" ? "" : targetSignature(profile),
       };
+      view.detectTone(canMarkTarget(detected, profile) ? "" : "warn");
       view.showUseProgram(!!report.programName && !report.programMatches);
     } finally {
       if (run === detectRun) view.showDetectCancel(false);

@@ -5,10 +5,12 @@ import { parseBaaAck } from "../config.ts";
 import { profilesWith, settingsFrom, type Settings } from "./host.ts";
 import type { SettingsForm } from "./save-form.ts";
 import {
+  ACCESSIBILITY_WARNING,
   KEY_TEST_STEPS,
   MARKED,
   UIPI_WARNING,
   buildKeyTestPlan,
+  canMarkTarget,
   countdown,
   createOnboarding,
   describeForeground,
@@ -904,3 +906,130 @@ for (const [what, move] of [
     assert.equal(isKeyVerified(profile, "bleeding"), false);
   });
 }
+
+const macChrome = {
+  supported: true,
+  hasWindow: true,
+  programName: "Google Chrome",
+  titleMatches: true,
+  programMatches: true,
+  selfElevated: null,
+  targetElevation: "unknown",
+  uipiStatus: "unknown",
+  accessibilityGranted: true,
+};
+
+const accessibilityOff = {
+  supported: true,
+  hasWindow: false,
+  accessibilityGranted: false,
+};
+
+test("the Accessibility answer is read only as a yes or no from a supported OS", () => {
+  assert.equal(parseForegroundReport(macChrome).accessibilityGranted, true);
+  assert.equal(
+    parseForegroundReport(accessibilityOff).accessibilityGranted,
+    false,
+  );
+  assert.equal(parseForegroundReport(blocked).accessibilityGranted, null);
+  assert.equal(
+    parseForegroundReport({ ...macChrome, accessibilityGranted: "yes" })
+      .accessibilityGranted,
+    null,
+  );
+  assert.equal(
+    parseForegroundReport({ ...accessibilityOff, supported: false })
+      .accessibilityGranted,
+    null,
+  );
+});
+
+test("macOS with Accessibility off says how to turn it on, and nothing about Windows", () => {
+  const text = describeForeground(
+    parseForegroundReport(accessibilityOff),
+    "Eaglesoft",
+  );
+  assert.equal(text, ACCESSIBILITY_WARNING);
+  assert.match(text, /Privacy & Security > Accessibility/);
+  assert.doesNotMatch(text, /administrator|Windows/);
+});
+
+test("macOS with Accessibility on shows the match without Windows admin notes", () => {
+  const text = describeForeground(parseForegroundReport(macChrome), "Chrome");
+  assert.match(text, /In front: Google Chrome\./);
+  assert.match(text, /title matches/);
+  assert.doesNotMatch(text, /Windows|administrator/);
+  const windows = describeForeground(
+    parseForegroundReport({ ...blocked, uipiStatus: "unknown" }),
+    "Eaglesoft",
+  );
+  assert.match(windows, /could not tell whether Windows/);
+  assert.match(
+    describeForeground(parseForegroundReport({ supported: false }), "X"),
+    /needs Windows or macOS/,
+  );
+});
+
+test("a window can be marked only when every check passed for the profile on screen", () => {
+  const profile = withKeys({});
+  const target = targetSignature(profile);
+  const at = (raw: Record<string, unknown>) => ({
+    report: parseForegroundReport(raw),
+    target,
+  });
+  assert.equal(canMarkTarget(at(macChrome), profile), true);
+  assert.equal(
+    canMarkTarget(at({ ...blocked, uipiStatus: "ok" }), profile),
+    true,
+  );
+  assert.equal(canMarkTarget(null, profile), false);
+  assert.equal(canMarkTarget(at(macChrome), "bad keys"), false);
+  assert.equal(canMarkTarget(at(blocked), profile), false);
+  assert.equal(
+    canMarkTarget(at({ ...macChrome, titleMatches: false }), profile),
+    false,
+  );
+  assert.equal(
+    canMarkTarget(at({ ...macChrome, programMatches: false }), profile),
+    false,
+  );
+  assert.equal(
+    canMarkTarget(
+      {
+        report: {
+          ...parseForegroundReport(macChrome),
+          accessibilityGranted: false,
+        },
+        target,
+      },
+      profile,
+    ),
+    false,
+  );
+  assert.equal(
+    canMarkTarget(at(macChrome), withKeys({ program_match: "Other.exe" })),
+    false,
+  );
+});
+
+test("a window check with Accessibility off warns and cannot be marked", async () => {
+  const s = setup();
+  const run = s.onboarding.detect();
+  await finishCountdown(s.g);
+  (await s.calls.next()).answer(accessibilityOff);
+  await run;
+  assert.equal(s.state.detectStatus, ACCESSIBILITY_WARNING);
+  assert.equal(s.state.tone, "warn");
+  assert.equal(s.state.useProgramShown, false);
+  assert.equal(canMarkTarget(s.onboarding.detected, withKeys({})), false);
+});
+
+test("a passing macOS window check shows no warning tone", async () => {
+  const s = setup();
+  const run = s.onboarding.detect();
+  await finishCountdown(s.g);
+  (await s.calls.next()).answer(macChrome);
+  await run;
+  assert.equal(s.state.tone, "");
+  assert.equal(canMarkTarget(s.onboarding.detected, withKeys({})), true);
+});
