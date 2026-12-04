@@ -1,5 +1,13 @@
-const SITES_PER_TOOTH = 6;
-const TEETH = 16;
+import {
+  SITES_PER_TOOTH,
+  applyToChart as applyActions,
+  createDrill,
+  drillLine,
+  emptyChart,
+  teethIn,
+} from "./chart.js";
+import { matchesBrowserHotkey } from "./hotkey.js";
+
 const SAMPLE_RATE = 24000;
 const FRAMES_PER_SEND = 2400;
 
@@ -19,11 +27,10 @@ let pending = [];
 let pendingLength = 0;
 let log = [];
 let floatWin = null;
-const chart = {
-  values: Array(SITES_PER_TOOTH * TEETH).fill(""),
-  bleed: new Set(),
-  cursor: 0,
-};
+let chart = emptyChart();
+let drill = null;
+let micToken = 0;
+let heldKey = null;
 
 function audioContext() {
   // why: forcing 24 kHz can leave Chrome on macOS capturing silence; resample() converts instead.
@@ -135,33 +142,73 @@ function stopMic() {
   mic = null;
 }
 
-async function startMic(restart = false) {
+// why: anyDevice opens the system default when the chosen USB mic is unplugged.
+async function startMic(restart = false, anyDevice = false) {
   if (!state || state.provider === "none") return;
   const ctx = audioContext();
   await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 300))]);
   if (ctx.state !== "running") throw new Error("audio is blocked");
   if (micStarted && !restart) return;
   micStarted = true;
+  // why: an unplug and a re-plug can start two opens at once; only the newest one keeps its mic.
+  const token = ++micToken;
   try {
     const node = await captureNodeFor(ctx);
+    const deviceId = chosenMic && !anyDevice ? chosenMic : "";
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
-        deviceId: chosenMic ? { exact: chosenMic } : undefined,
+        deviceId: deviceId ? { exact: deviceId } : undefined,
         channelCount: 1,
         echoCancellation: true,
         noiseSuppression: true,
       },
     });
+    if (token !== micToken) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
     stopMic();
     const source = ctx.createMediaStreamSource(stream);
     source.connect(node);
     mic = { stream, source };
+    stream.getAudioTracks()[0]?.addEventListener("ended", () => {
+      if (mic?.stream === stream) void recoverMic();
+    });
     await listMics();
   } catch (error) {
+    if (token !== micToken) return;
     stopMic();
     micStarted = false;
     throw error;
   }
+}
+
+// why: a USB mic pulled mid-exam falls back to another mic; with none left, listening stops instead of sending silence.
+async function recoverMic() {
+  if (!micStarted) return;
+  try {
+    await startMic(true);
+  } catch {
+    try {
+      await startMic(true, true);
+      showNote("The chosen microphone is unplugged. Using the system default.");
+    } catch {
+      sendJson({ type: "micBlocked" });
+    }
+  }
+}
+
+// why: when the chosen USB mic is plugged back in, switch back to it; other USB events leave a working mic alone.
+async function onDeviceChange() {
+  const inputs = await listMics();
+  const active = mic?.stream.getAudioTracks()[0]?.getSettings().deviceId;
+  if (
+    micStarted &&
+    chosenMic &&
+    active !== chosenMic &&
+    inputs.some((d) => d.deviceId === chosenMic)
+  )
+    startMic(true).catch(() => {});
 }
 
 async function listMics() {
@@ -175,6 +222,7 @@ async function listMics() {
     ),
   );
   select.value = active || chosenMic || select.value;
+  return inputs;
 }
 
 function sendJson(message) {
@@ -240,52 +288,9 @@ function showNote(text) {
   el("note").hidden = !text;
 }
 
-function siteOf(action) {
-  return (
-    (action.tooth - 1) * SITES_PER_TOOTH +
-    (action.surface === "lingual" ? SITES_PER_TOOTH / 2 : 0)
-  );
-}
-
 function applyToChart(actions) {
-  // why: the cursor may sit one past the last site, so a full chart's back erases the last cell.
-  const end = chart.values.length;
-  for (const action of actions) {
-    if (action.type === "depth") {
-      if (chart.cursor >= end) continue;
-      chart.values[chart.cursor] = String(action.value);
-      chart.bleed.delete(chart.cursor);
-      chart.cursor += 1;
-    } else if (action.type === "bleeding") {
-      chart.bleed.add(Math.max(chart.cursor - 1, 0));
-    } else if (action.type === "back") {
-      chart.cursor = Math.max(chart.cursor - 1, 0);
-      chart.values[chart.cursor] = "";
-      chart.bleed.delete(chart.cursor);
-    } else if (action.type === "skip") {
-      chart.cursor = Math.min(chart.cursor + 1, end);
-    } else if (action.type === "prev_tooth") {
-      // why: simulates the profile's Left key as a jump back one 3-site tooth group; unverified until checked in real Eaglesoft, so Live mode refuses it.
-      chart.cursor = Math.max(
-        Math.floor((chart.cursor - 1) / (SITES_PER_TOOTH / 2)) *
-          (SITES_PER_TOOTH / 2),
-        0,
-      );
-    } else if (action.tooth < 1 || action.tooth > TEETH) {
-      showNote(
-        `Tooth ${action.tooth} is outside the 1–${TEETH} practice chart.`,
-      );
-    } else if (action.type === "goto_tooth") {
-      chart.cursor = siteOf(action);
-    } else if (action.type === "set_tooth") {
-      const base = siteOf(action);
-      const toothEnd = (action.tooth - 1) * SITES_PER_TOOTH + SITES_PER_TOOTH;
-      action.depths.slice(0, toothEnd - base).forEach((depth, i) => {
-        chart.values[base + i] = String(depth);
-        chart.bleed.delete(base + i);
-      });
-    }
-  }
+  const note = drill ? drill.apply(actions) : applyActions(chart, actions);
+  if (note) showNote(note);
   renderChart();
   renderLog();
 }
@@ -299,22 +304,30 @@ function cell(text, className = "") {
 
 function renderChart() {
   const half = SITES_PER_TOOTH / 2;
+  const status = drill?.status();
+  const misses = new Set(status?.mismatches ?? []);
   const cells = [
     cell("Tooth", "head"),
     cell(`Buccal (1-${half})`, "head span split"),
     cell(`Lingual (${half + 1}-${SITES_PER_TOOTH})`, "head span"),
   ];
-  for (let tooth = 0; tooth < TEETH; tooth += 1) {
+  for (let tooth = 0; tooth < teethIn(chart); tooth += 1) {
     cells.push(cell(String(tooth + 1), "tooth"));
     for (let site = 0; site < SITES_PER_TOOTH; site += 1) {
       const index = tooth * SITES_PER_TOOTH + site;
       const box = cell(chart.values[index], site === half - 1 ? "split" : "");
-      box.classList.toggle("cursor", index === chart.cursor);
+      box.classList.toggle("cursor", index === chart.path[chart.cursor]);
       box.classList.toggle("bleed", chart.bleed.has(index));
+      box.classList.toggle("miss", misses.has(index));
       cells.push(box);
     }
   }
   el("grid").replaceChildren(...cells);
+  el("drill").textContent = status ? drillLine(status) : "";
+  el("drill").hidden = !status;
+  el("drillToggle").textContent = drill
+    ? "end full-mouth drill"
+    : "full-mouth drill (32 teeth)";
 }
 
 function cadence() {
@@ -436,7 +449,10 @@ el("micDevice").addEventListener("change", (event) => {
       showNote(`Microphone error: ${error.message}`),
     );
 });
-navigator.mediaDevices.addEventListener("devicechange", () => void listMics());
+navigator.mediaDevices.addEventListener(
+  "devicechange",
+  () => void onDeviceChange(),
+);
 void listMics();
 el("profile").addEventListener("change", (event) =>
   sendJson({ type: "profile", name: event.target.value }),
@@ -453,10 +469,18 @@ el("simulate").addEventListener("submit", (event) => {
   if (text) sendJson({ type: "simulate", text });
   el("phrase").value = "";
 });
+function resetChart(withDrill) {
+  drill = withDrill ? createDrill() : null;
+  chart = drill ? drill.chart : emptyChart();
+}
+
+el("drillToggle").addEventListener("click", () => {
+  resetChart(!drill);
+  renderChart();
+  sendJson({ type: "clear" });
+});
 el("clear").addEventListener("click", () => {
-  chart.values.fill("");
-  chart.bleed.clear();
-  chart.cursor = 0;
+  resetChart(drill !== null);
   renderChart();
   renderLog();
   log = [];
@@ -469,11 +493,39 @@ el("copyLog").addEventListener("click", () => {
     .writeText(text)
     .catch(() => showNote("Could not copy the log."));
 });
+// why: a foot pedal held down repeats keydown; only the first press counts, and hold mode stops on release.
+async function pressHotkey() {
+  if (!state.listening) {
+    try {
+      await startMic();
+    } catch (error) {
+      showNote(`Microphone error: ${error.message}`);
+      return;
+    }
+  }
+  // why: in hold mode a release while the mic was opening already ended this press.
+  if (state.hotkeyMode === "hold" && heldKey === null) return;
+  sendJson({ type: "hotkeyPress" });
+}
+
+function releaseHotkey() {
+  if (heldKey === null) return;
+  heldKey = null;
+  sendJson({ type: "hotkeyRelease" });
+}
+
 document.addEventListener("keydown", (event) => {
-  if (!state || state.globalHotkey || event.key !== state.hotkey) return;
+  if (!state || state.globalHotkey) return;
+  if (!matchesBrowserHotkey(event, state.hotkey)) return;
   event.preventDefault();
-  void toggle();
+  if (event.repeat || heldKey !== null) return;
+  heldKey = event.code || event.key;
+  void pressHotkey();
 });
+document.addEventListener("keyup", (event) => {
+  if ((event.code || event.key) === heldKey) releaseHotkey();
+});
+window.addEventListener("blur", releaseHotkey);
 
 renderChart();
 renderLog();
