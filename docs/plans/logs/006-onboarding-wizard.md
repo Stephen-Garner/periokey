@@ -46,3 +46,18 @@ Handoff:
 
 - Files: `src-tauri/src/keys.rs` (`title_fits`, blank check, callers pass the raw filter), `src/config.ts` (note wording), `src/config.test.ts`, `docs/findings/build-006-uipi-and-baa-gate.md`.
 - Left: Task 2. No new traps.
+
+## 2026-12-04 builder: Task 1 Round 2 review fix (R2.1)
+
+Done:
+
+- R2.1 (findings note too long): done. Shortened the `R1.1` note in `docs/findings/build-006-uipi-and-baa-gate.md` to 282 characters and added the `R2.1` answer line. No code changed, so the CORE-9 remove-and-fail proof does not apply; `scripts/findings.mjs` is the check (it failed on 347 characters before, passes after).
+- Merged `origin/main` first (Round 2 receipt `docs/receipts/006-1-4280e33b.json` included).
+
+What the runs showed: see the commit; `node scripts/findings.mjs build/006-uipi-and-baa-gate` and `node scripts/merge-pr.mjs --check --fast` results are in the builder report.
+
+Handoff:
+
+- Files: `docs/findings/build-006-uipi-and-baa-gate.md` only (plus this note).
+- Trap: `build/006-uipi-and-baa-gate` was checked out in another idle worktree (`t3-49059d18...`), and the commit hook only accepts changes to the plan log from that branch name. This run checked it out with `--ignore-other-worktrees`, then fast-forwarded the other worktree to match.
+- Left: Task 2.
