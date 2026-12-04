@@ -1,3 +1,5 @@
+// why: the browser page also loads this file with its types stripped (/mic-sync.js), so it may import types only, never code.
+
 // why: deviceId tells a USB unplug or re-plug apart from an unrelated device change.
 export type MicHandle = { start(): void; close(): void; deviceId?: string };
 
@@ -150,4 +152,82 @@ export function createLatestRunner<T>(
     const value = await read();
     if (mine === seq) use(value);
   };
+}
+
+export type PageMic = { deviceId?: string; close(): void };
+
+export type MicSwitch<M extends PageMic> = {
+  open(deviceId: string): Promise<boolean>;
+  recover(chosen: string): Promise<void>;
+  deviceChange(availableIds: string[], chosen: string): Promise<void>;
+  current(): M | null;
+};
+
+// why: the page's mic switch; the working mic stays on until its replacement opens, and only the newest open keeps its mic.
+export function createMicSwitch<M extends PageMic>(deps: {
+  open(deviceId: string): Promise<M>;
+  onFallback(): void;
+  onBlocked(): void;
+}): MicSwitch<M> {
+  let mic: M | null = null;
+  let token = 0;
+
+  // why: true when this open now holds the mic; false when a newer open replaced it; throws only while still the newest.
+  async function open(deviceId: string): Promise<boolean> {
+    const mine = ++token;
+    let next: M;
+    try {
+      next = await deps.open(deviceId);
+    } catch (error) {
+      if (mine !== token) return false;
+      throw error;
+    }
+    if (mine !== token) {
+      next.close();
+      return false;
+    }
+    mic?.close();
+    mic = next;
+    return true;
+  }
+
+  // why: with no mic left, listening stops instead of sending silence.
+  function blocked(): void {
+    token += 1;
+    mic?.close();
+    mic = null;
+    deps.onBlocked();
+  }
+
+  // why: the open mic ended (USB unplug): reopen the chosen mic, else the system default.
+  async function recover(chosen: string): Promise<void> {
+    try {
+      await open(chosen);
+      return;
+    } catch {}
+    try {
+      if (await open("")) deps.onFallback();
+    } catch {
+      blocked();
+    }
+  }
+
+  // why: switch back to the chosen USB mic when it returns; other USB events and virtual ids never touch a working mic.
+  async function deviceChange(
+    availableIds: string[],
+    chosen: string,
+  ): Promise<void> {
+    if (
+      !mic ||
+      !chosen ||
+      VIRTUAL_IDS.has(chosen) ||
+      mic.deviceId === chosen ||
+      !availableIds.includes(chosen)
+    )
+      return;
+    // why: a failed switch closes nothing, so the working mic keeps listening.
+    await open(chosen).catch(() => {});
+  }
+
+  return { open, recover, deviceChange, current: () => mic };
 }

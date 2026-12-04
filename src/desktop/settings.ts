@@ -35,10 +35,12 @@ import {
   BAD_HOTKEY,
   UNKNOWN_KEYS as UNKNOWN,
   formEdits,
-  micOptions,
+  createMicList,
   onFormFields,
   saveForm,
   showKeyStatus,
+  type MicInput,
+  type MicView,
   type SettingsForm,
 } from "./save-form.ts";
 import {
@@ -259,7 +261,7 @@ async function allowMic(): Promise<void> {
 // why: Settings starts hidden; asking for the mic then would pop an OS prompt nobody asked for.
 let micsHidden = false;
 
-async function listMics(): Promise<void> {
+async function readMics(): Promise<MicInput[]> {
   let devices = await navigator.mediaDevices.enumerateDevices();
   const namesHidden = devices.some(
     (d) => d.kind === "audioinput" && !d.deviceId,
@@ -271,17 +273,25 @@ async function listMics(): Promise<void> {
     });
     devices = await navigator.mediaDevices.enumerateDevices();
   }
-  const inputs = devices.filter((d) => d.kind === "audioinput");
-  const { options, unplugged } = micOptions(inputs, settings.mic);
-  const select = el<HTMLSelectElement>("mic");
-  select.replaceChildren(...options.map((o) => new Option(o.label, o.value)));
-  select.value = settings.mic;
-  const hint = el("micHint");
-  hint.hidden = !unplugged;
-  hint.textContent = unplugged
-    ? "The saved microphone is unplugged. Plug it back in, or pick another one and press save."
-    : "";
+  return devices.filter((d) => d.kind === "audioinput");
 }
+
+function showMics(mics: MicView): void {
+  const select = el<HTMLSelectElement>("mic");
+  select.replaceChildren(
+    ...mics.options.map((o) => new Option(o.label, o.value)),
+  );
+  select.value = mics.value;
+  const hint = el("micHint");
+  hint.hidden = !mics.hint;
+  hint.textContent = mics.hint;
+}
+
+const listMics = createMicList({
+  read: readMics,
+  savedMic: () => settings.mic,
+  show: showMics,
+});
 
 function reloaded(): void {
   settings = settingsState.current();
@@ -328,6 +338,8 @@ async function save(): Promise<string> {
       settings = next;
       settingsState.set(next);
       fillForm();
+      // why: a new saved mic drops the old unplugged choice and its hint.
+      void listMics();
     },
     announce: () => tauri.event.emit("settings-changed"),
   });
@@ -805,12 +817,25 @@ function captureHotkey(): void {
     el("hotkey").value = hotkey;
     finish(`Captured ${hotkey}. Press save to use it.`);
   };
+  // why: clicking elsewhere or leaving the window cancels, so a later key press is never taken as the hotkey.
+  const onAway = (event: Event): void => {
+    if (
+      event.type === "pointerdown" &&
+      el("captureHotkey").contains(event.target as Node)
+    )
+      return;
+    finish(HOTKEY_HINT);
+  };
   const finish = (text: string): void => {
     window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("blur", onAway);
+    window.removeEventListener("pointerdown", onAway, true);
     stopCapture = null;
     hint.textContent = text;
   };
   window.addEventListener("keydown", onKey, true);
+  window.addEventListener("blur", onAway);
+  window.addEventListener("pointerdown", onAway, true);
   stopCapture = () => finish(HOTKEY_HINT);
 }
 el("captureHotkey").addEventListener("click", captureHotkey);

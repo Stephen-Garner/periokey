@@ -12,7 +12,7 @@ const load = async (path: string): Promise<Record<string, unknown>> => {
 
 // why: the browser cannot load another file's code from a stripped module, so a runtime import would break the page.
 test("the page modules import no code and run on their own", async () => {
-  for (const path of ["/chart.js", "/hotkey.js"])
+  for (const path of ["/chart.js", "/hotkey.js", "/mic-sync.js"])
     assert.doesNotMatch(
       pageModule(path) ?? "",
       /^\s*(import|export \*)\b.*from/m,
@@ -34,6 +34,9 @@ test("the page modules import no code and run on their own", async () => {
   };
   assert.equal(matches(f9, "Ctrl+F9"), true);
   assert.equal(matches(f9, "F9"), false);
+  const micSync = await load("/mic-sync.js");
+  assert.equal(typeof micSync.createMicSwitch, "function");
+  assert.equal(typeof micSync.createLatestRunner, "function");
 });
 
 test("only the shared modules are served, never other source files", () => {

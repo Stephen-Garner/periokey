@@ -7,6 +7,7 @@ import {
   teethIn,
 } from "./chart.js";
 import { matchesBrowserHotkey } from "./hotkey.js";
+import { createLatestRunner, createMicSwitch } from "./mic-sync.js";
 
 const SAMPLE_RATE = 24000;
 const FRAMES_PER_SEND = 2400;
@@ -16,7 +17,6 @@ const socket = new WebSocket(`ws://${location.host}/ws`);
 let state = null;
 let audio = null;
 let micStarted = false;
-let mic = null;
 let captureNode = null;
 let workletLoaded = null;
 let chosenMic = "";
@@ -29,7 +29,6 @@ let log = [];
 let floatWin = null;
 let chart = emptyChart();
 let drill = null;
-let micToken = 0;
 let heldKey = null;
 
 function audioContext() {
@@ -135,94 +134,94 @@ async function captureNodeFor(ctx) {
   return node;
 }
 
-function stopMic() {
-  if (!mic) return;
-  mic.source.disconnect();
-  for (const track of mic.stream.getTracks()) track.stop();
-  mic = null;
+// why: opens one mic and wires it to the capture node; closing it stops the tracks so the USB mic light goes off.
+async function openMic(deviceId) {
+  const ctx = audioContext();
+  const node = await captureNodeFor(ctx);
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      deviceId: deviceId ? { exact: deviceId } : undefined,
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+    },
+  });
+  const track = stream.getAudioTracks()[0];
+  const source = ctx.createMediaStreamSource(stream);
+  source.connect(node);
+  const handle = {
+    deviceId: track?.getSettings().deviceId,
+    close() {
+      source.disconnect();
+      for (const t of stream.getTracks()) t.stop();
+    },
+  };
+  track?.addEventListener("ended", () => {
+    if (mics.current() === handle) void recoverMic();
+  });
+  return handle;
 }
 
-// why: anyDevice opens the system default when the chosen USB mic is unplugged.
-async function startMic(restart = false, anyDevice = false) {
+const mics = createMicSwitch({
+  open: openMic,
+  onFallback: () =>
+    showNote("The chosen microphone is unplugged. Using the system default."),
+  onBlocked: () => {
+    micStarted = false;
+    sendJson({ type: "micBlocked" });
+  },
+});
+
+async function startMic(restart = false) {
   if (!state || state.provider === "none") return;
   const ctx = audioContext();
   await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 300))]);
   if (ctx.state !== "running") throw new Error("audio is blocked");
   if (micStarted && !restart) return;
   micStarted = true;
-  // why: an unplug and a re-plug can start two opens at once; only the newest one keeps its mic.
-  const token = ++micToken;
   try {
-    const node = await captureNodeFor(ctx);
-    const deviceId = chosenMic && !anyDevice ? chosenMic : "";
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        deviceId: deviceId ? { exact: deviceId } : undefined,
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-      },
-    });
-    if (token !== micToken) {
-      for (const track of stream.getTracks()) track.stop();
-      return;
-    }
-    stopMic();
-    const source = ctx.createMediaStreamSource(stream);
-    source.connect(node);
-    mic = { stream, source };
-    stream.getAudioTracks()[0]?.addEventListener("ended", () => {
-      if (mic?.stream === stream) void recoverMic();
-    });
-    await listMics();
+    if (await mics.open(chosenMic)) void listMics();
   } catch (error) {
-    if (token !== micToken) return;
-    stopMic();
-    micStarted = false;
+    // why: a failed switch keeps the mic that was working; only with no mic at all is the mic not started.
+    if (!mics.current()) micStarted = false;
     throw error;
   }
 }
 
 // why: a USB mic pulled mid-exam falls back to another mic; with none left, listening stops instead of sending silence.
 async function recoverMic() {
-  if (!micStarted) return;
-  try {
-    await startMic(true);
-  } catch {
-    try {
-      await startMic(true, true);
-      showNote("The chosen microphone is unplugged. Using the system default.");
-    } catch {
-      sendJson({ type: "micBlocked" });
-    }
-  }
+  if (micStarted) await mics.recover(chosenMic);
 }
 
-// why: when the chosen USB mic is plugged back in, switch back to it; other USB events leave a working mic alone.
-async function onDeviceChange() {
-  const inputs = await listMics();
-  const active = mic?.stream.getAudioTracks()[0]?.getSettings().deviceId;
-  if (
-    micStarted &&
-    chosenMic &&
-    active !== chosenMic &&
-    inputs.some((d) => d.deviceId === chosenMic)
-  )
-    startMic(true).catch(() => {});
-}
+// why: set by a device change, so only a real USB event (never a plain list refresh) tries the switch back.
+let switchBack = false;
 
-async function listMics() {
-  const devices = await navigator.mediaDevices.enumerateDevices();
-  const inputs = devices.filter((d) => d.kind === "audioinput");
-  const active = mic?.stream.getAudioTracks()[0]?.getSettings().deviceId;
-  const select = el("micDevice");
-  select.replaceChildren(
-    ...inputs.map(
-      (d, i) => new Option(d.label || `Microphone ${i + 1}`, d.deviceId),
-    ),
-  );
-  select.value = active || chosenMic || select.value;
-  return inputs;
+// why: enumerateDevices replies can come back out of order; only the newest list is shown and acted on.
+const listMics = createLatestRunner(
+  () => navigator.mediaDevices.enumerateDevices(),
+  (devices) => {
+    const inputs = devices.filter((d) => d.kind === "audioinput");
+    const select = el("micDevice");
+    select.replaceChildren(
+      ...inputs.map(
+        (d, i) => new Option(d.label || `Microphone ${i + 1}`, d.deviceId),
+      ),
+    );
+    select.value = mics.current()?.deviceId || chosenMic || select.value;
+    if (!switchBack) return;
+    switchBack = false;
+    // why: when the chosen USB mic is plugged back in, switch back to it; other USB events leave a working mic alone.
+    if (micStarted)
+      void mics.deviceChange(
+        inputs.map((d) => d.deviceId),
+        chosenMic,
+      );
+  },
+);
+
+function onDeviceChange() {
+  switchBack = true;
+  void listMics();
 }
 
 function sendJson(message) {

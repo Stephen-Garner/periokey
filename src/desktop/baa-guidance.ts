@@ -8,7 +8,7 @@ export const NOT_LEGAL_ADVICE =
 
 // why: Live mode stays off until the box is checked for the chosen service (INV-7), so the guidance says so plainly.
 export const LIVE_LOCK =
-  "Live mode stays off until you check the box below for this service and press save.";
+  "Live mode stays off until you check the box above for this service and press save.";
 
 const GUIDANCE: Record<Provider, BaaGuidance> = {
   deepgram: {

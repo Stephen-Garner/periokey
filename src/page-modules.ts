@@ -5,6 +5,7 @@ import { stripTypeScriptTypes } from "node:module";
 const SHARED: Record<string, string> = {
   "/chart.js": "chart.ts",
   "/hotkey.js": "hotkey.ts",
+  "/mic-sync.js": "desktop/mic-sync.ts",
 };
 
 const cache = new Map<string, string>();

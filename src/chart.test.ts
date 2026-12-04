@@ -170,7 +170,7 @@ test("a wrong number or a missed bleed is a mismatch, and redo that tooth or bac
   s = drill.status();
   assert.deepEqual(s.mismatches, [6]);
   assert.equal(s.correct, 3);
-  assert.match(drillLine(s), /Tooth 2 buccal: say "five bleeding two four"/);
+  assert.match(drillLine(s), /Tooth 2 buccal: say "two four"/);
   drill.apply([{ type: "back" }]);
   s = drill.status();
   assert.deepEqual(s.mismatches, []);
@@ -189,4 +189,24 @@ test("going back after the last site reopens the drill and its clock", () => {
   assert.equal(s.done, false);
   assert.equal(s.elapsedMs, 15_000);
   assert.equal(s.prompt?.tooth, 32);
+});
+
+test("after back, the shown prompt asks only for the sites left, and saying it keeps the drill at 100%", () => {
+  const drill = createDrill(() => 0);
+  const shown = () => {
+    const said = /say "([^"]*)"/.exec(drillLine(drill.status()))?.[1];
+    assert.ok(said);
+    return said;
+  };
+  drill.apply(spoken(shown()));
+  drill.apply([{ type: "back" }]);
+  assert.equal(shown(), "four");
+  drill.apply(spoken(shown()));
+  drill.apply(spoken("five bleeding"));
+  assert.equal(shown(), "two four");
+  while (!drill.status().done) drill.apply(spoken(shown()));
+  const s = drill.status();
+  assert.equal(s.done, true);
+  assert.equal(s.accuracy, 100);
+  assert.deepEqual(s.mismatches, []);
 });

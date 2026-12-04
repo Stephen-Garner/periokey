@@ -17,6 +17,7 @@ import {
   type ProfileEdits,
   type Settings,
 } from "./host.ts";
+import { createLatestRunner } from "./mic-sync.ts";
 
 export type Field = { value: string; placeholder: string };
 export type FieldId =
@@ -56,6 +57,42 @@ export function micOptions(
     label: idsKnown ? "Saved microphone (unplugged)" : "Saved microphone",
   });
   return { options, unplugged: idsKnown };
+}
+
+export const MIC_UNPLUGGED_HINT =
+  "The saved microphone is unplugged. Plug it back in, or pick another one and press save.";
+
+export type MicView = { options: MicOption[]; value: string; hint: string };
+
+// why: null inputs means the list has not loaded yet; the saved mic is still the choice, so Save before the list arrives keeps it.
+export function micView(inputs: MicInput[] | null, savedMic: string): MicView {
+  if (!inputs)
+    return {
+      options: [
+        { value: "", label: "System default" },
+        ...(savedMic ? [{ value: savedMic, label: "Saved microphone" }] : []),
+      ],
+      value: savedMic,
+      hint: "",
+    };
+  const { options, unplugged } = micOptions(inputs, savedMic);
+  return {
+    options,
+    value: savedMic,
+    hint: unplugged ? MIC_UNPLUGGED_HINT : "",
+  };
+}
+
+// why: shows the saved mic at once, then the real list; refreshes that overlap (devicechange, focus, Save) show only the newest list.
+export function createMicList(deps: {
+  read(): Promise<MicInput[]>;
+  savedMic(): string;
+  show(view: MicView): void;
+}): () => Promise<void> {
+  deps.show(micView(null, deps.savedMic()));
+  return createLatestRunner(deps.read, (inputs) =>
+    deps.show(micView(inputs, deps.savedMic())),
+  );
 }
 
 export const UNKNOWN_KEYS: KeyStatus = { openai: false, deepgram: false };

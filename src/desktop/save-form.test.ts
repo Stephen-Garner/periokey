@@ -11,11 +11,15 @@ import {
 import { withVerifiedFlag } from "./onboarding.ts";
 import {
   BAD_HOTKEY,
+  MIC_UNPLUGGED_HINT,
+  createMicList,
   micOptions,
   saveForm,
   showKeyStatus,
   type Field,
   type FieldId,
+  type MicInput,
+  type MicView,
   type SettingsForm,
 } from "./save-form.ts";
 
@@ -786,4 +790,84 @@ test("a plugged-in saved mic is listed once, and hidden ids never claim it is un
   assert.equal(hidden.unplugged, false);
   assert.equal(hidden.options.at(-1)?.label, "Saved microphone");
   assert.equal(micOptions([], "").options.length, 1);
+});
+
+// why: a browser select keeps only a value it has an option for, like Settings' #mic.
+const chosenValue = (view: MicView): string =>
+  view.options.some((o) => o.value === view.value) ? view.value : "";
+
+function pendingReads(): {
+  read(): Promise<MicInput[]>;
+  answer(i: number, inputs: MicInput[]): void;
+} {
+  const replies: ((inputs: MicInput[]) => void)[] = [];
+  return {
+    read: () => new Promise((resolve) => replies.push(resolve)),
+    answer: (i, inputs) => replies[i]?.(inputs),
+  };
+}
+
+test("Save while the mic list is still loading keeps the saved mic", async () => {
+  const views: MicView[] = [];
+  const reads = pendingReads();
+  const refresh = createMicList({
+    read: reads.read,
+    savedMic: () => "usb-headset",
+    show: (view) => views.push(view),
+  });
+  void refresh();
+  assert.equal(views.length, 1);
+  const shown = views[0];
+  assert.ok(shown);
+  assert.equal(shown.hint, "");
+  const { mic } = await saveHotkey("F9", undefined, chosenValue(shown));
+  assert.equal(mic, "usb-headset");
+});
+
+test("after Save picks another mic, a refresh drops the unplugged choice and hint", async () => {
+  let saved = "usb-headset";
+  const views: MicView[] = [];
+  const reads = pendingReads();
+  const refresh = createMicList({
+    read: reads.read,
+    savedMic: () => saved,
+    show: (view) => views.push(view),
+  });
+  const inputs = [{ deviceId: "built-in", label: "MacBook Mic" }];
+  const first = refresh();
+  reads.answer(0, inputs);
+  await first;
+  assert.equal(views.at(-1)?.hint, MIC_UNPLUGGED_HINT);
+  saved = "built-in";
+  const second = refresh();
+  reads.answer(1, inputs);
+  await second;
+  const last = views.at(-1);
+  assert.equal(last?.hint, "");
+  assert.deepEqual(
+    last?.options.map((o) => o.value),
+    ["", "built-in"],
+  );
+});
+
+test("overlapping mic list refreshes show only the newest list", async () => {
+  const views: MicView[] = [];
+  const reads = pendingReads();
+  const refresh = createMicList({
+    read: reads.read,
+    savedMic: () => "usb-headset",
+    show: (view) => views.push(view),
+  });
+  const older = refresh();
+  const newer = refresh();
+  reads.answer(1, [{ deviceId: "usb-headset", label: "USB Headset" }]);
+  await newer;
+  reads.answer(0, [{ deviceId: "built-in", label: "MacBook Mic" }]);
+  await older;
+  const last = views.at(-1);
+  assert.equal(last?.hint, "");
+  assert.deepEqual(
+    last?.options.map((o) => o.value),
+    ["", "usb-headset"],
+  );
 });

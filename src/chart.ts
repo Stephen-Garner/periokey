@@ -148,20 +148,24 @@ function depthFrom(r: number, pick: number): number {
   return within(10, 12);
 }
 
+const sayFrom = (depths: number[], bleed: boolean[], from: number): string =>
+  depths
+    .slice(from)
+    .map((d, i) => (bleed[from + i] ? `${WORDS[d]} bleeding` : WORDS[d]))
+    .join(" ");
+
 export function buildDrill(seed = 32): DrillPrompt[] {
   const random = seeded(seed);
   return FULL_MOUTH_ORDER.map(({ tooth, surface }) => {
     const depths = range(1, GROUP).map(() => depthFrom(random(), random()));
     const bleed = depths.map((d) => random() < (d >= 5 ? 0.5 : 0.08));
-    const say = depths
-      .map((d, i) => (bleed[i] ? `${WORDS[d]} bleeding` : WORDS[d]))
-      .join(" ");
-    return { tooth, surface, depths, bleed, say };
+    return { tooth, surface, depths, bleed, say: sayFrom(depths, bleed, 0) };
   });
 }
 
 export type DrillStatus = {
   prompt: DrillPrompt | null;
+  say: string;
   step: number;
   steps: number;
   sitesDone: number;
@@ -205,8 +209,13 @@ export function createDrill(now: () => number = Date.now): Drill {
     const correct = checked - mismatches.length;
     const step = Math.floor(chart.cursor / GROUP);
     const done = chart.cursor >= chart.path.length;
+    const prompt = prompts[step] ?? null;
     return {
-      prompt: prompts[step] ?? null,
+      prompt,
+      // why: after back or a partial phrase, only the sites still empty in this group are said, so extra numbers never spill onto the next tooth.
+      say: prompt
+        ? sayFrom(prompt.depths, prompt.bleed, chart.cursor % GROUP)
+        : "",
       step,
       steps: prompts.length,
       sitesDone: chart.cursor,
@@ -244,6 +253,6 @@ export function drillLine(s: DrillStatus): string {
   if (s.done)
     return `Full mouth done in ${clock(s.elapsedMs)}: ${score}, ${s.mismatches.length} to check.`;
   const p = s.prompt;
-  const where = p ? `Tooth ${p.tooth} ${p.surface}: say "${p.say}"` : "";
+  const where = p ? `Tooth ${p.tooth} ${p.surface}: say "${s.say}"` : "";
   return `${where} · site ${s.sitesDone + 1} of ${FULL_MOUTH_SITES}, prompt ${s.step + 1} of ${s.steps} · ${score} · ${clock(s.elapsedMs)}`;
 }
