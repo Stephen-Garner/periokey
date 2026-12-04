@@ -37,3 +37,24 @@ Fix all findings below on a fresh builder branch (`build/002-engine-runtime-fix1
   1. Refactor `macInjector` in `src/injector.ts` into a testable `macInjectorFromRunner` helper (used by `macInjector()` with real `osascript` and `setTimeout`) that types ONE key per script call, runs a focus check (`focusCheck(windowMatch)`) before EVERY key whenever `windowMatch` is non-empty, checks a monotonic stop sequence (`stopSeq`) before and after each focus check / keystroke / inter-key wait, implements `stop()` (incrementing `stopSeq` and waking any pending inter-key delay immediately) and `close()` (calling `stop()`), and throws `new Error(typeReplyProblem(\`STOPPED ${sent}\`, keys.length)!)` on Stop or `new Error(typeReplyProblem(\`LOST_FOCUS ${sent}\`, keys.length)!)` on focus loss (or focus-check failure) so `stoppedCount(error)` and engine handling match Windows cleanly.
   2. Add unit tests in `src/injector.test.ts` (and an engine test if helpful) proving that a second key cannot be sent after `stop()` (both during a keystroke/focus check and during the inter-key delay) or after focus loss (`mismatch`, `empty`, or rejected focus check) between keys, and that the thrown error reports the exact count of keys already sent.
 - **R1.3 [Nit, Neon High]** Commit trailer formatting (`67363f2`): `Verified: ran, tests, checks` sat above a blank line before `Co-Authored-By:`, causing the commit-msg hook to append `Verified: none` in the final trailer paragraph so `parseVerified` saw `none: true`. Ensure the final product commit places `Verified: ran, tests, checks` in the final trailer paragraph (with no blank line after it) and confirm `node -e 'import("./scripts/commit-msg.mjs").then(m => console.log(m.parseVerified(process.argv[1])))' "$(git log -1 --format=%B)"` reports `none: false`.
+
+## 2026-12-04 builder: task 1 fix round 1 (R1.1, R1.2, R1.3)
+
+Done:
+- R1.1: `src/engine.ts` adds `typingPauseNote` and `TYPING_FAILED_NOTE`; the typing queue passes only exact count-only Stop and focus-loss notes, else the fixed note. `src/injector.ts` adds `runOsascript`, which rejects with "The macOS typing command failed." and never the script. Tests: 5 new engine cases (raw command error, "Paused:" message with a reading, Stop message with a reading after it, safe Stop, safe focus loss) check every emitted message holds no synthetic reading; 2 new injector tests (failed mac key, osascript failure).
+- R1.2: `src/injector.ts` adds `macInjectorFromRunner` (used by `macInjector()` with real osascript and `setTimeout`): one key per script, focus check before every key when `windowMatch` is set, `stopSeq` checked before and after each focus check, key, and delay; `stop()` wakes a pending delay; `close()` calls `stop()`. Stop and focus loss throw the same `typeReplyProblem` text as Windows. Tests: in-order typing, Stop during the delay, during a key, during a focus check, close during the delay, focus loss by mismatch, empty, and rejected check, and an earlier Stop not stopping the next phrase.
+- R1.3: product commit `838c0d9` ends with `Verified: ran, tests, checks` in the last trailer paragraph (the hook adds `Slice: 002` after it); `parseVerified` reports `none: false`.
+- CORE-9, each removed then restored: old engine note (3 engine tests fail); raw osascript error (1 fails); script in key failure (1 fails); `wakeDelay?.()` in stop (2 fail); `checkStop()` after the focus check (1 fails); the LOST_FOCUS throw (3 fail); `checkStop()` after a key (1 fails); `stop()` in close (1 fails).
+- Weakenings: `src/injector.test.ts` reason updated for the new imports and the read-only `THREE` list.
+
+What the runs showed:
+- `node --test src/engine.test.ts src/injector.test.ts`: 72 pass, 0 fail.
+- `node scripts/merge-pr.mjs --check --fast`: all 11 checks pass, test skipped (runs at merge), weakenings pass, risk high.
+- `docs/verify.md` practice recipe on port 4331 over the page WebSocket: "three two bleeding" sent 3 2 B, "twelve" 1 2, "back" ⌫; server log had no error; stopped with `kill <PID>`.
+
+Not done: the full non-fast `merge-pr.mjs --check` (slot-bound test run); real macOS typing into a live app was not tried (no dental software for agents).
+
+Handoff:
+- Files: `src/engine.ts`, `src/engine.test.ts`, `src/injector.ts`, `src/injector.test.ts`, `docs/weakenings/build-002-engine-runtime.md`, `docs/findings/build-002-engine-runtime-fix1.md`, the plan's Decision log, this note.
+- Traps: Windows typing errors no longer show the helper's `ERR` text on the page (console only). The macOS typer now runs one osascript per key plus one per focus check, so it is slower per key than the old single script.
+- Left: round 2 dual blind review (`Task: 002-1`).
