@@ -20,7 +20,11 @@ import {
   typeReplyLog,
   routeHelperLine,
   windowsInjectorFromProcess,
+  macInjectorFromRunner,
+  runOsascript,
   type HelperProcess,
+  type MacRunner,
+  type MacSchedule,
 } from "./injector.ts";
 
 test("Windows SendKeys strings for digits, chords, and named keys", () => {
@@ -262,4 +266,232 @@ test("a hotkey that was active stops counting presses once the helper exits", as
   proc.stdout.write("H\n");
   await settle();
   assert.equal(presses, 0);
+});
+
+// why: a fake osascript runner; the test answers each focus check and each key, so Stop and focus loss can land between keys.
+function fakeMac(
+  front: (check: number) => Promise<string> = async () => "Eaglesoft",
+  onKey: (key: number) => Promise<void> = async () => {},
+) {
+  const keys: string[] = [];
+  let checks = 0;
+  const run: MacRunner = async (script) => {
+    if (script.includes("frontmost")) return front(checks++);
+    const index = keys.length;
+    await onKey(index);
+    keys.push(script);
+    return "";
+  };
+  const delays: { ms: number; cancelled: boolean }[] = [];
+  const schedule: MacSchedule = (_wake, ms) => {
+    const delay = { ms, cancelled: false };
+    delays.push(delay);
+    return () => {
+      delay.cancelled = true;
+    };
+  };
+  const instant: MacSchedule = (wake, ms) => {
+    delays.push({ ms, cancelled: false });
+    wake();
+    return () => {};
+  };
+  return { keys, delays, run, schedule, instant, checks: () => checks };
+}
+
+const THREE: Keystroke[] = [
+  { key: "3", mods: [] },
+  { key: "2", mods: [] },
+  { key: "3", mods: [] },
+];
+
+async function untilTrue(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 100 && !check(); i += 1) await settle();
+  assert.ok(check(), "condition never became true");
+}
+
+async function untilSettled(promise: Promise<unknown>): Promise<void> {
+  let settled = false;
+  promise.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  await untilTrue(() => settled);
+}
+
+const noop = (): void => {};
+
+function held(): { promise: Promise<void>; release(): void } {
+  let release = noop;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
+test("macOS types one key per script with a focus check before every key and the delay between keys", async () => {
+  const mac = fakeMac();
+  const injector = macInjectorFromRunner(mac.run, mac.instant);
+  await injector.type(THREE, 40, "Eaglesoft");
+  assert.deepEqual(mac.keys, [
+    'tell application "System Events" to keystroke "3"',
+    'tell application "System Events" to keystroke "2"',
+    'tell application "System Events" to keystroke "3"',
+  ]);
+  assert.equal(mac.checks(), 3);
+  assert.deepEqual(
+    mac.delays.map((d) => d.ms),
+    [40, 40],
+  );
+});
+
+test("macOS Stop during the delay between keys wakes it at once and sends no further key", async () => {
+  const mac = fakeMac();
+  const injector = macInjectorFromRunner(mac.run, mac.schedule);
+  const typing = injector.type(THREE, 10_000, "Eaglesoft");
+  await untilTrue(() => mac.delays.length === 1);
+  injector.stop?.();
+  // why: the fake delay never ends by itself, so only Stop waking it lets typing settle.
+  await untilSettled(typing);
+  await assert.rejects(typing, (error: Error) => {
+    assert.equal(
+      error.message,
+      "Paused: stopped after 1 of 3 keys. Check the chart.",
+    );
+    assert.equal(stoppedCount(error), 1);
+    return true;
+  });
+  assert.equal(mac.keys.length, 1);
+  assert.equal(mac.delays[0]?.cancelled, true);
+});
+
+test("macOS Stop while a key is being sent ends the phrase after that key", async () => {
+  const gate = held();
+  let reached = false;
+  const mac = fakeMac(undefined, async (key) => {
+    if (key !== 0) return;
+    reached = true;
+    await gate.promise;
+  });
+  const injector = macInjectorFromRunner(mac.run, mac.schedule);
+  const typing = injector.type(THREE, 10_000, "Eaglesoft");
+  await untilTrue(() => reached);
+  injector.stop?.();
+  gate.release();
+  // why: the fake delay never ends by itself, so typing settles only if Stop is seen right after the key.
+  await untilSettled(typing);
+  await assert.rejects(typing, (error: Error) => {
+    assert.equal(
+      error.message,
+      "Paused: stopped after 1 of 3 keys. Check the chart.",
+    );
+    return true;
+  });
+  assert.equal(mac.keys.length, 1);
+});
+
+test("macOS Stop during the focus check before a key sends no further key", async () => {
+  const gate = held();
+  let reached = false;
+  const mac = fakeMac(async (check) => {
+    if (check === 1) {
+      reached = true;
+      await gate.promise;
+    }
+    return "Eaglesoft";
+  });
+  const injector = macInjectorFromRunner(mac.run, mac.instant);
+  const typing = injector.type(THREE, 0, "Eaglesoft");
+  await untilTrue(() => reached);
+  injector.stop?.();
+  gate.release();
+  await assert.rejects(typing, (error: Error) => {
+    assert.equal(
+      error.message,
+      "Paused: stopped after 1 of 3 keys. Check the chart.",
+    );
+    return true;
+  });
+  assert.equal(mac.keys.length, 1);
+});
+
+test("macOS close stops a phrase waiting between keys", async () => {
+  const mac = fakeMac();
+  const injector = macInjectorFromRunner(mac.run, mac.schedule);
+  const typing = injector.type(THREE, 10_000, "Eaglesoft");
+  await untilTrue(() => mac.delays.length === 1);
+  injector.close();
+  await untilSettled(typing);
+  await assert.rejects(typing, /stopped after 1 of 3 keys/);
+  assert.equal(mac.keys.length, 1);
+});
+
+for (const [how, front] of [
+  ["another app is in front", async () => "Finder"],
+  ["no app is in front", async () => ""],
+  [
+    "the focus check fails",
+    async () => {
+      throw new Error("The macOS typing command failed.");
+    },
+  ],
+] as const) {
+  test(`macOS focus loss between keys (${how}) sends no further key and reports the count`, async () => {
+    const mac = fakeMac(async (check) => (check < 2 ? "Eaglesoft" : front()));
+    const injector = macInjectorFromRunner(mac.run, mac.instant);
+    await assert.rejects(
+      injector.type(THREE, 0, "Eaglesoft"),
+      (error: Error) => {
+        assert.equal(
+          error.message,
+          "Paused: the dental software lost focus after 2 of 3 keys. Check the chart.",
+        );
+        assert.equal(stoppedCount(error), null);
+        return true;
+      },
+    );
+    assert.equal(mac.keys.length, 2);
+  });
+}
+
+test("a Stop before one phrase does not stop the next phrase", async () => {
+  const mac = fakeMac();
+  const injector = macInjectorFromRunner(mac.run, mac.instant);
+  injector.stop?.();
+  await injector.type(THREE, 0, "Eaglesoft");
+  assert.equal(mac.keys.length, 3);
+});
+
+// why: synthetic reading digits stand in for live chart readings that an error could echo.
+const READING = 'tell application "System Events" to keystroke "7" 7 6 5';
+
+test("a failed macOS key reports a count only, never the script or keys", async () => {
+  const mac = fakeMac(undefined, async (key) => {
+    if (key === 1) throw new Error(`execution error: ${READING}`);
+  });
+  const injector = macInjectorFromRunner(mac.run, mac.instant);
+  await assert.rejects(injector.type(THREE, 0, "Eaglesoft"), (error: Error) => {
+    assert.equal(
+      error.message,
+      "The macOS typing command failed after 1 of 3 keys.",
+    );
+    assert.doesNotMatch(error.message, /keystroke|7 6 5/);
+    return true;
+  });
+});
+
+test("an osascript failure never repeats the script in its error", async () => {
+  let seen = "";
+  const failing = runOsascript(READING, (_file, args, done) => {
+    seen = args[1] ?? "";
+    done(new Error(`Command failed: osascript -e ${args[1]}`), "");
+  });
+  await assert.rejects(failing, (error: Error) => {
+    assert.equal(error.message, "The macOS typing command failed.");
+    return true;
+  });
+  assert.equal(seen, READING);
+  assert.equal(
+    await runOsascript("x", (_file, _args, done) => done(null, " Eaglesoft\n")),
+    "Eaglesoft",
+  );
 });

@@ -213,36 +213,127 @@ export function windowsInjectorFromProcess(
   };
 }
 
-function osascript(script: string): Promise<string> {
+type ExecFile = (
+  file: string,
+  args: string[],
+  done: (error: Error | null, stdout: string) => void,
+) => unknown;
+
+// why: an osascript error message repeats the script, which holds typed chart readings, so only a fixed message leaves.
+export function runOsascript(
+  script: string,
+  exec: ExecFile = execFile,
+): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile("osascript", ["-e", script], (error, stdout) =>
-      error ? reject(error) : resolve(stdout.trim()),
+    exec("osascript", ["-e", script], (error, stdout) =>
+      error
+        ? reject(new Error("The macOS typing command failed."))
+        : resolve(String(stdout).trim()),
     );
   });
 }
 
+export type MacRunner = (script: string) => Promise<string>;
+export type MacSchedule = (wake: () => void, ms: number) => () => void;
+
+const realSchedule: MacSchedule = (wake, ms) => {
+  const timer = setTimeout(wake, ms);
+  return () => clearTimeout(timer);
+};
+
 function macInjector(): Injector {
+  return macInjectorFromRunner((script) => runOsascript(script), realSchedule);
+}
+
+// why: one key per script, with a focus check and a Stop check around each, so Stop and focus loss end a phrase mid-way like on Windows.
+export function macInjectorFromRunner(
+  run: MacRunner,
+  schedule: MacSchedule = realSchedule,
+): Injector {
+  let stopSeq = 0;
+  let wakeDelay: (() => void) | null = null;
+
+  async function frontStatus(windowMatch: string): Promise<FocusStatus> {
+    const app = await run(
+      'tell application "System Events" to get name of first application process whose frontmost is true',
+    );
+    if (!app) return "empty";
+    return app.toLowerCase().includes(windowMatch.toLowerCase())
+      ? "match"
+      : "mismatch";
+  }
+
+  function pause(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = (): void => {
+        wakeDelay = null;
+        resolve();
+      };
+      const cancel = schedule(done, ms);
+      wakeDelay = () => {
+        cancel();
+        done();
+      };
+    });
+  }
+
+  function stop(): void {
+    stopSeq += 1;
+    wakeDelay?.();
+  }
+
   return {
     name: "mac",
-    async type(keys, delayMs) {
+    async type(keys, delayMs, windowMatch = "") {
       if (keys.length === 0) return;
-      const lines = keys.map(toAppleScript).join(`\ndelay ${delayMs / 1000}\n`);
-      await osascript(`tell application "System Events"\n${lines}\nend tell`);
+      const seq = stopSeq;
+      let sent = 0;
+      const halt = (reason: string): Error =>
+        new Error(
+          typeReplyProblem(`${reason} ${sent}`, keys.length) ??
+            "Paused: typing failed. Check the chart.",
+        );
+      const checkStop = (): void => {
+        if (stopSeq !== seq) throw halt("STOPPED");
+      };
+      for (const key of keys) {
+        checkStop();
+        if (windowMatch) {
+          const status = await frontStatus(windowMatch).catch(
+            () => "empty" as const,
+          );
+          checkStop();
+          if (status !== "match") throw halt("LOST_FOCUS");
+        }
+        try {
+          await run(
+            `tell application "System Events" to ${toAppleScript(key)}`,
+          );
+        } catch {
+          checkStop();
+          throw new Error(
+            `The macOS typing command failed after ${sent} of ${keys.length} keys.`,
+          );
+        }
+        sent += 1;
+        checkStop();
+        if (sent < keys.length) {
+          await pause(delayMs);
+          checkStop();
+        }
+      }
     },
-    async focusCheck(windowMatch) {
-      const app = await osascript(
-        'tell application "System Events" to get name of first application process whose frontmost is true',
-      );
-      if (!app) return "empty";
-      return app.toLowerCase().includes(windowMatch.toLowerCase())
-        ? "match"
-        : "mismatch";
+    focusCheck(windowMatch) {
+      return frontStatus(windowMatch);
     },
+    stop,
     watchHotkey() {
       return false;
     },
     showStatus() {},
-    close() {},
+    close() {
+      stop();
+    },
   };
 }
 

@@ -95,6 +95,18 @@ function practiceSummary(action: Action): string | null {
   return null;
 }
 
+export const TYPING_FAILED_NOTE = "Paused: typing failed. Check the chart.";
+
+const SAFE_TYPING_PAUSE =
+  /^Paused: (?:stopped|the dental software lost focus) after \d+ of \d+ keys\. Check the chart\.$/;
+
+// why: a typing error can repeat the typed keys (chart readings), so only count-only Stop and focus-loss notes reach the page.
+export function typingPauseNote(error: unknown): string {
+  return error instanceof Error && SAFE_TYPING_PAUSE.test(error.message)
+    ? error.message
+    : TYPING_FAILED_NOTE;
+}
+
 export function createEngine(deps: EngineDeps): Engine {
   let config = deps.config;
   let profiles = deps.profiles;
@@ -127,11 +139,7 @@ export function createEngine(deps: EngineDeps): Engine {
   let closed = false;
   const typing = createSerialQueue((error) => {
     if (closed) return;
-    stopListening(
-      error instanceof Error && error.message.startsWith("Paused")
-        ? error.message
-        : `Paused: typing failed (${error instanceof Error ? error.message : String(error)}). Check the chart.`,
-    );
+    stopListening(typingPauseNote(error));
   });
 
   function targetWindow(): string {

@@ -1154,3 +1154,62 @@ test("live: reconfigure from F9 to an unsupported F25 watches F25 and shows no g
     engine.close();
   }
 });
+
+// why: a typing error can repeat the typed keys; these synthetic readings must never reach the page.
+const SYNTH = 'keystroke "9" 9 8 7';
+for (const [how, message, note] of [
+  [
+    "a raw command error",
+    `Command failed: osascript -e tell application "System Events" to ${SYNTH}`,
+    "Paused: typing failed. Check the chart.",
+  ],
+  [
+    "a Paused message that embeds a reading",
+    `Paused: typing failed (${SYNTH}). Check the chart.`,
+    "Paused: typing failed. Check the chart.",
+  ],
+  [
+    "a Paused Stop message with a reading after it",
+    `Paused: stopped after 2 of 3 keys. Check the chart. ${SYNTH}`,
+    "Paused: typing failed. Check the chart.",
+  ],
+  [
+    "a count-only Stop",
+    "Paused: stopped after 2 of 3 keys. Check the chart.",
+    "Paused: stopped after 2 of 3 keys. Check the chart.",
+  ],
+  [
+    "a count-only focus loss",
+    "Paused: the dental software lost focus after 1 of 3 keys. Check the chart.",
+    "Paused: the dental software lost focus after 1 of 3 keys. Check the chart.",
+  ],
+] as const) {
+  test(`live: a typing failure from ${how} pauses with a safe note and no reading`, async () => {
+    const speech = fakeSpeech();
+    const injector = fakeInjector([]);
+    injector.type = async () => {
+      throw new Error(message);
+    };
+    const sent: EngineMessage[] = [];
+    const engine = createEngine({
+      config: readConfig(LIVE),
+      profiles,
+      emit: (out) => sent.push(out),
+      makeInjector: () => injector,
+      openAiConnect: speech.connect,
+    });
+    try {
+      engine.toggle();
+      await until(() => engine.isListening());
+      speech.say("three two three");
+      await until(() => !engine.isListening());
+      assert.equal(lastState(sent)?.note, note);
+      for (const out of sent) {
+        const text = JSON.stringify(out);
+        assert.doesNotMatch(text, /9 8 7|keystroke/);
+      }
+    } finally {
+      engine.close();
+    }
+  });
+}
