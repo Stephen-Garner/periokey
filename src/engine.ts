@@ -23,6 +23,7 @@ import {
   deepgramProvider,
   openAiProvider,
   headerConnect,
+  withReconnect,
   type OpenAiConnect,
   type PhraseTiming,
   type SttProvider,
@@ -54,6 +55,8 @@ export type EngineDeps = {
   noProgramNote?: string;
   // why: set by the desktop app, whose BAA choice is a Settings checkbox, not a .env line.
   noBaaNote?: string;
+  // why: tests pass short waits; the app uses the default backoff in withReconnect.
+  reconnectDelays?: number[];
 };
 
 export type Engine = {
@@ -61,6 +64,9 @@ export type Engine = {
   sendAudio(pcm16: Uint8Array): void;
   isListening(): boolean;
   toggle(): void;
+  // why: in hold mode a foot pedal down starts listening and up stops it; in toggle mode a press toggles and a release does nothing.
+  pressHotkey(): void;
+  releaseHotkey(): void;
   reconfigure(config: Config, profiles: Map<string, Profile>): void;
   setDesktopWarning(warning: string): void;
   setConfigBlock(note: string): void;
@@ -68,13 +74,18 @@ export type Engine = {
   close(): void;
 };
 
+const DEEPGRAM_KEEPALIVE_MS = 5000;
+
 export function providerFor(
   config: Config,
   connect: OpenAiConnect = headerConnect,
 ): SttProvider | null {
   if (config.keyMissing || config.providerInvalid) return null;
+  // why: KeepAlive holds the Deepgram stream open through a short mic gap, such as a USB mic being swapped.
   if (config.provider === "deepgram")
-    return deepgramProvider(config.deepgramKey);
+    return deepgramProvider(config.deepgramKey, undefined, {
+      keepAliveMs: DEEPGRAM_KEEPALIVE_MS,
+    });
   if (config.provider === "openai")
     return openAiProvider(
       config.openAiKey,
@@ -132,6 +143,11 @@ export function unverifiedNote(
 ): string {
   const names = fields.map((field) => KEY_NAMES[field]).join(", ");
   return `Not checked in ${profileLabel} yet: ${names}. Live mode will not type it; use Practice mode until someone checks it on-site.`;
+}
+
+// why: names only the try count, never a key, audio, or words (INV-3).
+export function reconnectNote(attempt: number, maxAttempts: number): string {
+  return `Speech connection dropped. Reconnecting (try ${attempt} of ${maxAttempts})…`;
 }
 
 export const TYPING_FAILED_NOTE = "Paused: typing failed. Check the chart.";
@@ -222,6 +238,7 @@ export function createEngine(deps: EngineDeps): Engine {
       keyStatus: keyStatus(config),
       baaAcknowledged: baaAcknowledgedFor(config),
       hotkey: config.hotkey,
+      hotkeyMode: config.hotkeyMode,
       globalHotkey,
       targetWindow: targetWindow(),
       note: (state.repeat && state.repeatNote) || state.note || desktopWarning,
@@ -276,11 +293,24 @@ export function createEngine(deps: EngineDeps): Engine {
     targetSeen = false;
     state.connecting = provider !== null;
     const id = ++sessionId;
+    // why: every exit path (Stop, focus loss, profile or mode change, reconfigure, close) closes this session, which cancels any waiting retry.
+    const speech =
+      provider &&
+      withReconnect(provider, {
+        delays: deps.reconnectDelays,
+        onReconnecting: (attempt, maxAttempts) => {
+          if (closed || id !== sessionId) return;
+          state.connecting = true;
+          state.note = reconnectNote(attempt, maxAttempts);
+          broadcastState();
+        },
+      });
     session =
-      provider?.start({
+      speech?.start({
         onReady: () => {
           if (id !== sessionId) return;
           state.connecting = false;
+          state.note = "";
           emit({ type: "earcon", kind: "ready" });
           broadcastState();
         },
@@ -298,6 +328,17 @@ export function createEngine(deps: EngineDeps): Engine {
     if (closed) return;
     if (state.listening) stopListening();
     else startListening();
+  }
+
+  function pressHotkey(): void {
+    if (closed) return;
+    if (config.hotkeyMode !== "hold") return toggle();
+    if (!state.listening) startListening();
+  }
+
+  function releaseHotkey(): void {
+    if (closed || config.hotkeyMode !== "hold") return;
+    if (state.listening) stopListening();
   }
 
   function flashRepeat(note = ""): void {
@@ -468,7 +509,13 @@ export function createEngine(deps: EngineDeps): Engine {
     if (mode === "live") state.recent = [];
     if (mode === "live" && !injector) {
       injector = deps.makeInjector();
-      globalHotkey = injector?.watchHotkey(config.hotkey, toggle) ?? false;
+      globalHotkey =
+        injector?.watchHotkey(
+          config.hotkey,
+          pressHotkey,
+          releaseHotkey,
+          toggle,
+        ) ?? false;
       pillStatus = "";
     }
     broadcastState();
@@ -501,6 +548,8 @@ export function createEngine(deps: EngineDeps): Engine {
       mode?: unknown;
     };
     if (message.type === "toggle") toggle();
+    if (message.type === "hotkeyPress") pressHotkey();
+    if (message.type === "hotkeyRelease") releaseHotkey();
     if (message.type === "clear") recentPhrases = [];
     if (message.type === "micBlocked" && state.listening)
       stopListening(
@@ -541,13 +590,20 @@ export function createEngine(deps: EngineDeps): Engine {
     },
     isListening: () => state.listening,
     toggle,
+    pressHotkey,
+    releaseHotkey,
     reconfigure(next, nextProfiles) {
       if (closed) return;
       stopListening();
       const prevHotkey = config.hotkey;
       config = next;
       if (injector && config.hotkey !== prevHotkey)
-        globalHotkey = injector.watchHotkey(config.hotkey, toggle);
+        globalHotkey = injector.watchHotkey(
+          config.hotkey,
+          pressHotkey,
+          releaseHotkey,
+          toggle,
+        );
       profiles = nextProfiles;
       provider = providerFor(config, connect);
       if (!profiles.has(state.profile)) state.profile = config.profile;

@@ -252,6 +252,15 @@ fn change_hotkey(
     }
 }
 
+/// The pill hears "hotkey" when the key or pedal goes down and "hotkey-release" when it comes up,
+/// so hold mode can listen only while a foot pedal is held.
+fn hotkey_event_name(state: ShortcutState) -> &'static str {
+    match state {
+        ShortcutState::Pressed => "hotkey",
+        ShortcutState::Released => "hotkey-release",
+    }
+}
+
 #[tauri::command]
 fn show_settings(app: AppHandle) {
     if let Some(window) = app.get_webview_window("settings") {
@@ -310,9 +319,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _, event| {
-                    if event.state == ShortcutState::Pressed {
-                        let _ = app.emit_to("pill", "hotkey", ());
-                    }
+                    let _ = app.emit_to("pill", hotkey_event_name(event.state), ());
                 })
                 .build(),
         )
@@ -682,6 +689,12 @@ mod tests {
         assert!(!may_test_send_keys("pill"));
         assert!(!may_test_send_keys("main"));
         assert!(!may_test_send_keys(""));
+    }
+
+    #[test]
+    fn a_hotkey_press_and_release_reach_the_pill_as_separate_events() {
+        assert_eq!(hotkey_event_name(ShortcutState::Pressed), "hotkey");
+        assert_eq!(hotkey_event_name(ShortcutState::Released), "hotkey-release");
     }
 
     #[test]

@@ -433,3 +433,48 @@ test("the real Windows helper passes its self-test of program names and typing g
   assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
   assert.match(run.stdout, /SELFTEST OK/);
 });
+
+test("a hotkey with modifiers sends its bitmask; plain keys keep the old two-field command", () => {
+  assert.equal(hotkeyCommand("Ctrl+Shift+F9"), "H\t120\t5");
+  assert.equal(hotkeyCommand("Pause"), "H\t19");
+  assert.equal(hotkeyCommand("Alt+A"), "H\t65\t2");
+  assert.equal(hotkeyCommand("A"), "H\t0");
+  assert.equal(hotkeyToVirtualKey("ScrollLock"), 0x91);
+});
+
+test("HR is a hotkey release only while a key is active, and a pill click uses the click handler", () => {
+  const seen: string[] = [];
+  const route = (line: string, active: boolean, withClick: boolean) =>
+    routeHelperLine(line, active, {
+      desktop: () => seen.push("desktop"),
+      hotkey: () => seen.push("press"),
+      hotkeyRelease: () => seen.push("release"),
+      ...(withClick ? { click: () => seen.push("click") } : {}),
+      reply: (reply) => seen.push(`reply ${reply}`),
+    });
+  route("HR", true, true);
+  route("HR", false, true);
+  route("HOTKEY", true, true);
+  route("HOTKEY", true, false);
+  assert.deepEqual(seen, ["release", "click", "press"]);
+});
+
+test("a live helper reports a pedal release, and the pill click toggles instead of pressing", async () => {
+  const { proc, helper, written } = fakeHelper();
+  const injector = windowsInjectorFromProcess(helper);
+  const seen: string[] = [];
+  assert.equal(
+    injector.watchHotkey(
+      "Ctrl+F9",
+      () => seen.push("press"),
+      () => seen.push("release"),
+      () => seen.push("click"),
+    ),
+    true,
+  );
+  await settle();
+  assert.deepEqual(written, ["H\t120\t1\n"]);
+  proc.stdout.write("H\nHR\nHOTKEY\n");
+  await settle();
+  assert.deepEqual(seen, ["press", "release", "click"]);
+});

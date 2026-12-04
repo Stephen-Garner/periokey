@@ -1,3 +1,5 @@
+import { normalizeHotkey, parseHotkeyMode, type HotkeyMode } from "./hotkey.ts";
+
 export type Mode = "practice" | "live";
 
 export type Provider = "deepgram" | "openai";
@@ -15,6 +17,8 @@ export type Config = {
   profile: string;
   mode: Mode;
   hotkey: string;
+  // why: "hold" is push-to-talk for a foot pedal: listen while it is down, stop when it comes up.
+  hotkeyMode: HotkeyMode;
   targetWindow: string;
   port: number;
   // why: a BAA signed with one service must never unlock Live mode for the other (INV-7).
@@ -63,6 +67,12 @@ export function updateBaaAckEnv(
   return (acknowledged ? [...others, provider] : others).join(",");
 }
 
+// why: a known key gets one spelling; an unknown one is kept as typed so the page can say it is not usable.
+function hotkeyFrom(raw: string | undefined): string {
+  const text = raw?.trim() || "F9";
+  return normalizeHotkey(text) ?? text;
+}
+
 export function readConfig(env: Record<string, string | undefined>): Config {
   const deepgramKey = env.DEEPGRAM_API_KEY?.trim() ?? "";
   const openAiKey = env.OPENAI_API_KEY?.trim() ?? "";
@@ -93,7 +103,8 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     openAiFilterModel: env.OPENAI_FILTER_MODEL?.trim() || "gpt-5-nano",
     profile: env.PMS_PROFILE?.trim() || "eaglesoft",
     mode: env.PERIOKEY_MODE?.trim() === "live" ? "live" : "practice",
-    hotkey: env.PERIOKEY_HOTKEY?.trim() || "F9",
+    hotkey: hotkeyFrom(env.PERIOKEY_HOTKEY),
+    hotkeyMode: parseHotkeyMode(env.PERIOKEY_HOTKEY_MODE),
     targetWindow: env.TARGET_WINDOW?.trim() ?? "",
     port: Number(env.PORT) || 4317,
     baaAcknowledged: parseBaaAck(env.PERIOKEY_BAA_ACK),

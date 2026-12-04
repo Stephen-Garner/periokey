@@ -24,6 +24,7 @@ import {
 import type { Config } from "../config.ts";
 import type { Profile } from "../keymap.ts";
 import { createMicSync, type MicHandle } from "./mic-sync.ts";
+import { formatTauriShortcut } from "../hotkey.ts";
 import { createPendingProfile, createReloadRunner } from "./reload.ts";
 
 const COLS = 13;
@@ -54,6 +55,7 @@ const readKeys = (): Promise<Keys> => loadKeys().catch(() => ({}));
 let keys: Keys = await readKeys();
 let view: View | null = null;
 let sideNote = "";
+let micNote = "";
 let audio: AudioContext | null = null;
 let capture: Promise<AudioWorkletNode> | null = null;
 let level = 0;
@@ -69,6 +71,10 @@ const mic = createMicSync({
   wanted: () => Boolean(view?.listening && view.provider !== "none"),
   open: openMic,
   onBlocked: () => engine.handle({ type: "micBlocked" }),
+  onStatus: (note) => {
+    micNote = note;
+    render();
+  },
 });
 
 // why: a deleted or broken custom profile falls back to eaglesoft instead of leaving the engine on a missing name.
@@ -116,7 +122,7 @@ function render(): void {
   el("go").dataset.on = String(view.listening);
   el("goText").textContent = view.listening ? "Stop" : "Start";
   const label = el("label");
-  const note = view.note || sideNote;
+  const note = view.note || micNote || sideNote;
   label.textContent = (note || view.status).toLowerCase();
   label.title = note;
   label.dataset.tone = view.note.startsWith("Paused")
@@ -202,10 +208,14 @@ async function openMic(): Promise<MicHandle> {
     },
   });
   let source: MediaStreamAudioSourceNode | null = null;
-  return {
+  const micTrack = stream.getAudioTracks()[0];
+  const handle: MicHandle = {
+    deviceId: micTrack?.getSettings().deviceId,
     start() {
       source = ctx.createMediaStreamSource(stream);
       source.connect(node);
+      // why: a USB mic pulled out ends its track; the mic sync opens another one.
+      micTrack?.addEventListener("ended", () => mic.handleTrackEnded(handle));
     },
     close() {
       source?.disconnect();
@@ -214,19 +224,34 @@ async function openMic(): Promise<MicHandle> {
       pendingLength = 0;
     },
   };
+  return handle;
+}
+
+// why: a USB mic plugged in or out; device ids only, never labels, go to the mic sync.
+async function onDeviceChange(): Promise<void> {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  mic.handleDeviceChange(
+    devices.filter((d) => d.kind === "audioinput").map((d) => d.deviceId),
+    settings.mic,
+  );
 }
 
 async function applyHotkey(): Promise<void> {
+  const hotkey = configOf(settings).hotkey;
+  const shortcut = formatTauriShortcut(hotkey);
+  if (!shortcut) {
+    sideNote = `Hotkey ${hotkey} cannot be used; pick an F-key, pedal key, or Ctrl/Alt/Shift combo in Settings.`;
+    render();
+    return;
+  }
   try {
-    await tauri.core.invoke("set_hotkey", {
-      hotkey: configOf(settings).hotkey,
-    });
+    await tauri.core.invoke("set_hotkey", { hotkey: shortcut });
     if (sideNote.startsWith("Hotkey")) {
       sideNote = "";
       render();
     }
   } catch {
-    sideNote = `Hotkey ${configOf(settings).hotkey} is taken; pick another in Settings.`;
+    sideNote = `Hotkey ${hotkey} is taken; pick another in Settings.`;
     render();
   }
 }
@@ -242,7 +267,13 @@ el("hide").addEventListener("click", () => {
 });
 
 void tauri.event.listen("hotkey", () => {
-  engine.toggle();
+  engine.pressHotkey();
+});
+void tauri.event.listen("hotkey-release", () => {
+  engine.releaseHotkey();
+});
+navigator.mediaDevices.addEventListener("devicechange", () => {
+  void onDeviceChange().catch(() => {});
 });
 void tauri.event.listen<Record<string, unknown>>("engine-in", ({ payload }) => {
   pendingProfile.note(payload, knownProfiles);

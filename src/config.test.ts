@@ -184,3 +184,22 @@ test("INV-7: the missing-BAA note names the chosen service and is blank once con
     "",
   );
 });
+
+test("the hotkey gets one spelling, hold mode is opt-in, and an unusable key is kept as typed", () => {
+  assert.equal(readConfig({}).hotkeyMode, "toggle");
+  const pedal = readConfig({
+    PERIOKEY_HOTKEY: "shift+ctrl+f9",
+    PERIOKEY_HOTKEY_MODE: "hold",
+  });
+  assert.equal(pedal.hotkey, "Ctrl+Shift+F9");
+  assert.equal(pedal.hotkeyMode, "hold");
+  assert.equal(
+    readConfig({ PERIOKEY_HOTKEY: "scroll lock" }).hotkey,
+    "ScrollLock",
+  );
+  assert.equal(readConfig({ PERIOKEY_HOTKEY: "A" }).hotkey, "A");
+  assert.equal(
+    readConfig({ PERIOKEY_HOTKEY_MODE: "push" }).hotkeyMode,
+    "toggle",
+  );
+});

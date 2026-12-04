@@ -12,7 +12,10 @@
 #   F<TAB>matchB64<TAB>programB64          replies F<TAB>MATCH, F<TAB>EMPTY (no front window or no
 #                                          title), or F<TAB>MISMATCH. Titles and program paths hold
 #                                          or hint at patient data, so they never leave this helper.
-#   H<TAB>virtualKeyCode                   watches that key everywhere; prints H when it goes down
+#   H<TAB>virtualKeyCode[<TAB>mods]        watches that key everywhere; mods is a bitmask (Ctrl 1,
+#                                          Alt 2, Shift 4) that must all be held too. Prints H when
+#                                          the combo goes down and HR when it comes back up (hold
+#                                          mode push-to-talk for foot pedals)
 #   P<TAB>status                           shows an always-on-top pill with that status
 #                                          (Listening, Paused, Connecting, Repeat). Clicking the
 #                                          pill prints HOTKEY. The pill never takes keyboard focus.
@@ -94,6 +97,19 @@ public static class PkWin {
     if (h == IntPtr.Zero || Title(h).Length == 0) return "EMPTY";
     return TargetMatches(h, needle, programMatch) ? "MATCH" : "MISMATCH";
   }
+  // The hotkey counts as down only while its key and every required modifier (Ctrl 1, Alt 2, Shift 4) are down.
+  public static bool HotkeyDown(bool keyDown, int mods, bool ctrl, bool alt, bool shift) {
+    if (!keyDown) return false;
+    if ((mods & 1) != 0 && !ctrl) return false;
+    if ((mods & 2) != 0 && !alt) return false;
+    if ((mods & 4) != 0 && !shift) return false;
+    return true;
+  }
+  static bool Held(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+  // VK_CONTROL 0x11, VK_MENU (Alt) 0x12, VK_SHIFT 0x10.
+  public static bool HotkeyHeld(int vk, int mods) {
+    return HotkeyDown(Held(vk), mods, Held(0x11), Held(0x12), Held(0x10));
+  }
   // UOI_NAME = 2. A sandboxed shell runs on its own desktop, where keys and the pill never show.
   public static string DesktopName() {
     var buf = new byte[512]; int needed;
@@ -129,6 +145,11 @@ if ($SelfTest) {
     @{ name = "program changes after key 1"; path = $eagle; change = "path"; reply = "LOST_FOCUS 1"; sent = 1 },
     @{ name = "window changes after key 1"; path = $eagle; change = "front"; reply = "LOST_FOCUS 1"; sent = 1 }
   )
+  Expect "hotkey plain" ([PkWin]::HotkeyDown($true, 0, $false, $false, $false)) $true
+  Expect "hotkey up" ([PkWin]::HotkeyDown($false, 0, $true, $true, $true)) $false
+  Expect "hotkey ctrl+shift held" ([PkWin]::HotkeyDown($true, 5, $true, $false, $true)) $true
+  Expect "hotkey ctrl+shift missing shift" ([PkWin]::HotkeyDown($true, 5, $true, $false, $false)) $false
+  Expect "hotkey alt missing" ([PkWin]::HotkeyDown($true, 2, $true, $false, $true)) $false
   foreach ($case in $cases) {
     $script:title = "Chart - Perio Exam"
     $script:path = $case.path
@@ -182,6 +203,7 @@ public class PkPill : Form {
 $pill = $null
 $pillColors = @{ Listening = "#1f7a52"; Repeat = "#b5651d"; Connecting = "#2b6cb0" }
 $hotkey = 0
+$hotkeyMods = 0
 $wasDown = $false
 [Console]::Out.WriteLine("DESKTOP`t" + ([PkWin]::DesktopName() -replace "\s", " "))
 [Console]::Out.Flush()
@@ -216,7 +238,11 @@ while ($true) {
       if ($fparts.Length -gt 2) { $program = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($fparts[2])) }
       [Console]::Out.WriteLine("F`t" + [PkWin]::Focus($match, $program))
     } elseif ($line.StartsWith("H`t")) {
-      $hotkey = [int]$line.Substring(2)
+      $hparts = $line.Split("`t")
+      $hotkey = [int]$hparts[1]
+      $hotkeyMods = 0
+      if ($hparts.Length -gt 2) { $hotkeyMods = [int]$hparts[2] }
+      $wasDown = $false
     } elseif ($line.StartsWith("P`t")) {
       $status = $line.Substring(2)
       if ($null -eq $pill) {
@@ -234,8 +260,9 @@ while ($true) {
   }
   [System.Windows.Forms.Application]::DoEvents()
   if ($hotkey -ne 0) {
-    $down = ([PkWin]::GetAsyncKeyState($hotkey) -band 0x8000) -ne 0
+    $down = [PkWin]::HotkeyHeld($hotkey, $hotkeyMods)
     if ($down -and -not $wasDown) { [Console]::Out.WriteLine("H"); [Console]::Out.Flush() }
+    if ($wasDown -and -not $down) { [Console]::Out.WriteLine("HR"); [Console]::Out.Flush() }
     $wasDown = $down
   }
 }

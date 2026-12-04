@@ -15,6 +15,9 @@ import {
   browserConnect,
   headerConnect,
   toBase64,
+  withReconnect,
+  RECONNECT_FAILED_MESSAGE,
+  type SttHandlers,
   type SttProvider,
 } from "./stt.ts";
 
@@ -340,4 +343,260 @@ test("closing a malformed-key session before the next tick silences its error", 
 test("audio is base64 encoded the same way Buffer does it", () => {
   const bytes = new Uint8Array(70000).map((_, i) => (i * 7) % 256);
   assert.equal(toBase64(bytes), Buffer.from(bytes).toString("base64"));
+});
+
+for (const [name, make] of [
+  ["Deepgram", (url: string) => deepgramProvider("dg", url)],
+  ["OpenAI", (url: string) => openAiProvider("oa", "gpt-4o-transcribe", url)],
+] as const) {
+  test(`${name}: a drop after ready goes to onDisconnect once, never onError`, async () => {
+    await withServer(async (url, server, seen) => {
+      let drops = 0;
+      const session = make(url).start({
+        ...handlersFor(seen),
+        onDisconnect: () => (drops += 1),
+      });
+      await until(() => seen.ready === 1);
+      for (const client of server.clients) client.terminate();
+      await until(() => drops > 0);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(drops, 1);
+      assert.deepEqual(seen.errors, []);
+      session.close();
+    });
+  });
+
+  test(`${name}: a failure before ready is an error even when a drop handler is set`, async () => {
+    const seen: Seen = { ready: 0, errors: [], auth: "", protocol: "" };
+    let drops = 0;
+    make("ws://127.0.0.1:9").start({
+      ...handlersFor(seen),
+      onDisconnect: () => (drops += 1),
+    });
+    await until(() => seen.errors.length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(drops, 0);
+    assert.equal(seen.errors.length, 1);
+    assert.ok(!seen.errors[0].includes("dg") && !seen.errors[0].includes("oa"));
+  });
+}
+
+test("OpenAI: an error message from the service is an error, not a drop to retry", async () => {
+  await withServer(async (url, server, seen) => {
+    let drops = 0;
+    const session = openAiProvider("oa", "gpt-4o-transcribe", url).start({
+      ...handlersFor(seen),
+      onDisconnect: () => (drops += 1),
+    });
+    await until(() => seen.ready === 1);
+    for (const client of server.clients)
+      client.send(JSON.stringify({ type: "error", error: { message: "bad" } }));
+    await until(() => seen.errors.length > 0);
+    assert.equal(drops, 0);
+    assert.match(seen.errors[0], /OpenAI transcription error/);
+    session.close();
+  });
+});
+
+test("Deepgram KeepAlive is sent while open and stops on close", async () => {
+  await withServer(async (url, server, seen) => {
+    const got: string[] = [];
+    server.on("connection", (client) =>
+      client.on("message", (data, binary) => {
+        if (!binary) got.push(String(data));
+      }),
+    );
+    const session = deepgramProvider("dg", url, { keepAliveMs: 10 }).start(
+      handlersFor(seen),
+    );
+    await until(() => got.filter((m) => m.includes("KeepAlive")).length >= 2);
+    session.close();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const count = got.length;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(got.length, count);
+    assert.deepEqual(JSON.parse(got[0] ?? "{}"), { type: "KeepAlive" });
+  });
+});
+
+test("Deepgram without keepAliveMs sends no KeepAlive", async () => {
+  await withServer(async (url, server, seen) => {
+    const got: string[] = [];
+    server.on("connection", (client) =>
+      client.on("message", (data, binary) => {
+        if (!binary) got.push(String(data));
+      }),
+    );
+    const session = deepgramProvider("dg", url).start(handlersFor(seen));
+    await until(() => seen.ready === 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(got, []);
+    session.close();
+  });
+});
+
+type FakeSocket = {
+  handlers: SttHandlers;
+  audio: number;
+  closed: boolean;
+};
+
+function fakeProvider(): { provider: SttProvider; sockets: FakeSocket[] } {
+  const sockets: FakeSocket[] = [];
+  return {
+    sockets,
+    provider: {
+      name: "deepgram",
+      start(handlers) {
+        const socket: FakeSocket = { handlers, audio: 0, closed: false };
+        sockets.push(socket);
+        return {
+          sendAudio() {
+            socket.audio += 1;
+          },
+          close() {
+            socket.closed = true;
+          },
+        };
+      },
+    },
+  };
+}
+
+function manualTimers() {
+  const pending: { run(): void; ms: number; cleared: boolean }[] = [];
+  return {
+    pending,
+    setTimer(run: () => void, ms: number) {
+      const timer = { run, ms, cleared: false };
+      pending.push(timer);
+      return timer;
+    },
+    clearTimer(timer: unknown) {
+      (timer as { cleared: boolean }).cleared = true;
+    },
+    fire() {
+      const next = pending.find((t) => !t.cleared);
+      assert.ok(next, "no timer waiting");
+      next.cleared = true;
+      next.run();
+    },
+  };
+}
+
+function recorder() {
+  const events: string[] = [];
+  const handlers: SttHandlers = {
+    onReady: () => events.push("ready"),
+    onPhrase: (text) => events.push(`phrase ${text}`),
+    onError: (message) => events.push(`error ${message}`),
+  };
+  return { events, handlers };
+}
+
+test("withReconnect retries the same provider with the set delays, drops audio meanwhile, and recovers", () => {
+  const fake = fakeProvider();
+  const timers = manualTimers();
+  const { events, handlers } = recorder();
+  const session = withReconnect(fake.provider, {
+    delays: [5, 10, 20],
+    onReconnecting: (attempt, max) =>
+      events.push(`reconnecting ${attempt}/${max}`),
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
+  }).start(handlers);
+  fake.sockets[0]?.handlers.onReady();
+  session.sendAudio(new Uint8Array(2));
+  assert.equal(fake.sockets[0]?.audio, 1);
+  fake.sockets[0]?.handlers.onDisconnect?.();
+  assert.equal(fake.sockets[0]?.closed, true);
+  session.sendAudio(new Uint8Array(2));
+  assert.equal(fake.sockets.length, 1);
+  assert.equal(timers.pending[0]?.ms, 5);
+  timers.fire();
+  assert.equal(fake.sockets.length, 2);
+  session.sendAudio(new Uint8Array(2));
+  assert.equal(fake.sockets[1]?.audio, 0);
+  // a try that fails before ready waits the next delay
+  fake.sockets[1]?.handlers.onError("Deepgram connection failed.");
+  assert.equal(timers.pending[1]?.ms, 10);
+  timers.fire();
+  fake.sockets[2]?.handlers.onReady();
+  session.sendAudio(new Uint8Array(2));
+  assert.equal(fake.sockets[2]?.audio, 1);
+  fake.sockets[2]?.handlers.onPhrase("three two three");
+  // late events from old sockets are ignored
+  fake.sockets[0]?.handlers.onPhrase("old");
+  fake.sockets[1]?.handlers.onReady();
+  assert.deepEqual(events, [
+    "ready",
+    "reconnecting 1/3",
+    "reconnecting 2/3",
+    "ready",
+    "phrase three two three",
+  ]);
+  // after recovery the count starts over
+  fake.sockets[2]?.handlers.onDisconnect?.();
+  assert.equal(events.at(-1), "reconnecting 1/3");
+  session.close();
+});
+
+test("withReconnect gives up after the last delay with one fixed message that quotes nothing", () => {
+  const fake = fakeProvider();
+  const timers = manualTimers();
+  const { events, handlers } = recorder();
+  withReconnect(fake.provider, {
+    delays: [1, 1],
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
+  }).start(handlers);
+  fake.sockets[0]?.handlers.onReady();
+  fake.sockets[0]?.handlers.onDisconnect?.();
+  timers.fire();
+  fake.sockets[1]?.handlers.onError("connection failed key=secret123");
+  timers.fire();
+  fake.sockets[2]?.handlers.onError("connection failed key=secret123");
+  assert.equal(fake.sockets.length, 3);
+  assert.deepEqual(events, ["ready", `error ${RECONNECT_FAILED_MESSAGE}`]);
+  assert.ok(!RECONNECT_FAILED_MESSAGE.includes("secret"));
+  assert.ok(fake.sockets.every((s) => s.closed));
+});
+
+test("withReconnect passes errors before the first ready, and errors after ready, straight through", () => {
+  for (const afterReady of [false, true]) {
+    const fake = fakeProvider();
+    const timers = manualTimers();
+    const { events, handlers } = recorder();
+    withReconnect(fake.provider, {
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+    }).start(handlers);
+    if (afterReady) fake.sockets[0]?.handlers.onReady();
+    fake.sockets[0]?.handlers.onError("OpenAI transcription error.");
+    assert.equal(events.at(-1), "error OpenAI transcription error.");
+    assert.equal(timers.pending.length, 0);
+    assert.equal(fake.sockets.length, 1);
+  }
+});
+
+test("closing during a reconnect wait cancels the retry and opens nothing", () => {
+  const fake = fakeProvider();
+  const timers = manualTimers();
+  const { events, handlers } = recorder();
+  const session = withReconnect(fake.provider, {
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
+  }).start(handlers);
+  fake.sockets[0]?.handlers.onReady();
+  fake.sockets[0]?.handlers.onDisconnect?.();
+  session.close();
+  assert.equal(timers.pending[0]?.cleared, true);
+  timers.pending[0]?.run();
+  assert.equal(fake.sockets.length, 1);
+  assert.deepEqual(events, ["ready"]);
+});
+
+test("withReconnect keeps the provider name, so it never stands in for another service", () => {
+  const fake = fakeProvider();
+  assert.equal(withReconnect(fake.provider).name, "deepgram");
 });
