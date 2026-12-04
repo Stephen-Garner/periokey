@@ -3,21 +3,21 @@
 Rewritten by the head agent at the end of each thread. Keep it to 30 lines or fewer (the checker enforces this).
 
 ## Current state
-- 2026-12-04: **Slice 005 is `done` and merged on `main` (PR #45 at `6991bc0`, PR #50 at `66d0f61`)** with parallel blind 0/0 approvals from Codex Astra (`docs/receipts/005-1-bdb8e300.json`, `docs/receipts/005-2-c1eb765e.json`) and Gemini 4 Neon High (`LEVEL: deep`, `SECURITY: clear`), plus green `CI/checks` and `CI/windows-desktop` (including Windows `win-helper.ps1 -SelfTest`, 267 Node tests, 35 Rust tests, and NSIS build).
-- Keymap engine (`src/keymap.ts`), OS backends (`src/injector.ts`, `src/win-helper.ps1`, `src-tauri/src/keys.rs`), engine (`src/engine.ts`), and desktop Settings (`src/desktop/`, `desktop/settings.html`) now support modifier combos (`alt+g`, `ctrl+...`, `shift+...`), `f1` to `f12`, expanded `ten_to_fifteen` styles (`plus_then_digit`, `shift_digit`, `alt_digit`, `custom`), comma-separated multi-executable `program_match` on both hosts, per-key `verified` flags enforced all-or-nothing in Live mode, strict Settings hidden-field recovery, and software-agnostic messages.
-- Unplanned roadmap rows are now 006 through 012. Automated overnight loop is ON with a 25-minute T3 Code scheduled monitor (`docs/decisions/003-loop-monitoring.md`).
+- 2026-12-04: **Slice 006 is `done` and merged on `main` (PR #63 at `bc30ef3`, PR #70 at `deb80d9`)** with parallel blind 0/0 approvals from Codex Astra (`docs/receipts/006-1-20fefa76.json`, `docs/receipts/006-2-ad6b3bba.json`) and Gemini 4 Neon High, plus green `CI/checks` and `CI/windows-desktop` (including Windows `self_is_elevated`, 45 Rust tests, full Node test suite, and NSIS build).
+- All 7 product invariants (`INV-1` through `INV-7`) in `docs/invariants.md` are now `protected`.
+- PerioKey now has a PHI-free Rust foreground window/program and Windows admin-elevation (UIPI) detector (`detect_foreground`), settings-only guarded `test_send_keys` (1 to 8 keys), an explicit per-provider HIPAA BAA gate (`PERIOKEY_BAA_ACK` in `config.ts`/`engine.ts` + checkbox in Settings), and an Office setup & 60-second interactive key tester (`src/desktop/onboarding.ts`, `settings.ts`, `settings.html`) with local `verified` persistence and target-change check invalidation.
+- Unplanned roadmap rows are now 007 through 012. Automated overnight loop is ON with a 25-minute T3 Code scheduled monitor (`docs/decisions/003-loop-monitoring.md`).
 
 ## Open branches
-- `origin/build/000-tauri-desktop` (PR #1 closed) and `origin/build/001-core-engine-2` (PR #17 closed): historical parked reference branches, superseded by merged Slices 001 to 005.
-- `lead/005-thread` (PR #43): Slice 005 head thread record, merged last.
+- `origin/build/000-tauri-desktop` (PR #1 closed) and `origin/build/001-core-engine-2` (PR #17 closed): historical parked reference branches, superseded by merged Slices 001 to 006.
+- `lead/006-thread` (PR #61): Slice 006 head thread record, merged last.
 
 ## Next step
-- Plan, open, build, dual-review (Codex Astra + Gemini 4 Neon High), merge, and close **Slice 006**: Eaglesoft and office onboarding wizard: PHI-free foreground window/program and Windows admin-elevation (UIPI) detector, 60-second interactive key tester inside Settings (test digits, 10 to 15 styles, bleeding, undo, skip, `prev_tooth` and mark verified locally), and HIPAA BAA acknowledgement gate before Live mode (`INV-7`).
-- Update `docs/invariants.md` row `INV-7` from `not yet` to `protected` once its automated test lands.
+- Plan, open, build, dual-review (Codex Astra + Gemini 4 Neon High), merge, and close **Slice 007**: Multi-software dental PMS profile library and custom profile manager: shipped profiles (every unverified key honestly marked unverified) for Open Dental, Dentrix, Dentrix Ascend, Curve Hero, Denticon, CS SoftDent, Carestream PracticeWorks, Patterson Fuse, and tab32, plus in-app create, duplicate, edit, delete, import, and export custom profiles (stripping all secrets).
 
 ## Watch out for
-- Keep Slice 006 small and cleanly split (2 tasks: e.g. Task 1 PHI-free Rust foreground program + UIPI admin-elevation detector + HIPAA BAA gate in `config.ts`/`engine.ts` for `INV-7`; Task 2 interactive 60-second key tester + onboarding wizard UI in Settings) so reviews converge within `maxTaskReviewRounds` (4).
-- Never return or log raw window titles (PHI, INV-3) from the foreground window/program detector: return only executable file name, elevation status, and boolean title-match status.
-- Remember `src/desktop/save-form.ts` preserves non-form fields and checks via `sameChecked` in `src/desktop/host.ts`; ensure the interactive key tester's local `verified` updates integrate cleanly with `saveForm` and `profilesWith`.
-- Always pass unique single-token `Task: 006-1` / `006-2`, `Branch: origin/<branch>`, and verify weakening reasons are <= 300 chars before launching reviews.
+- Slice 007 touches `profiles/`, so `CL-1` applies: keep every unchecked key marked `false` in each new `profiles/*.json` and document it as unverified in `README.md`. Never guess an unverified key as fact (Project Rule 3, `INV-6`).
+- Split Slice 007 into 2 focused tasks (Task 1 shipped PMS profile files + `BASE_PROFILES` / `loadProfiles` + `README.md` + tests; Task 2 in-app custom profile create/duplicate/edit/delete/import/export stripping all secrets + Settings UI + tests) so reviews converge within `maxTaskReviewRounds` (4).
+- Ensure custom profiles integrate cleanly with `profilesWith`, `saveForm` (target-change check clearing from Slice 006), `onboarding.ts`, and `settings.json` secret-stripping (`secrets::strip_keys`).
+- Always pass unique single-token `Task: 007-1` / `007-2`, `Branch: origin/<branch>`, and keep `docs/findings/` notes and `docs/weakenings/` reasons <= 300 chars.
 - Stop the loop cleanly once Slice 010 is `done` (Slices 011 and 012 are blocked on Stephen).

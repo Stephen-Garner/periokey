@@ -16,4 +16,4 @@ Format: kit invariants table, version 1
 | INV-4 | Type only into the matched dental software window and program; stop immediately on focus loss or Stop | src/injector.ts, src/keymap.ts | src/injector.test.ts | protected |
 | INV-5 | API keys never stored in plain-text settings or git; explicit speech service never falls back to an unchosen provider | src/config.ts | src/config.test.ts | protected |
 | INV-6 | Unverified dental software keys stay marked unverified and cannot run silently in Live mode | profiles/, src/keymap.ts | src/keymap.test.ts | protected |
-| INV-7 | Live mode requires explicit HIPAA BAA acknowledgement before sending real patient audio | src/desktop/, src/config.ts | none yet | not yet |
+| INV-7 | Live mode requires explicit HIPAA BAA acknowledgement before sending real patient audio | src/desktop/, src/config.ts | src/engine.test.ts | protected |
