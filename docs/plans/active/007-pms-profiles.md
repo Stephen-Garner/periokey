@@ -1,6 +1,6 @@
 ---
 id: 7
-status: in_progress
+status: in_review
 depends_on: [6]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -84,10 +84,11 @@ Ship unverified starting profiles for 9 dental PMS apps alongside Eaglesoft and 
 ## Review
 
 Task 1 (`007-1`, PR #81):
-Round 1 (2026-12-04): reviewed 1016cd9, changes needed, 1 important (Astra receipt 007-1-1f513156.json: PR branch predated PR #82 README.md update; LEVEL deep, SECURITY clear, 2 weakenings allowed) and 0 important, 0 nit (Neon High approve).
-Round 2 (2026-12-04): reviewed 4426d01, approve, 0 findings (Astra receipt 007-1-63580fbc.json + Neon High, LEVEL deep, SECURITY clear, 2 weakenings allowed, CL-1 ok). Merged PR #81 at 0f23216.
+- R1: 1016cd9, changes needed, 1 imp (Astra `007-1-1f513156.json`); Neon High approve (0/0).
+- R2: 4426d01, approve, 0/0 (Astra `007-1-63580fbc.json` + Neon High, deep, SECURITY clear, CL-1 ok). Merged at `0f23216`.
 
 Task 2 (`007-2`, PR #87):
-Round 1 (2026-12-04): reviewed ffd2251, changes needed, 2 important (Astra receipt 007-2-d710a45b.json; 3 weakenings allowed) and 1 important, 4 nit (Neon High changes needed; 3 weakenings allowed).
-Round 2 (2026-12-04): reviewed eb27c9e, changes needed, 1 important (Astra receipt 007-2-5346a121.json: R1.1-R1.3, R1.6, 4 weakenings ok; add R1.4/R1.5 tests) and 0/0 (Neon High approve).
-Round 3 (2026-12-04): reviewed 066ab57, changes needed, 1 important (Astra receipt 007-2-0651a9e7.json: R2.1 and 4 weakenings ok; read current profile after await save in commitCheck) and 0/0 (Neon High approve).
+- R1: ffd2251, changes needed, 2 imp (Astra `007-2-d710a45b.json`); Neon High 1 imp, 4 nit.
+- R2: eb27c9e, changes needed, 1 imp (Astra `007-2-5346a121.json`); Neon High approve (0/0).
+- R3: 066ab57, changes needed, 1 imp (Astra `007-2-0651a9e7.json`); Neon High approve (0/0).
+- R4: dd5bba7, approve, 0/0 (Astra `007-2-28660936.json` + Neon High, standard, 4 weakenings allowed).
