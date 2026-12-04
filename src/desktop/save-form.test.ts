@@ -824,6 +824,30 @@ test("Save while the mic list is still loading keeps the saved mic", async () =>
   assert.equal(mic, "usb-headset");
 });
 
+// why: R2.2: a failed first load shows "" as the mic; after settings recover, Save before the new list loads must keep the saved USB mic.
+test("Save after a settings reload, while the mic list is still loading, keeps the recovered saved mic", async () => {
+  let saved = "";
+  const views: MicView[] = [];
+  const reads = pendingReads();
+  const list = createMicList({
+    read: reads.read,
+    savedMic: () => saved,
+    show: (view) => views.push(view),
+  });
+  const first = list();
+  reads.answer(0, [{ deviceId: "built-in", label: "MacBook Mic" }]);
+  await first;
+  const before = views.at(-1);
+  assert.ok(before);
+  assert.equal(chosenValue(before), "");
+  saved = "usb-1";
+  void list.reload();
+  const shown = views.at(-1);
+  assert.ok(shown);
+  const { mic } = await saveHotkey("F9", undefined, chosenValue(shown));
+  assert.equal(mic, "usb-1");
+});
+
 test("after Save picks another mic, a refresh drops the unplugged choice and hint", async () => {
   let saved = "usb-headset";
   const views: MicView[] = [];

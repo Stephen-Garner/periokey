@@ -36,7 +36,6 @@ import {
   UNKNOWN_KEYS as UNKNOWN,
   formEdits,
   createMicList,
-  micView,
   onFormFields,
   saveForm,
   showKeyStatus,
@@ -297,9 +296,7 @@ const listMics = createMicList({
 function reloaded(): void {
   settings = settingsState.current();
   fillForm(true);
-  // why: show the recovered saved mic at once, so a Save before the list loads keeps it instead of saving "".
-  showMics(micView(null, settings.mic));
-  void listMics();
+  void listMics.reload();
 }
 
 function saveControls(): HTMLButtonElement[] {

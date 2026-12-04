@@ -88,11 +88,19 @@ export function createMicList(deps: {
   read(): Promise<MicInput[]>;
   savedMic(): string;
   show(view: MicView): void;
-}): () => Promise<void> {
-  deps.show(micView(null, deps.savedMic()));
-  return createLatestRunner(deps.read, (inputs) =>
+}): (() => Promise<void>) & { reload(): Promise<void> } {
+  const seed = (): void => deps.show(micView(null, deps.savedMic()));
+  seed();
+  const refresh = createLatestRunner(deps.read, (inputs) =>
     deps.show(micView(inputs, deps.savedMic())),
   );
+  // why: after settings reload, show the recovered saved mic at once, so a Save before the list loads keeps it instead of saving "".
+  return Object.assign(refresh, {
+    reload: (): Promise<void> => {
+      seed();
+      return refresh();
+    },
+  });
 }
 
 export const UNKNOWN_KEYS: KeyStatus = { openai: false, deepgram: false };
