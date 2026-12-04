@@ -6,9 +6,11 @@ import { profilesWith, settingsFrom, type Settings } from "./host.ts";
 import type { SettingsForm } from "./save-form.ts";
 import {
   KEY_TEST_STEPS,
+  MARKED,
   UIPI_WARNING,
   buildKeyTestPlan,
   countdown,
+  createOnboarding,
   describeForeground,
   detectForeground,
   formProfile,
@@ -17,9 +19,13 @@ import {
   parseForegroundReport,
   runKeyTest,
   targetSignature,
+  testerPreview,
   testerProfile,
   updateBaaAckEnv,
   withVerifiedFlag,
+  type KeyTestStep,
+  type OnboardingView,
+  type Wait,
 } from "./onboarding.ts";
 
 const generic = (): Profile => {
@@ -536,4 +542,282 @@ test("a custom 10 to 15 list cannot be tested or marked verified, only unmarked"
   const after = profilesWith(unmark.profileEdits).get("generic");
   assert.ok(after);
   assert.equal(isKeyVerified(after, "ten_to_fifteen"), false);
+});
+
+type Gate = {
+  wait: Wait;
+  next: () => Promise<() => void>;
+  count: () => number;
+};
+
+// why: a wait that holds until the test releases it, so no real timer runs.
+function gate(): Gate {
+  const held: Array<() => void> = [];
+  let calls = 0;
+  let wake: (() => void) | null = null;
+  return {
+    wait: () =>
+      new Promise<void>((done) => {
+        calls += 1;
+        held.push(done);
+        wake?.();
+      }),
+    next: async () => {
+      while (held.length === 0)
+        await new Promise<void>((woke) => {
+          wake = woke;
+        });
+      wake = null;
+      const release = held.shift();
+      if (!release) throw new Error("no wait held");
+      return release;
+    },
+    count: () => calls,
+  };
+}
+
+type Pending = {
+  command: string;
+  answer: (value: unknown) => void;
+  fail: () => void;
+};
+
+function slowInvoke() {
+  const pending: Pending[] = [];
+  const commands: string[] = [];
+  let wake: (() => void) | null = null;
+  const invoke = ((command: string) =>
+    new Promise((answer, fail) => {
+      commands.push(command);
+      pending.push({ command, answer, fail: () => fail(new Error("x")) });
+      wake?.();
+    })) as never;
+  const next = async (): Promise<Pending> => {
+    while (pending.length === 0)
+      await new Promise<void>((woke) => {
+        wake = woke;
+      });
+    wake = null;
+    const call = pending.shift();
+    if (!call) throw new Error("no call pending");
+    return call;
+  };
+  return { invoke, next, commands };
+}
+
+function fakeView() {
+  const state = {
+    testStatus: "",
+    detectStatus: "",
+    tone: "" as "" | "warn",
+    cancelShown: false,
+    useProgramShown: false,
+    programMatch: "",
+    tones: [] as string[],
+    testNotes: [] as string[],
+  };
+  const view: OnboardingView = {
+    testStatus: (text) => {
+      state.testStatus = text;
+      state.testNotes.push(text);
+    },
+    detectStatus: (text) => {
+      state.detectStatus = text;
+    },
+    detectTone: (tone) => {
+      state.tone = tone;
+      state.tones.push(tone);
+    },
+    showDetectCancel: (shown) => {
+      state.cancelShown = shown;
+    },
+    showUseProgram: (shown) => {
+      state.useProgramShown = shown;
+    },
+    setProgramMatch: (name) => {
+      state.programMatch = name;
+    },
+    render: () => {},
+  };
+  return { view, state };
+}
+
+function setup(profile: () => Profile | string = () => withKeys({})) {
+  const g = gate();
+  const calls = slowInvoke();
+  const { view, state } = fakeView();
+  const onboarding = createOnboarding({
+    view,
+    invoke: calls.invoke,
+    profile,
+    filters: () => ({
+      windowMatch: "Eaglesoft",
+      programMatch: "Eaglesoft.exe",
+    }),
+    wait: g.wait,
+  });
+  return { g, calls, state, onboarding };
+}
+
+const stepFor = (pick: (step: KeyTestStep) => boolean): KeyTestStep => {
+  const step = KEY_TEST_STEPS.find(pick);
+  if (!step) throw new Error("no such key test step");
+  return step;
+};
+const undoStep = stepFor((step) => step.id === "undo");
+const tensStep = stepFor((step) => step.field === "ten_to_fifteen");
+
+async function finishCountdown(g: Gate): Promise<void> {
+  for (let i = 0; i < 3; i += 1) (await g.next())();
+}
+
+const wrongProgram = {
+  ...blocked,
+  programName: "Other.exe",
+  programMatches: false,
+  titleMatches: false,
+  uipiStatus: "ok",
+};
+
+async function warnedDetect(s: ReturnType<typeof setup>): Promise<void> {
+  const run = s.onboarding.detect();
+  await finishCountdown(s.g);
+  (await s.calls.next()).answer(wrongProgram);
+  await run;
+  assert.equal(s.state.tone, "warn");
+  assert.equal(s.state.useProgramShown, true);
+}
+
+test("R1.5: a profile switch during a test countdown types nothing and shows nothing", async () => {
+  const s = setup();
+  const run = s.onboarding.sendTest(undoStep);
+  const release = await s.g.next();
+  s.onboarding.switchProfile();
+  release();
+  await run;
+  assert.deepEqual(s.calls.commands, []);
+  assert.equal(s.state.testStatus, "");
+  assert.equal(s.onboarding.testing, false);
+});
+
+test("R1.5: a test reply arriving after a profile switch marks and shows nothing", async () => {
+  const s = setup();
+  const run = s.onboarding.sendTest(undoStep);
+  await finishCountdown(s.g);
+  const call = await s.calls.next();
+  assert.equal(call.command, "test_send_keys");
+  s.onboarding.switchProfile();
+  call.answer("OK");
+  await run;
+  assert.equal(s.onboarding.testedSignature("undo"), undefined);
+  assert.equal(s.state.testStatus, "");
+});
+
+test("R1.5: a window check reply arriving after a profile switch changes nothing", async () => {
+  const s = setup();
+  const run = s.onboarding.detect();
+  await finishCountdown(s.g);
+  const call = await s.calls.next();
+  s.onboarding.switchProfile();
+  call.answer(wrongProgram);
+  await run;
+  assert.equal(s.state.detectStatus, "");
+  assert.equal(s.state.tone, "");
+  assert.equal(s.state.useProgramShown, false);
+  assert.equal(s.state.cancelShown, false);
+  assert.equal(s.onboarding.detected, null);
+});
+
+test("R1.5: a profile switch during the window check countdown never reads the window", async () => {
+  const s = setup();
+  const run = s.onboarding.detect();
+  const release = await s.g.next();
+  s.onboarding.switchProfile();
+  release();
+  await run;
+  assert.deepEqual(s.calls.commands, []);
+  assert.equal(s.state.detectStatus, "");
+});
+
+test("R1.6: an invalid test refuses at once, before any countdown, and types nothing", async () => {
+  for (const edit of [
+    { window_match: " " },
+    { program_match: "" },
+    { ten_to_fifteen: "custom" as const },
+  ]) {
+    const s = setup(() => withKeys(edit));
+    const run = s.onboarding.sendTest(
+      edit.ten_to_fifteen ? tensStep : undoStep,
+    );
+    assert.equal(s.g.count(), 0);
+    await run;
+    assert.deepEqual(s.calls.commands, []);
+    assert.notEqual(s.state.testStatus, "");
+    assert.equal(s.onboarding.testing, false);
+  }
+  const unset = setup(() => withKeys({ undo: "" }));
+  const run = unset.onboarding.sendTest(undoStep);
+  assert.equal(unset.g.count(), 0);
+  await run;
+  assert.deepEqual(unset.calls.commands, []);
+  assert.match(unset.state.testStatus, /No key is set/);
+});
+
+test("R1.7: the warning tone clears on a new check, cancel, use program, a mark, and a profile switch", async () => {
+  const clears: Array<[string, (s: ReturnType<typeof setup>) => void]> = [
+    ["new check", (s) => void s.onboarding.detect()],
+    ["cancel", (s) => s.onboarding.cancelDetect()],
+    ["use program", (s) => s.onboarding.useProgram()],
+    ["mark", (s) => s.onboarding.targetMarked(MARKED)],
+    ["profile switch", (s) => s.onboarding.switchProfile()],
+  ];
+  for (const [name, clear] of clears) {
+    const s = setup();
+    await warnedDetect(s);
+    clear(s);
+    assert.equal(s.state.tone, "", name);
+  }
+  const failed = setup();
+  await warnedDetect(failed);
+  failed.onboarding.targetMarked("Could not save the check. Try again.");
+  assert.equal(failed.state.tone, "warn");
+});
+
+test("use program fills in the detected program name", async () => {
+  const s = setup();
+  await warnedDetect(s);
+  s.onboarding.useProgram();
+  assert.equal(s.state.programMatch, "Other.exe");
+  assert.equal(s.state.useProgramShown, false);
+});
+
+test("R2.2: cancel while the window check waits for a reply says Cancelled and drops the reply", async () => {
+  const s = setup();
+  const run = s.onboarding.detect();
+  await finishCountdown(s.g);
+  const call = await s.calls.next();
+  assert.match(s.state.detectStatus, /Checking in 1/);
+  assert.equal(s.state.cancelShown, true);
+  s.onboarding.cancelDetect();
+  assert.equal(s.state.detectStatus, "Cancelled.");
+  assert.equal(s.state.cancelShown, false);
+  call.answer(wrongProgram);
+  await run;
+  assert.equal(s.state.detectStatus, "Cancelled.");
+  assert.equal(s.state.tone, "");
+  assert.equal(s.state.useProgramShown, false);
+  assert.equal(s.onboarding.detected, null);
+});
+
+test("R2.3: a custom 10 to 15 list previews as custom, not as not set", () => {
+  assert.equal(
+    testerPreview(tensStep.id, withKeys({ ten_to_fifteen: "custom" })),
+    "custom (not testable here)",
+  );
+  assert.equal(testerPreview(tensStep.id, "bad keys"), "fix the keys above");
+  assert.equal(
+    testerPreview("undo", withKeys({})),
+    (buildKeyTestPlan("undo", withKeys({})) as { preview: string }).preview,
+  );
+  assert.equal(testerPreview("undo", withKeys({ undo: "" })), "not set");
 });

@@ -29,19 +29,14 @@ import {
 } from "./save-form.ts";
 import {
   KEY_TEST_STEPS,
-  buildKeyTestPlan,
-  countdown,
-  describeForeground,
-  detectForeground,
-  keyTestRefusal,
+  MARKED,
+  createOnboarding,
   keyTestSignature,
-  runKeyTest,
+  testerPreview,
   testerProfile,
   targetSignature,
   withVerifiedFlag,
-  type ForegroundReport,
   type KeyTestStep,
-  type KeyTestStepId,
 } from "./onboarding.ts";
 import {
   SETTINGS_BUSY,
@@ -79,13 +74,6 @@ let view: View | null = null;
 let log: Heard[] = [];
 const chart = emptyChart();
 // why: Mark verified is allowed only for the exact keys and target a passing test just sent.
-const tested = new Map<KeyTestStepId, string>();
-let detected: { report: ForegroundReport; target: string } | null = null;
-let detectRun = 0;
-let detectCancelled = false;
-let testing = false;
-let testCancelled = false;
-let testRun = 0;
 
 const send = (message: Record<string, unknown>): void => {
   void tauri.event.emit("engine-in", message);
@@ -103,6 +91,36 @@ const form: SettingsForm = {
 
 const invoke = <T>(command: string, args?: Record<string, unknown>) =>
   tauri.core.invoke<T>(command, args);
+
+const onboarding = createOnboarding({
+  view: {
+    testStatus: (text) => {
+      el("testStatus").textContent = text;
+    },
+    detectStatus: (text) => {
+      el("detectStatus").textContent = text;
+    },
+    detectTone: (tone) => {
+      el("detectStatus").dataset.tone = tone;
+    },
+    showDetectCancel: (shown) => {
+      el("detectCancel").hidden = !shown;
+    },
+    showUseProgram: (shown) => {
+      el("useProgram").hidden = !shown;
+    },
+    setProgramMatch: (name) => {
+      keyInput("program_match").value = name;
+    },
+    render: () => renderTester(),
+  },
+  invoke,
+  profile: () => currentProfile(),
+  filters: () => ({
+    windowMatch: keyInput("window_match").value.trim(),
+    programMatch: parseProgramMatch(keyInput("program_match").value).join(","),
+  }),
+});
 
 const NAMES: Record<Provider, string> = {
   deepgram: "Deepgram",
@@ -371,16 +389,7 @@ for (const button of document.querySelectorAll<HTMLElement>("[data-mode]"))
 el<HTMLSelectElement>("profile").addEventListener("change", (event) => {
   const name = (event.target as HTMLSelectElement).value;
   send({ type: "profile", name });
-  // why: a countdown or reply started for the old profile must not type, mark, or show anything for the new one.
-  testCancelled = true;
-  testRun += 1;
-  detectCancelled = true;
-  detectRun += 1;
-  el("detectCancel").hidden = true;
-  el("detectStatus").textContent = "";
-  el("detectStatus").dataset.tone = "";
-  tested.clear();
-  detected = null;
+  onboarding.switchProfile();
   fillKeys(profilesSafe(settings.profileEdits).get(name));
 });
 el("save").addEventListener("click", () => {
@@ -476,11 +485,7 @@ function testerRow(step: KeyTestStep, profile: Profile | string): HTMLElement {
   const what = document.createElement("span");
   what.className = "what";
   const preview = document.createElement("code");
-  if (typeof profile === "string") preview.textContent = "fix the keys above";
-  else {
-    const plan = buildKeyTestPlan(step.id, profile);
-    preview.textContent = plan.ok ? plan.preview : "not set";
-  }
+  preview.textContent = testerPreview(step.id, profile);
   what.append(`${step.label}: `, preview);
   const badge = document.createElement("span");
   badge.className = "badge";
@@ -488,8 +493,11 @@ function testerRow(step: KeyTestStep, profile: Profile | string): HTMLElement {
     typeof profile !== "string" && isKeyVerified(profile, step.field);
   badge.textContent = verified ? "verified" : "unverified";
   badge.dataset.tone = verified ? "ok" : "warn";
-  const sendButton = makeButton("send test (3s)", () => void sendTest(step));
-  sendButton.disabled = testing;
+  const sendButton = makeButton(
+    "send test (3s)",
+    () => void onboarding.sendTest(step),
+  );
+  sendButton.disabled = onboarding.testing;
   const mark = makeButton("mark verified", () => void markStep(step, true));
   const unmark = makeButton("unmark", () => void markStep(step, false));
   mark.dataset.write = "";
@@ -507,12 +515,10 @@ function renderTester(): void {
   el("tester").replaceChildren(
     ...KEY_TEST_STEPS.map((step) => testerRow(step, profile)),
   );
-  const cancel = makeButton("cancel", () => {
-    testCancelled = true;
-  });
-  cancel.hidden = !testing;
+  const cancel = makeButton("cancel", () => onboarding.cancelTest());
+  cancel.hidden = !onboarding.testing;
   el("tester").append(cancel);
-  const target = detected;
+  const target = onboarding.detected;
   el("markTarget").hidden = !(
     target &&
     typeof profile !== "string" &&
@@ -522,49 +528,6 @@ function renderTester(): void {
     target.target === targetSignature(profile)
   );
 }
-
-async function sendTest(step: KeyTestStep): Promise<void> {
-  if (testing) return;
-  const profile = currentProfile();
-  const status = el("testStatus");
-  if (typeof profile === "string") {
-    status.textContent = profile;
-    return;
-  }
-  const refusal = keyTestRefusal(step.id, profile);
-  if (refusal) {
-    status.textContent = refusal;
-    return;
-  }
-  const run = testRun;
-  testing = true;
-  testCancelled = false;
-  renderTester();
-  try {
-    const go = await countdown(
-      3,
-      (left) => {
-        status.textContent = `Click the ${profile.label} window. Sending ${step.label} in ${left}…`;
-      },
-      () => testCancelled,
-    );
-    if (!go) {
-      status.textContent = "Cancelled. Nothing was typed.";
-      return;
-    }
-    const signature = keyTestSignature(step.id, profile);
-    const result = await runKeyTest(step.id, profile, invoke);
-    if (run !== testRun) return;
-    if (result.ok && signature) tested.set(step.id, signature);
-    else tested.delete(step.id);
-    status.textContent = result.note;
-  } finally {
-    testing = false;
-    renderTester();
-  }
-}
-
-const MARKED = "Marked verified.";
 
 // why: a check, like Save, writes from the file as it is now and keeps hidden fields; the pill hears of it at once.
 async function saveCheck(
@@ -608,98 +571,26 @@ async function markStep(step: KeyTestStep, verified: boolean): Promise<void> {
     saveCheck(
       [step.field],
       verified,
-      (profile) => tested.get(step.id) === keyTestSignature(step.id, profile),
+      (profile) =>
+        onboarding.testedSignature(step.id) ===
+        keyTestSignature(step.id, profile),
     ),
   );
   el("testStatus").textContent = el("saved").textContent;
   renderTester();
 }
 
-async function detect(): Promise<void> {
-  detectRun += 1;
-  const run = detectRun;
-  detectCancelled = false;
-  const status = el("detectStatus");
-  status.dataset.tone = "";
-  el("detectCancel").hidden = false;
-  el("useProgram").hidden = true;
-  detected = null;
-  renderTester();
-  const stale = (): boolean => detectCancelled || run !== detectRun;
-  try {
-    const go = await countdown(
-      3,
-      (left) => {
-        status.textContent = `Click the dental software window. Checking in ${left}…`;
-      },
-      stale,
-    );
-    if (!go) {
-      if (run === detectRun) status.textContent = "Cancelled.";
-      return;
-    }
-    const profile = currentProfile();
-    const windowMatch = keyInput("window_match").value.trim();
-    const programMatch = parseProgramMatch(
-      keyInput("program_match").value,
-    ).join(",");
-    let report: ForegroundReport;
-    try {
-      report = await detectForeground(windowMatch, programMatch, invoke);
-    } catch {
-      if (!stale())
-        status.textContent = "Could not check the window. Try again.";
-      return;
-    }
-    // why: only the newest press may show its answer; an older or cancelled reply arriving late is dropped.
-    if (stale()) return;
-    const label =
-      typeof profile === "string" ? "dental software" : profile.label;
-    status.textContent = describeForeground(report, label);
-    const good =
-      report.titleMatches &&
-      report.programMatches &&
-      report.uipiStatus !== "blocked";
-    status.dataset.tone = good ? "" : "warn";
-    detected = {
-      report,
-      target: typeof profile === "string" ? "" : targetSignature(profile),
-    };
-    el("useProgram").hidden = !report.programName || report.programMatches;
-  } finally {
-    if (run === detectRun) el("detectCancel").hidden = true;
-    renderTester();
-  }
-}
-
-el("detect").addEventListener("click", () => void detect());
-el("detectCancel").addEventListener("click", () => {
-  detectCancelled = true;
-  el("detectStatus").dataset.tone = "";
-});
-el("useProgram").addEventListener("click", () => {
-  const name = detected?.report.programName;
-  if (!name) return;
-  keyInput("program_match").value = name;
-  el("useProgram").hidden = true;
-  el("detectStatus").dataset.tone = "";
-  el("detectStatus").textContent =
-    `Program set to ${name}. Detect again, then press Save or mark it verified.`;
-  renderTester();
-});
+el("detect").addEventListener("click", () => void onboarding.detect());
+el("detectCancel").addEventListener("click", () => onboarding.cancelDetect());
+el("useProgram").addEventListener("click", () => onboarding.useProgram());
 el("markTarget").addEventListener("click", () => {
   void oneWrite(() =>
     saveCheck(
       ["window_match", "program_match"],
       true,
-      (profile) => detected?.target === targetSignature(profile),
+      (profile) => onboarding.detected?.target === targetSignature(profile),
     ),
-  ).then(() => {
-    const note = el("saved").textContent;
-    el("detectStatus").textContent = note;
-    if (note === MARKED) el("detectStatus").dataset.tone = "";
-    renderTester();
-  });
+  ).then(() => onboarding.targetMarked(el("saved").textContent ?? ""));
 });
 el("keys").addEventListener("input", () => renderTester());
 el("keys").addEventListener("change", () => renderTester());

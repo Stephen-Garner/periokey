@@ -397,3 +397,205 @@ export async function countdown(
   }
   return !cancelled();
 }
+
+// why: a custom 10 to 15 list is set on purpose, so "not set" would mislead; it just cannot be tested here.
+export function testerPreview(
+  stepId: KeyTestStepId,
+  profile: Profile | string,
+): string {
+  if (typeof profile === "string") return "fix the keys above";
+  const step = keyTestStep(stepId);
+  if (step.field === "ten_to_fifteen" && profile.ten_to_fifteen === "custom")
+    return "custom (not testable here)";
+  const plan = buildKeyTestPlan(stepId, profile);
+  return plan.ok ? plan.preview : "not set";
+}
+
+export const MARKED = "Marked verified.";
+
+export type DetectedTarget = { report: ForegroundReport; target: string };
+
+export type OnboardingView = {
+  testStatus(text: string): void;
+  detectStatus(text: string): void;
+  detectTone(tone: "" | "warn"): void;
+  showDetectCancel(shown: boolean): void;
+  showUseProgram(shown: boolean): void;
+  setProgramMatch(name: string): void;
+  render(): void;
+};
+
+export type OnboardingDeps = {
+  view: OnboardingView;
+  invoke: Invoke;
+  profile: () => Profile | string;
+  filters: () => { windowMatch: string; programMatch: string };
+  wait?: Wait;
+};
+
+export type Onboarding = ReturnType<typeof createOnboarding>;
+
+// why: the tester and window check hold timers and replies that can outlive a profile switch or Cancel; this keeps that state in one testable place.
+export function createOnboarding(deps: OnboardingDeps) {
+  const { view, invoke } = deps;
+  const wait = deps.wait ?? realWait;
+  const tested = new Map<KeyTestStepId, string>();
+  let detected: DetectedTarget | null = null;
+  let testing = false;
+  let testCancelled = false;
+  let testRun = 0;
+  let detectRun = 0;
+  let detectCancelled = false;
+
+  async function sendTest(step: KeyTestStep): Promise<void> {
+    if (testing) return;
+    const profile = deps.profile();
+    if (typeof profile === "string") {
+      view.testStatus(profile);
+      return;
+    }
+    const refusal = keyTestRefusal(step.id, profile);
+    if (refusal) {
+      view.testStatus(refusal);
+      return;
+    }
+    const run = testRun;
+    testing = true;
+    testCancelled = false;
+    view.render();
+    try {
+      const go = await countdown(
+        3,
+        (left) => {
+          view.testStatus(
+            `Click the ${profile.label} window. Sending ${step.label} in ${left}…`,
+          );
+        },
+        () => testCancelled || run !== testRun,
+        wait,
+      );
+      if (run !== testRun) return;
+      if (!go) {
+        view.testStatus("Cancelled. Nothing was typed.");
+        return;
+      }
+      const signature = keyTestSignature(step.id, profile);
+      const result = await runKeyTest(step.id, profile, invoke);
+      if (run !== testRun) return;
+      if (result.ok && signature) tested.set(step.id, signature);
+      else tested.delete(step.id);
+      view.testStatus(result.note);
+    } finally {
+      testing = false;
+      view.render();
+    }
+  }
+
+  async function detect(): Promise<void> {
+    detectRun += 1;
+    const run = detectRun;
+    detectCancelled = false;
+    view.detectTone("");
+    view.showDetectCancel(true);
+    view.showUseProgram(false);
+    detected = null;
+    view.render();
+    const stale = (): boolean => detectCancelled || run !== detectRun;
+    try {
+      const go = await countdown(
+        3,
+        (left) => {
+          view.detectStatus(
+            `Click the dental software window. Checking in ${left}…`,
+          );
+        },
+        stale,
+        wait,
+      );
+      if (!go) {
+        if (run === detectRun) view.detectStatus("Cancelled.");
+        return;
+      }
+      const profile = deps.profile();
+      const { windowMatch, programMatch } = deps.filters();
+      let report: ForegroundReport;
+      try {
+        report = await detectForeground(windowMatch, programMatch, invoke);
+      } catch {
+        if (!stale())
+          view.detectStatus("Could not check the window. Try again.");
+        return;
+      }
+      // why: only the newest press may show its answer; an older or cancelled reply arriving late is dropped.
+      if (stale()) return;
+      const label =
+        typeof profile === "string" ? "dental software" : profile.label;
+      view.detectStatus(describeForeground(report, label));
+      const good =
+        report.titleMatches &&
+        report.programMatches &&
+        report.uipiStatus !== "blocked";
+      view.detectTone(good ? "" : "warn");
+      detected = {
+        report,
+        target: typeof profile === "string" ? "" : targetSignature(profile),
+      };
+      view.showUseProgram(!!report.programName && !report.programMatches);
+    } finally {
+      if (run === detectRun) view.showDetectCancel(false);
+      view.render();
+    }
+  }
+
+  return {
+    get testing(): boolean {
+      return testing;
+    },
+    get detected(): DetectedTarget | null {
+      return detected;
+    },
+    testedSignature: (stepId: KeyTestStepId): string | undefined =>
+      tested.get(stepId),
+    sendTest,
+    cancelTest(): void {
+      testCancelled = true;
+    },
+    detect,
+    cancelDetect(): void {
+      detectCancelled = true;
+      view.detectTone("");
+      view.detectStatus("Cancelled.");
+      view.showDetectCancel(false);
+    },
+    useProgram(): void {
+      const name = detected?.report.programName;
+      if (!name) return;
+      view.setProgramMatch(name);
+      view.showUseProgram(false);
+      view.detectTone("");
+      view.detectStatus(
+        `Program set to ${name}. Detect again, then press Save or mark it verified.`,
+      );
+      view.render();
+    },
+    targetMarked(note: string): void {
+      view.detectStatus(note);
+      if (note === MARKED) view.detectTone("");
+      view.render();
+    },
+    // why: a countdown or reply started for the old profile must not type, mark, or show anything for the new one.
+    switchProfile(): void {
+      testCancelled = true;
+      testRun += 1;
+      detectCancelled = true;
+      detectRun += 1;
+      view.showDetectCancel(false);
+      view.showUseProgram(false);
+      view.detectStatus("");
+      view.detectTone("");
+      view.testStatus("");
+      tested.clear();
+      detected = null;
+    },
+  };
+}
