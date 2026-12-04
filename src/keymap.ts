@@ -168,6 +168,8 @@ function tenToFifteenKeyProblems(p: Record<string, unknown>): string[] {
 function programMatchProblems(value: unknown): string[] {
   if (value === undefined) return [];
   if (typeof value !== "string") return ["program_match must be text"];
+  if (hasControlChar(value))
+    return ["program_match entries must be file names, not paths"];
   if (value.trim().length === 0) return [];
   const entries = parseProgramMatch(value);
   if (entries.length === 0)

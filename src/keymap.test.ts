@@ -417,6 +417,28 @@ test("program_match lists one or more program file names, split on commas", () =
     );
 });
 
+test("program_match refuses control characters anywhere, even at entry edges", () => {
+  const base = profile("generic");
+  for (const bad of [
+    "chart.exe\n,other.exe",
+    "\tchart.exe",
+    "Eaglesoft.exe\n",
+    "chrome.exe,\n,msedge.exe",
+    "\n",
+    "chrome.exe,\u007f",
+  ])
+    assert.throws(
+      () => validateProfile({ ...base, program_match: bad }),
+      /file names, not paths/,
+      JSON.stringify(bad),
+    );
+  for (const ok of ["chrome.exe , msedge.exe", "  Eaglesoft.exe  "])
+    assert.doesNotThrow(
+      () => validateProfile({ ...base, program_match: ok }),
+      ok,
+    );
+});
+
 test("shipped profiles mark Eaglesoft keys unverified except window_match", () => {
   const eaglesoft = profile("eaglesoft");
   for (const field of VERIFIABLE_KEYS)
