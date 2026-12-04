@@ -14,3 +14,14 @@ Handoff:
 - Files: `src/keymap.ts` (name and label rules), `src/load-profiles.ts` (sort), `src/desktop/host.ts` (11 base profiles, `BASE_PROFILE_NAMES`), `src/keymap.test.ts` and `src/desktop/host.test.ts` (tests), `profiles/*.json` (9 new), `docs/weakenings/build-007-pms-profiles.md`.
 - Left for the head agent: `README.md` must list the 9 new profiles as unverified (CORE-3, CL-1). Slice close: add the 9 `profiles/*.json` files to the plan's `code:` list.
 - Left for Task 2: reuse `isProfileName` and `BASE_PROFILE_NAMES`. Note: `validateProfile` errors still start with `bad profile ${String(p.name)}`, which quotes the raw name; Task 2's import path must not pass those messages through unchanged (INV-3, INV-5).
+
+## 2026-12-04 builder: Task 1 pre-review fixes (head note head-t1-precheck.md)
+
+- Done: `src/load-profiles.ts` takes an optional `listDir` (default `readdirSync`). The test "profiles load in file-name order, so the list is the same on every computer" now feeds `["tab32.json", "curve_hero.json", "eaglesoft.json"]` and expects `curve_hero`, `eaglesoft`, `tab32`. Proof (CORE-9): with `.toSorted()` removed the test failed (29 pass, 1 fail); put back, 30 pass, 0 fail.
+- Done: `docs/weakenings/build-007-pms-profiles.md` replaced by `docs/weakenings/build-007-pms-profiles-2.md`, with one reason line each for `src/desktop/host.test.ts` and `src/keymap.test.ts`. `node scripts/test-changes.mjs` shows a reason for both.
+- Run: no product behavior changed (only a test seam), so no practice-page run this time; the earlier run above still holds.
+- Checks: `node --test src/keymap.test.ts src/desktop/host.test.ts` 59 pass, 0 fail; `pnpm test` (through the test slot) 314 pass, 0 fail; `pnpm run build:desktop` done; `node scripts/merge-pr.mjs --check --fast` "All 12 checks passed".
+
+Handoff:
+- Files: `src/load-profiles.ts` (optional `listDir`), `src/keymap.test.ts` (load-order test), `docs/weakenings/build-007-pms-profiles-2.md` (reasons), plan Decision log.
+- Left: unchanged from the note above (README for the head agent, Task 2 items).

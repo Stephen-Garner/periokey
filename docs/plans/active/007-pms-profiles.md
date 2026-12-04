@@ -76,6 +76,7 @@ Ship unverified starting profiles for 9 dental PMS apps alongside Eaglesoft and 
 - Task 1 builder: reserved profile names are matched exactly (`constructor`, `prototype`, `toString`, `valueOf`, `__proto__`); only `constructor` and `prototype` can pass the lowercase pattern, the rest are listed so the rule still holds if the pattern ever widens. The check lives in exported `isProfileName` so Task 2's `slugifyProfileName` can reuse it.
 - Task 1 builder: `BASE_PROFILES` order is `eaglesoft`, the 9 new programs in plan order, then `generic`; `BASE_PROFILE_NAMES` is built from that list so it never drifts from it.
 - Task 1 builder: a label is only checked for non-empty trimmed text; the stored label is not trimmed, so existing saved labels keep their exact text.
+- Task 1 pre-review fix: `loadProfiles(dir, listDir = readdirSync)` takes an optional file lister, so a test can hand it an unsorted list; product callers are unchanged.
 
 ## Review
 
