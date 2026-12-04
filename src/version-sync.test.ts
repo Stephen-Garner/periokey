@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   copyFileSync,
+  symlinkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -404,4 +405,123 @@ test("missing publisher and other required metadata are rejected", (t) => {
     },
     /createUpdaterArtifacts is not true/,
   );
+});
+
+function pubkeyWithKeyLine(keyLine: string): string {
+  return Buffer.from(
+    `untrusted comment: minisign public key: 94D30E9D93CA8634\n${keyLine}\n`,
+  ).toString("base64");
+}
+
+test("a pubkey with a damaged key line is rejected", (t) => {
+  const realLine = Buffer.from(
+    readConf(repoRoot).plugins.updater.pubkey,
+    "base64",
+  )
+    .toString("utf8")
+    .split("\n")[1];
+  assert.ok(realLine !== undefined);
+  const realKey = Buffer.from(realLine, "base64");
+  const damaged = [
+    "invalid",
+    "RWQ0hsqTnQ7TlGjVXJDIbZNx5bLsmrAAMIE+YVDPVeVNnvF8pPmqZ1Ou!",
+    realKey.subarray(0, 41).toString("base64"),
+    Buffer.concat([Buffer.from("XX"), realKey.subarray(2)]).toString("base64"),
+  ];
+  for (const line of damaged) {
+    expectInstallerError(
+      t,
+      (conf) => {
+        conf.plugins.updater.pubkey = pubkeyWithKeyLine(line);
+      },
+      /not a minisign public key/,
+    );
+  }
+  const otherId = Buffer.from(realKey);
+  otherId[2] = (otherId[2] ?? 0) ^ 1;
+  expectInstallerError(
+    t,
+    (conf) => {
+      conf.plugins.updater.pubkey = pubkeyWithKeyLine(
+        otherId.toString("base64"),
+      );
+    },
+    /key ID does not match/,
+  );
+});
+
+test("a Cargo.toml [package] version in single quotes is read like double quotes", (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(
+    join(dir, "src-tauri", "Cargo.toml"),
+    CARGO_TOML.replace('version = "1.2.3"', "version = '1.2.3' # literal"),
+  );
+  assert.deepEqual(checkVersionSync(dir), []);
+  writeFileSync(
+    join(dir, "src-tauri", "Cargo.toml"),
+    CARGO_TOML.replace('version = "1.2.3"', "version = '1.2.4'"),
+  );
+  assert.match(
+    checkVersionSync(dir)[0] ?? "",
+    /Cargo\.toml \[package\] version 1\.2\.4 does not match/,
+  );
+});
+
+test("a SemVer version ending in .json is a version, not a file path", (t) => {
+  const dir = makeRepo(t);
+  const version = "1.2.3-rc.json";
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({ name: "periokey", version }),
+  );
+  writeFileSync(
+    join(dir, "src-tauri", "Cargo.toml"),
+    CARGO_TOML.replace("1.2.3", version),
+  );
+  writeFileSync(
+    join(dir, "src-tauri", "Cargo.lock"),
+    CARGO_LOCK.replace('version = "1.2.3"', `version = "${version}"`),
+  );
+  editConf(dir, (conf) => {
+    conf.version = version;
+  });
+  assert.deepEqual(checkVersionSync(dir), []);
+});
+
+test("absolute paths in tauri.conf.json are rejected even inside the project", (t) => {
+  const dir = makeRepo(t);
+  editConf(dir, (conf) => {
+    conf.version = join(dir, "package.json");
+  });
+  assert.match(checkVersionSync(dir)[0] ?? "", /is absolute/);
+  const icon = readConf(dir).bundle.icon[0] ?? "";
+  expectInstallerError(
+    t,
+    (conf) => {
+      conf.bundle.windows.nsis.installerIcon = join(dir, "src-tauri", icon);
+    },
+    /installerIcon .* is absolute/,
+  );
+});
+
+test("an in-tree file whose name starts with .. is not treated as outside", (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, "src-tauri", "..installer.ico"), "icon");
+  editConf(dir, (conf) => {
+    conf.bundle.windows.nsis.installerIcon = "..installer.ico";
+  });
+  assert.deepEqual(checkInstallerMetadata(dir), []);
+});
+
+test("the CLI runs when started through a symlinked folder", (t) => {
+  const dir = makeRepo(t);
+  const link = join(dir, "linked-src");
+  symlinkSync(join(repoRoot, "src"), link, "dir");
+  const result = spawnSync(
+    process.execPath,
+    [join(link, "version-sync.ts"), "--tag", "v9.9.9"],
+    { cwd: dir, encoding: "utf8" },
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /tag v9\.9\.9 does not match/);
 });

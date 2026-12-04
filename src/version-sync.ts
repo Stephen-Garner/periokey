@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export interface VersionSyncOptions {
@@ -26,7 +26,12 @@ function readJson(path: string): Json {
 
 function isInside(base: string, target: string): boolean {
   const rel = relative(base, target);
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  return (
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith(`..${sep}`) &&
+    !isAbsolute(rel)
+  );
 }
 
 function isFile(path: string): boolean {
@@ -48,8 +53,10 @@ export function cargoPackageVersion(toml: string): string | undefined {
       continue;
     }
     if (section !== "package") continue;
-    const match = /^version\s*=\s*"([^"]*)"\s*(?:#.*)?$/.exec(line);
-    if (match?.[1] !== undefined) return match[1];
+    const match = /^version\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$/.exec(
+      line,
+    );
+    if (match !== null) return match[1] ?? match[2];
   }
   return undefined;
 }
@@ -74,7 +81,14 @@ function tauriVersion(
   if (typeof value !== "string" || value === "") {
     return { error: "src-tauri/tauri.conf.json has no version" };
   }
-  if (!value.endsWith(".json")) return { version: value };
+  if (isStrictSemver(value) || !value.endsWith(".json")) {
+    return { version: value };
+  }
+  if (isAbsolute(value)) {
+    return {
+      error: `src-tauri/tauri.conf.json version path ${value} is absolute, use a relative path`,
+    };
+  }
   const target = resolve(tauriDir, value);
   if (!isInside(rootDir, target)) {
     return {
@@ -154,14 +168,44 @@ function nonEmpty(value: unknown): boolean {
   return typeof value === "string" && value.trim() !== "";
 }
 
+function decodeStrictBase64(text: string): Buffer | undefined {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(text) || text.length % 4 !== 0) {
+    return undefined;
+  }
+  const bytes = Buffer.from(text, "base64");
+  return bytes.toString("base64") === text ? bytes : undefined;
+}
+
+// why: minisign key = "Ed" + 8-byte key ID + 32-byte Ed25519 key; the header shows the ID little-endian.
 function checkPubkey(pubkey: unknown): string | undefined {
   if (typeof pubkey !== "string" || pubkey === "") {
     return "plugins.updater.pubkey is missing";
   }
-  const text = Buffer.from(pubkey, "base64").toString("utf8");
-  const lines = text.split("\n").filter((line) => line.trim() !== "");
-  if (!text.startsWith(PUBKEY_HEADER) || lines.length < 2) {
-    return "plugins.updater.pubkey is not a minisign public key";
+  const bad = "plugins.updater.pubkey is not a minisign public key";
+  const outer = decodeStrictBase64(pubkey);
+  if (outer === undefined) return bad;
+  const text = outer.toString("utf8");
+  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+  const header = lines[0];
+  const keyLine = lines[1]?.trim();
+  if (
+    header === undefined ||
+    keyLine === undefined ||
+    lines.length !== 2 ||
+    !header.startsWith(PUBKEY_HEADER)
+  ) {
+    return bad;
+  }
+  const key = decodeStrictBase64(keyLine);
+  if (key?.length !== 42 || key.subarray(0, 2).toString("latin1") !== "Ed") {
+    return bad;
+  }
+  const headerId = /([0-9A-Fa-f]{16})\s*$/.exec(header)?.[1];
+  if (headerId !== undefined) {
+    const keyId = key.readBigUInt64LE(2).toString(16).padStart(16, "0");
+    if (keyId.toUpperCase() !== headerId.toUpperCase()) {
+      return "plugins.updater.pubkey header key ID does not match the key";
+    }
   }
   return undefined;
 }
@@ -191,6 +235,9 @@ function checkEndpoint(endpoint: unknown): string | undefined {
 
 function checkIcon(tauriDir: string, label: string, icon: unknown): string[] {
   if (typeof icon !== "string" || icon === "") return [`${label} is missing`];
+  if (isAbsolute(icon)) {
+    return [`${label} ${icon} is absolute, use a path relative to src-tauri`];
+  }
   const target = resolve(tauriDir, icon);
   if (!isInside(tauriDir, target)) {
     return [`${label} ${icon} points outside src-tauri`];
@@ -328,6 +375,21 @@ export function main(args: string[], rootDir: string): number {
   return 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+function realPath(path: string): string {
+  try {
+    return realpathSync(resolve(path));
+  } catch {
+    return resolve(path);
+  }
+}
+
+function isMainModule(argv1: string | undefined, moduleUrl: string): boolean {
+  return (
+    argv1 !== undefined &&
+    realPath(argv1) === realPath(fileURLToPath(moduleUrl))
+  );
+}
+
+if (isMainModule(process.argv[1], import.meta.url)) {
   process.exitCode = main(process.argv.slice(2), process.cwd());
 }
