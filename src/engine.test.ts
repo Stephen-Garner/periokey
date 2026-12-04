@@ -1134,24 +1134,22 @@ test("live: reconfigure from F9 to an unsupported F25 watches F25 and shows no g
     watched.push(key);
     return /^F([1-9]|1[0-9]|2[0-4])$/.test(key);
   };
-  const states: boolean[] = [];
+  const sent: EngineMessage[] = [];
   const engine = createEngine({
     config: readConfig(LIVE),
     profiles,
-    emit: (message) => {
-      if (message.type === "state") states.push(message.globalHotkey);
-    },
+    emit: (message) => sent.push(message),
     makeInjector: () => injector,
   });
   try {
     engine.broadcastState();
-    assert.equal(states.at(-1), true);
+    assert.equal(lastState(sent)?.globalHotkey, true);
     engine.reconfigure(
       readConfig({ ...LIVE, PERIOKEY_HOTKEY: "F25" }),
       profiles,
     );
     assert.deepEqual(watched, ["F9", "F25"]);
-    assert.equal(states.at(-1), false);
+    assert.equal(lastState(sent)?.globalHotkey, false);
   } finally {
     engine.close();
   }
