@@ -1,17 +1,18 @@
 ---
 id: 6
-status: in_progress
+status: done
 depends_on: [5]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
-tests: [src/config.test.ts, src/engine.test.ts, src/desktop/host.test.ts, src/desktop/save-form.test.ts]
-code: [src/config.ts, src/engine.ts, src-tauri/src/keys.rs, src-tauri/src/lib.rs, src/desktop/host.ts, src/desktop/save-form.ts, src/desktop/pill.ts, src/desktop/settings.ts, desktop/settings.html, desktop/style.css, .env.example]
+tests: [src/config.test.ts, src/engine.test.ts, src/desktop/host.test.ts, src/desktop/save-form.test.ts, src/desktop/onboarding.test.ts]
+code: [src/config.ts, src/engine.ts, src-tauri/src/keys.rs, src-tauri/src/lib.rs, src/desktop/host.ts, src/desktop/save-form.ts, src/desktop/onboarding.ts, src/desktop/pill.ts, src/desktop/settings.ts, desktop/settings.html, desktop/style.css, .env.example]
 log: docs/plans/logs/006-onboarding-wizard.md
 invariants: [INV-3, INV-4, INV-6, INV-7]
 risk: high
 undo: revert the Task 1 and Task 2 merge commits
 owns: [src/config.ts, src/config.test.ts, src/engine.ts, src/engine.test.ts, src-tauri/src/keys.rs, src-tauri/src/lib.rs, src/desktop/, desktop/settings.html, desktop/style.css, .env.example]
 proof: node --test src/config.test.ts src/engine.test.ts src/desktop/host.test.ts src/desktop/save-form.test.ts src/desktop/onboarding.test.ts, pnpm test, pnpm run build:desktop, cargo test in src-tauri/, Windows CI, and node scripts/merge-pr.mjs --check
+matched_plan: no, moved updateBaaAckEnv to src/config.ts to avoid a circular import, extracted DOM-free createOnboarding controller, and cleared saved action checks on target change
 ---
 
 # 006: Eaglesoft and office onboarding wizard
@@ -22,10 +23,10 @@ Add a PHI-free foreground window/program and Windows admin-elevation (UIPI) dete
 
 ## Done when
 
-- [ ] `src-tauri/src/keys.rs` and `src-tauri/src/lib.rs` expose a PHI-free `detect_foreground(window_match, program_match)` command returning only `supported`, `hasWindow`, executable basename `programName` (never full path or raw title, `INV-3`), `titleMatches`, `programMatches`, `selfElevated`, `targetElevation`, and `uipiStatus` (`ok` | `blocked` | `unknown`), plus a settings-only `test_send_keys` command (1 to 8 keys, enforcing `target_matches` before every keystroke, `INV-4`), with cross-platform and Windows Rust unit tests.
-- [ ] `src/config.ts`, `src/engine.ts`, `src/desktop/pill.ts`, and `.env.example` enforce per-provider HIPAA BAA acknowledgement (`PERIOKEY_BAA_ACK`, `parseBaaAck`, `baaAcknowledgedFor`, `missingBaaNote`) so Live mode blocks Start before opening any speech connection when the active provider has no BAA acknowledged, while Practice mode works without a BAA (`INV-7`), proven by `src/config.test.ts` and `src/engine.test.ts`.
-- [ ] `src/desktop/onboarding.ts` and `src/desktop/onboarding.test.ts` implement and test PHI-free foreground parsing/UIPI messages, 60-second key tester plans (`digits`/after-each-depth, `ten_to_fifteen`, `bleeding`, `undo`, `skip`, `prev_tooth`) with target guards before `test_send_keys`, and local `verified` mark persistence compatible with `sameChecked` and `profilesWith`.
-- [ ] `src/desktop/save-form.ts`, `src/desktop/settings.ts`, `desktop/settings.html`, and `desktop/style.css` wire the per-provider HIPAA BAA checkbox, the foreground/UIPI detector UI, and the 60-second interactive key tester UI (3s countdown with cancel + local "Mark verified" / "Unmark" persisted via `settingsState.exclusive`), passing `pnpm test`, `pnpm run build:desktop`, `cargo test` in `src-tauri/`, and `node scripts/merge-pr.mjs --check`.
+- [x] `src-tauri/src/keys.rs` and `src-tauri/src/lib.rs` expose a PHI-free `detect_foreground(window_match, program_match)` command returning only `supported`, `hasWindow`, executable basename `programName` (never full path or raw title, `INV-3`), `titleMatches`, `programMatches`, `selfElevated`, `targetElevation`, and `uipiStatus` (`ok` | `blocked` | `unknown`), plus a settings-only `test_send_keys` command (1 to 8 keys, enforcing `target_matches` before every keystroke, `INV-4`), with cross-platform and Windows Rust unit tests.
+- [x] `src/config.ts`, `src/engine.ts`, `src/desktop/pill.ts`, and `.env.example` enforce per-provider HIPAA BAA acknowledgement (`PERIOKEY_BAA_ACK`, `parseBaaAck`, `baaAcknowledgedFor`, `missingBaaNote`) so Live mode blocks Start before opening any speech connection when the active provider has no BAA acknowledged, while Practice mode works without a BAA (`INV-7`), proven by `src/config.test.ts` and `src/engine.test.ts`.
+- [x] `src/desktop/onboarding.ts` and `src/desktop/onboarding.test.ts` implement and test PHI-free foreground parsing/UIPI messages, 60-second key tester plans (`digits`/after-each-depth, `ten_to_fifteen`, `bleeding`, `undo`, `skip`, `prev_tooth`) with target guards before `test_send_keys`, and local `verified` mark persistence compatible with `sameChecked` and `profilesWith`.
+- [x] `src/desktop/save-form.ts`, `src/desktop/settings.ts`, `desktop/settings.html`, and `desktop/style.css` wire the per-provider HIPAA BAA checkbox, the foreground/UIPI detector UI, and the 60-second interactive key tester UI (3s countdown with cancel + local "Mark verified" / "Unmark" persisted via `settingsState.exclusive`), passing `pnpm test`, `pnpm run build:desktop`, `cargo test` in `src-tauri/`, and `node scripts/merge-pr.mjs --check`.
 
 ## Not in this slice
 
@@ -77,4 +78,5 @@ Round 3 (2026-12-04): reviewed 665840e, approve, 0 findings (Astra receipt 006-1
 Task 2 (`006-2`, PR #70):
 Round 1 (2026-12-04): reviewed b0a88ff, changes needed, 4 important (Astra receipt 006-2-65723c8a.json) and 0 important, 3 nit (Neon High approve).
 Round 2 (2026-12-04): reviewed 8743bbc, changes needed, 1 important, 1 nit (Astra receipt 006-2-b1895ea8.json; R1.1-R1.4 and weakening accepted) and 0 important, 1 nit (Neon High approve).
-Round 3 (2026-12-04): reviewed f71e294, approve, 0 findings (Astra receipt 006-2-ad6b3bba.json + Neon High, LEVEL standard, 1 weakening allowed).
+Round 3 (2026-12-04): reviewed f71e294, approve, 0 findings (Astra receipt 006-2-ad6b3bba.json + Neon High, LEVEL standard, 1 weakening allowed). Merged PR #70 at deb80d9.
+Review: approved by codex/gpt-6.2-astra on 2026-12-04
