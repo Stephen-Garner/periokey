@@ -20,9 +20,8 @@
 //   5. prints a short report: tokens per day, per role, per slice, a start-up load check, and
 //      warnings for very long threads and for threads that were summarized.
 //   6. with --run docs/runs/<name>.json (scripts/run-file.mjs), adds one block for that run: tokens
-//      charged per branch against the run's limit, review rounds per slice (docs/receipts/), real and
-//      mistaken blocks (<git common dir>/kit-block-log.jsonl), parked slices, and a rough rework
-//      figure once 14 days have passed since the run ended. The method of each is above its function.
+//      charged per branch against the run's limit, review rounds per slice (docs/receipts/), parked
+//      slices, and a rough rework figure once 14 days have passed since the run ended. The method of each is above its function.
 //   It never prints transcript text.
 //
 // How to run (from the repo root):
@@ -40,7 +39,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { loadConfig, parsePlan } from './check-plans.mjs';
-import { BLOCK_LOG_FILE, isPaperwork, settings } from './merge-pr.mjs';
+import { isPaperwork, settings } from './merge-pr.mjs';
 import { RECEIPT_DIR } from './receipt.mjs';
 import { readRun } from './run-file.mjs';
 
@@ -1121,26 +1120,6 @@ export function reviewRounds(receipts, run, now = Date.now()) {
   return Object.entries(n).sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
 
-// The block log (<git common dir>/kit-block-log.jsonl), lines in the order written. Each refusal in
-// the window is settled by the next later line of the same pull request that is a "passed" line of
-// the same check, or a "merged" line. A merge settles what no "passed" line can: a "github" block,
-// and a check that a later docs-only try skipped. New fingerprints mean the code changed (a real
-// catch); the same ones mean the block was mistaken. Neither yet: open. No fingerprints: unknown.
-export function blockStats(lines, run, now = Date.now()) {
-  const win = windowOf(run, now);
-  const key = (l) => (Array.isArray(l.fingerprints) ? l.fingerprints.map((f) => f.fingerprint).sort().join(' ') : null);
-  const out = { catches: 0, mistaken: 0, open: 0, unknown: 0 };
-  lines.forEach((b, i) => {
-    if (b.outcome !== 'blocked' || !inWindow(b.at, win)) return;
-    const pass = lines.slice(i + 1).find((l) => l.pr === b.pr && (l.outcome === 'merged' || (l.outcome === 'passed' && l.check === b.check)));
-    if (!pass) out.open++;
-    else if (key(b) === null || key(pass) === null) out.unknown++;
-    else if (key(b) === key(pass)) out.mistaken++;
-    else out.catches++;
-  });
-  return out;
-}
-
 const runSliceIds = (run) => new Set(run.sliceBranches.map((b) => sliceId(b)).filter(Boolean));
 
 // Parked slices: plans ({ file, status }) marked parked whose number is one of the run's slices.
@@ -1215,8 +1194,6 @@ export function renderRun(r) {
   row('unassigned', g.unassigned);
   if (g.noTime?.sessions) row('no time, not charged', g.noTime);
   out.push(`Review rounds per task: ${r.rounds.length ? r.rounds.map(([t, n]) => `${t} ${n}`).join(', ') : 'none'}.`);
-  const b = r.blocks;
-  out.push(`Blocks: ${b.catches} real catches, ${b.mistaken} mistaken, ${b.open} not passed yet, ${b.unknown} without fingerprints.`);
   out.push(`Parked slices: ${r.parked}.`);
   const rw = r.rework;
   out.push(!rw
@@ -1252,7 +1229,7 @@ export function parseArgs(argv) {
   return o;
 }
 
-// Gathers one run's records from the repo at root. No receipts, block log, or plans counts as none.
+// Gathers one run's records from the repo at root. No receipts or plans counts as none.
 function runReport({ root, runFile, sessions }) {
   const git = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
   const cfg = loadConfig(root);
@@ -1266,8 +1243,6 @@ function runReport({ root, runFile, sessions }) {
     }
   };
   const receipts = files(join(root, RECEIPT_DIR), '.json').map((f) => json(readFileSync(f, 'utf8'))).filter(Boolean);
-  const logFile = join(resolve(root, git(['rev-parse', '--git-common-dir']).trim()), BLOCK_LOG_FILE);
-  const blocks = existsSync(logFile) ? readFileSync(logFile, 'utf8').split('\n').map(json).filter(Boolean) : [];
   const plans = files(join(root, cfg.plansDir, 'active'), '.md').map((f) => ({ file: basename(f), status: parsePlan(readFileSync(f, 'utf8')).header?.status }));
   let ref = `${cfg.remote}/${cfg.baseBranch}`;
   try {
@@ -1281,7 +1256,7 @@ function runReport({ root, runFile, sessions }) {
   } catch (e) {
     console.error(`Warning: rework not counted: git failed (${e.message.split('\n')[0]})`);
   }
-  return { run, groups: groupRun(run, sessions), rounds: reviewRounds(receipts, run), blocks: blockStats(blocks, run), parked: parkedCount(plans, run), rework };
+  return { run, groups: groupRun(run, sessions), rounds: reviewRounds(receipts, run), parked: parkedCount(plans, run), rework };
 }
 
 function projectKey(cwd) {

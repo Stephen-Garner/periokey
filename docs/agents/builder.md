@@ -18,7 +18,7 @@ Your tool loads `AGENTS.md` by itself.
 - Write tests that would fail if the behavior broke (which kind: `docs/agents/procedures/kinds-of-tests.md`). Pin dates and other outside inputs. Prove each review fix: commit it, remove it, watch a test fail, put it back (CORE-9). Answer every review finding with one line in `docs/findings/`.
 - Run every check in the foreground: nothing wakes you after a background job (CORE-11). Run single test files, never a full run. A device needs the slot first (CORE-12, `docs/agents/ram-rules.md`).
 - Commit and push to your branch, never to the base branch. Messages are `type: description`; a `fix` also needs `Fixes: <commit id>` or `Fixes: unknown`.
-- Run `node scripts/slice.mjs task start N` as you begin task N, `task done N` at the end.
+- Run `node scripts/slice.mjs task start N` as you begin task N. After its commit, before merge: `task done N --commit <id>` (proves saved work, not review).
 - **Do only the chunk in your message, all of it, in one run.**
 - Never switch a check off in product code: `node scripts/switch-offs.mjs` fails on it. Fix the code, or change the rule project-wide (a weakening). A lint problem prints a `fix:` line: do that.
 - A weakening needs one reason line: `node scripts/test-changes.mjs` prints those owed. Counts in `kit.ratchets.json` only go down: after removing uses, run `node scripts/ratchets.mjs update`.

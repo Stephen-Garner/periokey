@@ -3,21 +3,20 @@
 Rewritten by the head agent at the end of each thread. Keep it to 30 lines or fewer (the checker enforces this).
 
 ## Current state
-- 2026-11-24: Slice 000 is `in_progress`. The Tauri desktop app is on `build/000-tauri-desktop`, PR #1, head 32ba48b (worktree `~/dev/periokey-tauri`). 97 tests and fast checks pass; Windows code compiles but has never run on Windows.
-- Review round 2 (Astra, 2026-11-24): changes needed, 5 important, 2 nit. All 6 weakenings ruled allowed. Findings are in `docs/plans/logs/000-foundation.md`.
-- GitHub secret `TAURI_SIGNING_PRIVATE_KEY` is set. The key has no password, so no password secret is needed.
+- 2026-12-04: Starter kit 5.5.1 and `cross-spawn` 7.1.2 audit fix merged in PR #7.
+- Slice 000 (`000-foundation.md`) is `parked` per REV-6 after PR #1 (61 files, 12 commits) hit `maxTaskReviewRounds` (4/4) with Neon High approving 0/0 and Astra finding 2 small items (R4.1 empty vs missing settings file, R4.2 `reloadSeq` test). Remote branch `origin/build/000-tauri-desktop` is preserved on GitHub as reference.
+- Automated overnight loop is ON with a 25-minute T3 Code scheduled monitor (`docs/decisions/003-loop-monitoring.md`).
+- Full roadmap (Slices 001 to 011) is set: finalize Eaglesoft and Windows installability first (001 to 005), then multi-software PMS profiles, speech/mic hardening, macOS desktop, and full security sweep (006 to 009). Slices 010 and 011 are blocked on Stephen (on-site Eaglesoft check and HIPAA BAA).
 
 ## Open branches
-- `build/000-tauri-desktop` (PR #1): waiting on round 2 fixes.
-- `lead/000-thread` (PR #2): the old thread's record, merged once you are running.
+- `origin/build/000-tauri-desktop` (PR #1 closed): reference code for Slices 001 and 002.
+- `lead/000-loop-launch-thread` (PR #8): this thread's record, merged last.
 
 ## Next step
-1. Ask Stephen two product questions (Astra findings 4 and 5) with `scripts/ask.mjs`: may the desktop app keep API keys in its settings file (AGENTS.md says `.env` only), and may AI-chosen corrections type in Live mode (spec section 5)?
-2. Start a fresh builder on PR #1 for findings 1, 2, 3, 6, 7, then whatever Stephen answers on 4 and 5. Then a new Astra review round, then merge PR #1.
-3. After PR #1 merges, commit `docs/drafts/release.yml` as `.github/workflows/release.yml` and apply `docs/drafts/readme-prev-tooth.patch` (head agent only paths), then delete `docs/drafts/`.
+- Plan and build Slice 001 (Core engine extraction, strict provider safety, shared chart/audio/focus modules, and README `prev_tooth` patch), porting cleanly from `origin/build/000-tauri-desktop` with small commits, Claude Opus 5.5 `fastMode: true` builder, and parallel blind reviews from Codex Astra + Gemini 4 Neon `thought_level: "high"`.
 
 ## Watch out for
-- `~/dev/periokey-tauri` holds an untracked copy of `release.yml`; it is saved in `docs/drafts/` too.
-- Builders may not edit `README.md` or `.github/`.
-- Raw `oxlint .` reports errors in kit scripts. Use the check commands in `scripts/kit.config.json`.
-- The kit bans code comments in `src/`, `public/`, and `profiles/` unless they start with `why:` on one line.
+- Finished Codex Astra sessions move to `~/.codex/archived_sessions/rollout-*.jsonl`; pass that path to `node scripts/receipt.mjs make` and run `pnpm exec prettier --write` on the receipt if needed.
+- Never run `receipt.mjs fingerprints` on two different refs in one reviewer session.
+- Keep Slices 001 through 009 focused (1 to 2 tasks, small diffs) so every PR approves in 1 to 2 rounds.
+- Slices 010 and 011 require Stephen on-site / HIPAA BAA; stop the loop cleanly once Slice 009 is `done`.

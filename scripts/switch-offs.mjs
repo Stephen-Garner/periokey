@@ -35,18 +35,15 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CONFIG_FILE, loadConfig, mergeConfig } from './check-plans.mjs';
-import { MANIFEST_FILE, isTestFile, showName } from './merge-pr.mjs';
-import { compiled, loadPresets } from './presets.mjs';
+import { MANIFEST_FILE, isTestFile, normalFolder, showName, underPath } from './merge-pr.mjs';
+import { compiled, loadPresets, rustCodeLines } from './presets.mjs';
 
 const USAGE = 'Usage: node scripts/switch-offs.mjs [--staged] [--json] [files...] | --count [--json]';
 export const FIX_LINE = 'Fix the code so it passes with every check on; if the rule itself is wrong, change that rule in the project\'s lint or type settings, in the open (there is no exceptions list).';
 
-// "./src", "src", and "src/" all mean the folder src/; "." and "./" mean the whole repo ("").
-export function normalFolder(p) {
-  const bare = p.replace(/^(\.\/)+/, '').replace(/^\.$/, '');
-  return !bare || bare.endsWith('/') ? bare : `${bare}/`;
-}
-const under = (file, dirs) => dirs.some((d) => file.startsWith(normalFolder(d)));
+export { normalFolder };
+// A folder ("src", "./src", "src/", ".") or one exact file ("build.rs"): the merge script's own rule.
+const under = underPath;
 const ending = (file) => {
   const name = file.slice(file.lastIndexOf('/') + 1);
   const dot = name.lastIndexOf('.');
@@ -84,12 +81,66 @@ export function isProductFile(file, config, byEnding, { includeUnclean = false }
 // In a notYetClean folder lint is not enforced yet, but formatting is: only "format" switch-offs count there.
 export const enforced = (found, config) => found.filter((f) => f.kind === 'format' || !under(f.file, config.notYetClean));
 
-// Every switch-off in one file's text: [{ line, what, kind }].
-export function findSwitchOffs(text, rules) {
+// The attributes (#[...] and #![...]) in Rust code lines that span more than one line:
+// [{ start, end, text }], start and end 1-based line numbers, text with its line breaks made spaces.
+// Brackets are matched in pairs; the lines come from rustCodeLines, so no string or comment is read.
+export function multiLineRustAttributes(code) {
+  const joined = code.join('\n');
   const found = [];
-  String(text).split('\n').forEach((line, i) => {
-    for (const r of rules) if (r.re.test(line)) found.push({ line: i + 1, what: r.what, kind: r.kind });
+  const re = /#!?\s*\[/g;
+  let m;
+  while ((m = re.exec(joined))) {
+    let depth = 0;
+    let k = m.index + m[0].length - 1;
+    for (; k < joined.length; k++) {
+      if (joined[k] === '[') depth++;
+      else if (joined[k] === ']' && --depth === 0) break;
+    }
+    if (k >= joined.length) continue; // never closed: not an attribute
+    const attr = joined.slice(m.index, k + 1);
+    if (!attr.includes('\n')) continue;
+    const start = joined.slice(0, m.index).split('\n').length;
+    found.push({ start, end: start + attr.split('\n').length - 1, startIdx: m.index, endIdx: k + 1, text: attr.replace(/\n/g, ' ') });
+    re.lastIndex = k + 1;
+  }
+  return found;
+}
+
+// Every switch-off in one file's text: [{ line, what, kind }]. In a Rust file (file ends in ".rs"),
+// the Rust preset's patterns read each line with its comments and strings cut out, so a doc comment
+// that shows #[allow(x)] does not count; other presets' patterns (a gitleaks:allow comment) read the
+// line as written. Each attribute spread over lines (#[cfg_attr(\n test,\n allow(x)\n)]) is blanked
+// out of the per-line text and checked whole on its first line, so it is counted once while any
+// separate attribute on the same closing line is still counted on that line.
+export function findSwitchOffs(text, rules, file = '') {
+  const found = [];
+  const lines = String(text).split('\n');
+  const rust = file.endsWith('.rs');
+  const code = rust ? rustCodeLines(text) : lines;
+  const multi = rust ? multiLineRustAttributes(code) : [];
+  let singleCode = code;
+  if (multi.length) {
+    const joined = code.join('\n');
+    let masked = '';
+    let prev = 0;
+    for (const a of multi) {
+      masked += joined.slice(prev, a.startIdx) + joined.slice(a.startIdx, a.endIdx).replace(/[^\n]/g, ' ');
+      prev = a.endIdx;
+    }
+    singleCode = (masked + joined.slice(prev)).split('\n');
+  }
+  lines.forEach((line, i) => {
+    for (const r of rules) {
+      const read = r.extensions?.includes('.rs') ? singleCode[i] ?? '' : line;
+      if (r.re.test(read)) found.push({ line: i + 1, what: r.what, kind: r.kind });
+    }
   });
+  for (const a of multi) {
+    for (const r of rules) {
+      if (r.extensions?.includes('.rs') && r.re.test(a.text)) found.push({ line: a.start, what: r.what, kind: r.kind });
+    }
+  }
+  if (multi.length) found.sort((x, y) => x.line - y.line);
   return found;
 }
 
@@ -100,7 +151,7 @@ export function scanFiles(files, read, byEnding) {
   for (const file of files) {
     const text = read(file);
     if (text === null || text.includes('\0')) continue;
-    for (const f of findSwitchOffs(text, byEnding.get(ending(file)) ?? [])) found.push({ file, ...f });
+    for (const f of findSwitchOffs(text, byEnding.get(ending(file)) ?? [], file)) found.push({ file, ...f });
   }
   return found;
 }

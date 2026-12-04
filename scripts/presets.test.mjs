@@ -8,7 +8,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { addPreset, compiled, loadPreset, loadPresets, presetNames, run, saveSettings, validatePreset } from './presets.mjs';
+import { addPreset, compiled, loadPreset, loadPresets, presetNames, run, rustCodeLines, saveSettings, validatePreset } from './presets.mjs';
 
 const KIT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ALL = presetNames(KIT).map((n) => loadPreset(KIT, n));
@@ -50,7 +50,7 @@ test('lint and secret checks use the commands the kit lint settings ship, and no
   assert.equal(run('typescript', 'oxlint'), 'pnpm exec oxlint -f json . | node kit-lint/hints.mjs');
   assert.equal(run('typescript', 'eslint'), 'pnpm exec eslint -f json . | node kit-lint/hints.mjs');
   assert.equal(run('any', 'secrets'), 'gitleaks git --redact --no-banner --ignore-gitleaks-allow --config kit-lint/gitleaks.toml');
-  assert.equal(run('rust', 'clippy'), 'cargo clippy --all-targets -- -D warnings -F unsafe_code', 'unsafe code is forbidden by the compiler, which an allow cannot undo, in test builds too');
+  assert.equal(run('rust', 'clippy'), 'cargo clippy -j 2 --workspace --all-targets -- -D warnings -F unsafe_code', 'unsafe code is forbidden by the compiler, which an allow cannot undo, in test builds too');
   assert.deepEqual(byName('typescript').extraCodeExtensions, ['.vue', '.svelte', '.astro', '.mdx']);
   for (const p of ALL) for (const e of p.extraCodeExtensions) assert.ok(!['.json', '.md', '.yml', '.yaml', '.txt'].includes(e), `${p.name}: ${e} is data, not code`);
   assert.ok(compiled([byName('typescript')], 'switchOffs').some((r) => r.re.test('<!-- prettier-ignore -->') && r.kind === 'format'), 'the HTML comment form of prettier-ignore');
@@ -260,8 +260,18 @@ test('switch-off patterns find each comment kind and miss look-alikes', () => {
     ['rust', '#[ allow(dead_code)]', 'lint'],
     ['rust', '#[cfg_attr(all(), allow(dead_code))]', 'lint'],
     ['rust', '#![cfg_attr(test, expect(unused))]', 'lint'],
+    ['rust', '#[rustfmt::skip]', 'format'],
+    ['rust', '    #[rustfmt::skip]', 'format'],
+    ['rust', '#![rustfmt::skip]', 'format'],
+    ['rust', '#[test] #[allow(unused)]', 'lint'],
+    ['rust', '#[inline] #[rustfmt::skip]', 'format'],
+    ['rust', 'fn f(#[allow(unused)] x: i32) {}', 'lint'],
+    ['rust', 'let v = vec![1, 2]; #[allow(unused)] let w = 3;', 'lint'],
+    ['rust', '#[cfg_attr(rustfmt, rustfmt::skip)]', 'format'],
   ];
-  for (const [preset, line, kind] of yes) assert.deepEqual(hits(preset, 'switchOffs', line), [kind], line);
+  // The switch-off guard reads a Rust line with its comments and strings cut out (rustCodeLines).
+  const seen = (preset, line) => (preset === 'rust' ? rustCodeLines(line).join('\n') : line);
+  for (const [preset, line, kind] of yes) assert.deepEqual(hits(preset, 'switchOffs', seen(preset, line)), [kind], line);
   const no = [
     ['typescript', 'const ignore = true; // ts check later'],
     ['python', 'name = "noqa_tool"'],
@@ -270,9 +280,41 @@ test('switch-off patterns find each comment kind and miss look-alikes', () => {
     ['rust', '#[cfg_attr(test, derive(Debug))]'],
     ['python', '# ruff: enable[E501]'],
     ['rust', '#[derive(Debug)]'],
+    ['rust', '/// #[allow(dead_code)]'],
+    ['rust', '// #[allow(dead_code)] was here once'],
+    ['rust', '    //! #[expect(unused)] in a crate doc'],
+    ['rust', '/// #[rustfmt::skip]'],
+    ['rust', 'let skip = rustfmt::skip;'],
+    ['rust', '#[cfg_attr(doc, doc = "allow(foo)")]'],
+    ['rust', 'let s = "#[allow(dead_code)]";'],
+    ['rust', 'let r = r#"#[expect(unused)] "quoted""#;'],
+    ['rust', 'let x = 1; /* #[allow(dead_code)] */'],
+    ['rust', '#[cfg_attr(test, derive(Debug))] fn expect(x: u8) {}'],
     ['sql', 'select noqa from t'],
   ];
-  for (const [preset, line] of no) assert.deepEqual(hits(preset, 'switchOffs', line), [], line);
+  for (const [preset, line] of no) assert.deepEqual(hits(preset, 'switchOffs', seen(preset, line)), [], line);
+});
+
+test('rustCodeLines cuts comments and string insides, keeps lifetimes, and keeps one entry per line', () => {
+  const text = [
+    'fn f<\'a>(s: &\'a str) {} // a comment',
+    '/* outer /* nested */ still a comment',
+    'end */ let q = \'"\'; let e = \'\\\'\';',
+    'let m = "two // lines',
+    'of text"; let b = br##"raw "# here"##; let id = r#type;',
+    'let path = "C:\\\\"; let after = 1;',
+  ].join('\r\n');
+  assert.deepEqual(rustCodeLines(text), [
+    'fn f<\'a>(s: &\'a str) {} ',
+    ' ',
+    ' let q = \'\'; let e = \'\';',
+    'let m = ""',
+    '; let b = br##""##; let id = r#type;',
+    'let path = ""; let after = 1;',
+  ]);
+  assert.deepEqual(rustCodeLines('/* never closed\n#[allow(x)]'), [' ', ''], 'an open comment runs to the end');
+  assert.deepEqual(rustCodeLines('#[test] fn/**/works() {} fn a/* x */b() {}'), ['#[test] fn works() {} fn a b() {}'], 'a block comment leaves a space, so the words on each side stay apart');
+  assert.deepEqual(rustCodeLines(''), ['']);
 });
 
 test('skipped-test, assertion, and test-name patterns match the test tools', () => {
@@ -285,9 +327,11 @@ test('skipped-test, assertion, and test-name patterns match the test tools', () 
     ['typescript', 't["skip"]("no network");'], ['typescript', 'test("adds", { "skip": true }, () => {})'],
     ['python', '@pytest.mark.skip(reason="slow")'], ['python', '    pytest.skip("no db")'],
     ['python', '@unittest.expectedFailure'], ['rust', '#[ignore]'],
+    ['rust', '    #[ignore = "slow"]'], ['rust', '#[cfg_attr(test, ignore)]'], ['rust', '#[cfg_attr(not(feature = "net"), ignore = "needs the network")]'],
+    ['rust', '#[test] #[ignore]'],
   ];
   for (const [preset, line] of skipped) assert.ok(hits(preset, 'skippedTests', line).length, line);
-  for (const [preset, line] of [['typescript', "it('adds', () => {})"], ['typescript', 'const skip = 1;'], ['typescript', 'test["each"]([1])("adds", () => {})'], ['python', '@pytest.mark.parametrize("a", [1])'], ['rust', '#[test]']]) {
+  for (const [preset, line] of [['typescript', "it('adds', () => {})"], ['typescript', 'const skip = 1;'], ['typescript', 'test["each"]([1])("adds", () => {})'], ['python', '@pytest.mark.parametrize("a", [1])'], ['rust', '#[test]'], ['rust', '// #[ignore] until the fix lands'], ['rust', '/// #[ignore]'], ['rust', 'let ignore = true;']]) {
     assert.deepEqual(hits(preset, 'skippedTests', line), [], line);
   }
   const asserts = [
@@ -295,9 +339,10 @@ test('skipped-test, assertion, and test-name patterns match the test tools', () 
     ['typescript', 'assert(ok);'], ['typescript', '  t.assert.deepEqual(a, b);'],
     ['python', '    assert total == 3'], ['python', '        self.assertEqual(a, 3)'], ['python', '    with pytest.raises(ValueError):'],
     ['rust', '    assert_eq!(sum(1, 2), 3);'], ['rust', '    assert!(ok);'], ['rust', '#[should_panic]'],
+    ['rust', '    prop_assert_eq!(sorted.len(), input.len());'], ['rust', '    prop_assert!(x > 0);'], ['rust', '    prop_assert_ne!(a, b);'], ['rust', '    debug_assert!(ok);'],
   ];
   for (const [preset, line] of asserts) assert.ok(hits(preset, 'assertions', line).length, line);
-  for (const [preset, line] of [['typescript', 'const expected = 3;'], ['python', 'assertion_count = 0'], ['rust', 'let asserted = true;']]) {
+  for (const [preset, line] of [['typescript', 'const expected = 3;'], ['python', 'assertion_count = 0'], ['rust', 'let asserted = true;'], ['rust', 'let prop_asserted = true;']]) {
     assert.deepEqual(hits(preset, 'assertions', line), [], line);
   }
   const name = (preset, line) => compiled([byName(preset)], 'testNames').map((r) => r.re.exec(line)?.groups.name).find(Boolean);
@@ -311,6 +356,11 @@ test('skipped-test, assertion, and test-name patterns match the test tools', () 
   assert.equal(name('python', 'def test_adds():'), 'test_adds');
   assert.equal(name('python', 'class TestMath:'), 'TestMath');
   assert.equal(name('rust', 'fn adds_two() {'), 'adds_two');
+  for (const [line, want] of [['pub(crate) fn adds_three() {', 'adds_three'], ['pub(super) async fn loads() {', 'loads'], ['const fn zero() -> u8 {', 'zero'], ['    async fn fetches() {', 'fetches'], ['unsafe fn raw() {', 'raw'], ['pub fn generic<T>(x: T) {', 'generic']]) {
+    assert.equal(name('rust', line), want, line);
+  }
+  assert.equal(name('rust', 'fn r#gen() {'), 'r#gen', 'a raw identifier keeps its r#');
+  assert.equal(name('rust', 'let f = fnord();'), undefined);
   assert.equal(name('python', 'def helper():'), undefined);
 });
 
@@ -338,7 +388,7 @@ test('CLI: list and show print the presets; wrong usage exits 2', () => {
     assert.match(list.stdout, /^python {2}\.py \.pyi {2}5 checks$/m);
     const show = cli(['show', 'rust'], dir);
     assert.equal(show.code, 0);
-    assert.match(show.stdout, /clippy \(fast\): cargo clippy --all-targets -- -D warnings -F unsafe_code/);
+    assert.match(show.stdout, /clippy \(fast\): cargo clippy -j 2 --workspace --all-targets -- -D warnings -F unsafe_code/);
     assert.match(show.stdout, /-F unsafe_code/);
     assert.match(show.stdout, /^property tests: proptest$/m);
     assert.match(show.stdout, /^ {2}\[wait-added\] /m, 'the flaky-workaround patterns are listed');
@@ -408,7 +458,7 @@ test('saveSettings writes nothing when the settings checker refuses the new sett
   }
 });
 
-test('formatStdin: the one field a preset may leave out; when present it is one line of text; TypeScript and Python ship one, Rust does not', () => {
+test('formatStdin: the one field a preset may leave out; when present it is one line of text; TypeScript, Python, and Rust ship one, SQL does not', () => {
   const base = () => JSON.parse(JSON.stringify(loadPreset(KIT, 'typescript')));
   assert.equal(validatePreset(base(), 'scripts/presets/typescript.json').formatStdin, 'pnpm exec prettier --stdin-filepath {file}');
   const without = base();
@@ -418,5 +468,20 @@ test('formatStdin: the one field a preset may leave out; when present it is one 
     assert.throws(() => validatePreset({ ...base(), formatStdin: bad }, 'scripts/presets/typescript.json'), /"formatStdin" must be one line of text/, JSON.stringify(bad));
   }
   assert.equal(loadPreset(KIT, 'python').formatStdin, 'uv run ruff format --stdin-filename {file} -');
-  assert.equal('formatStdin' in loadPreset(KIT, 'rust'), false);
+  assert.equal(loadPreset(KIT, 'rust').formatStdin, 'rustfmt --edition 2024', 'rustfmt reads standard input and prints the formatted file');
+  assert.equal('formatStdin' in loadPreset(KIT, 'sql'), false);
+});
+
+test('Rust checks cover every workspace crate with 2 build jobs, the full test run holds the slot, and cargo audit is merge only', () => {
+  const checks = Object.fromEntries(byName('rust').checks.map((c) => [c.name, c]));
+  assert.deepEqual(Object.keys(checks), ['rustfmt', 'clippy', 'cargo check', 'cargo test', 'cargo audit']);
+  assert.deepEqual([checks.rustfmt.run, checks.rustfmt.fast], ['cargo fmt --check', true]);
+  assert.deepEqual([checks['cargo check'].run, checks['cargo check'].fast], ['cargo check -j 2 --workspace', true]);
+  assert.equal(checks.clippy.fast, true);
+  for (const name of ['clippy', 'cargo check', 'cargo test']) assert.match(checks[name].run, /^cargo \S+ -j 2 --workspace\b/, name);
+  assert.equal(checks['cargo test'].run, 'cargo test -j 2 --workspace -- --test-threads=2', 'two test threads per test binary');
+  assert.doesNotMatch(checks['cargo test'].run, /--all-targets/, '--all-targets would leave the doc tests out');
+  assert.deepEqual([checks['cargo test'].slot, checks['cargo test'].fast], [true, undefined]);
+  assert.equal(checks['cargo audit'].fast, false, 'the quick check (--fast) skips cargo audit: it needs the network');
+  assert.equal(checks['cargo audit'].slot, undefined);
 });

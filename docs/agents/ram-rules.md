@@ -78,6 +78,8 @@ The restart limit is checked between test files, so one worker can still pass 1 
 
 **Other runners,** not measured yet; check your version's docs. Vitest: `maxWorkers: 2`, and set `RAM_TEST_WORKER_PATTERN` to match its workers. Playwright: `workers: 2`; a full browser test run counts as a full test run. pytest with pytest-xdist: `-n 2`. Gradle: `org.gradle.workers.max=2`, and run `./gradlew --stop` when you finish. xcodebuild: `-parallel-testing-worker-count 2`.
 
+**Cargo** (Rust's build tool): the Rust preset runs `cargo test -j 2 --workspace -- --test-threads=2`, at most 2 build jobs and 2 test workers (`--test-threads=2`). To cap every cargo command, put `build.jobs = 2` in `.cargo/config.toml` (the `jobs = 2` line under its `[build]` heading). Set `RAM_TEST_WORKER_PATTERN` to `target/(debug|release)/deps/` to match its test programs. Each worktree keeps its own `target/` folder; never share one through `CARGO_TARGET_DIR`. `scripts/clean-worktrees.mjs` counts a `target/` folder as rebuildable only when it holds Cargo's `CACHEDIR.TAG` file, so it frees that space with the worktree.
+
 ## By kind of project
 
 - **Web app:** each worktree gets its own dev server port. A full browser test run counts as a full test run. Close every browser your tests open.

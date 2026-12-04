@@ -48,7 +48,8 @@
 //                in test settings files, such as a bare retries key that in a test would be sample
 //                data); left out, both.
 //   Every pattern is a JavaScript regular expression, written as text, with no flags. It is matched
-//   against one line at a time, so it cannot see across lines. skippedTests, assertions, testNames,
+//   against one line at a time, so it cannot see across lines. The Rust preset's switchOffs are matched
+//   against the line with comments and strings cut out (rustCodeLines below), so they need no anchor. skippedTests, assertions, testNames,
 //   and flakyWorkarounds are for the script that sorts changes to test files: compile each with
 //   new RegExp(entry.pattern), or call compiled(presets, field) below (for a field every preset has).
 //
@@ -181,6 +182,58 @@ export function loadPresets(root, config) {
 // One field's patterns from every preset, compiled: [{ re, what, kind?, preset, extensions }].
 export function compiled(presets, field) {
   return presets.flatMap((p) => p[field].map((e) => ({ ...e, re: new RegExp(e.pattern), preset: p.name, extensions: p.extensions })));
+}
+
+// Rust text as code only, one entry per line, so line numbers stay the same. Comments are cut out
+// (// to the end of the line, and /* ... */, which Rust lets nest); a block comment leaves one space
+// and its line breaks, so fn/**/works stays two words, as Rust reads it. The inside of every string is
+// blanked, quote marks kept: "...", b"...", raw strings r"..." and r#"..."#, and char literals such as
+// '"'. A lifetime ('a) is left as code. A string or block comment may span lines. The switch-off guard
+// and the inline-test sorter read Rust through this, so #[allow(x)] inside a comment or a string does
+// not count, while one inside a line of code (fn f(#[allow(unused)] x: i32)) does.
+export function rustCodeLines(text) {
+  const src = String(text).replace(/\r\n/g, '\n');
+  const ident = (ch) => ch !== undefined && /[\p{L}\p{N}_]/u.test(ch);
+  const CHAR = /'(?:[^'\\\n]|\\(?:[nrt\\0'"]|x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]{1,8}\}))'/uy;
+  let out = '';
+  let i = 0;
+  // Copies only the line breaks of src[from, to): what is inside a comment or string is dropped.
+  const breaks = (from, to) => { for (let k = from; k < to; k++) if (src[k] === '\n') out += '\n'; };
+  while (i < src.length) {
+    const ch = src[i];
+    if (src.startsWith('//', i)) {
+      const end = src.indexOf('\n', i);
+      i = end < 0 ? src.length : end;
+    } else if (src.startsWith('/*', i)) {
+      let depth = 0;
+      let k = i;
+      while (k < src.length) {
+        if (src.startsWith('/*', k)) { depth++; k += 2; } else if (src.startsWith('*/', k)) { depth--; k += 2; if (depth === 0) break; } else k++;
+      }
+      out += ' ';
+      breaks(i, k);
+      i = k;
+    } else if ('bcr'.includes(ch) && !ident(src[i - 1]) && /^(?:b|c)?r(#*)"/.test(src.slice(i, i + 260))) {
+      const [prefix, hashes] = /^(?:b|c)?r(#*)"/.exec(src.slice(i, i + 260));
+      const close = `"${hashes}`;
+      const end = src.indexOf(close, i + prefix.length);
+      const stop = end < 0 ? src.length : end + close.length;
+      out += `${prefix}${end < 0 ? '' : close}`;
+      breaks(i, stop);
+      i = stop;
+    } else if (ch === '"') {
+      let k = i + 1;
+      while (k < src.length && src[k] !== '"') k += src[k] === '\\' ? 2 : 1;
+      out += k < src.length ? '""' : '"';
+      breaks(i, k);
+      i = Math.min(k + 1, src.length);
+    } else if (ch === "'") {
+      CHAR.lastIndex = i;
+      const m = CHAR.exec(src);
+      if (m) { out += "''"; i += m[0].length; } else { out += ch; i++; } // a lifetime such as 'a
+    } else { out += ch; i++; }
+  }
+  return out.split('\n');
 }
 
 // The settings with the preset turned on and its checks (and "any"'s) added where the name is new.

@@ -19,7 +19,9 @@
 //   - it has unsaved or new files, asked of git in a way its settings cannot hide
 //   - a tracked file in it is marked assume-unchanged or skip-worktree (git would not see an edit)
 //   - it holds ignored files outside the rebuildable output folders in REBUILDABLE (node_modules,
-//     dist, build, caches; each must be a folder): such a file, like private/notes.txt or .env, may
+//     dist, build, caches; each must be a folder), or Cargo's target/ folder (only when it holds
+//     Cargo's CACHEDIR.TAG), or a gen/ beside tauri.conf.json that holds only Tauri's known schema
+//     files in gen/schemas/: such a file, like private/notes.txt or .env, may
 //     be the only copy. The limit: ignored build and package folders are treated as rebuildable, so a
 //     hand edit inside node_modules or dist is lost. The script cannot tell such an edit apart.
 //   - its HEAD history (reflog), on either side of any entry, names a commit that no branch, tag,
@@ -34,7 +36,7 @@
 //     Code's own folder (~/.t3/worktrees) is kept
 //   - a file in it, or git's record of its HEAD, changed in the quiet time (15 minutes, or 0 for a
 //     branch passed with --merged-branch), going by the newer of the modified time and the change time
-//     (ctime), which cannot be set back. The walk skips .git and the REBUILDABLE folders. If any file
+//     (ctime), which cannot be set back. The walk skips .git, the REBUILDABLE folders, and Cargo's tagged target/. If any file
 //     cannot be checked, or there are more than 20,000 entries, the folder is kept. Folder times are
 //     not read: watchman resets them.
 // A worktree with commits that are not in the base branch is always "left alone", whatever its age:
@@ -79,8 +81,20 @@ export const DEFAULT_BASE = 'origin/main';
 export const FILE_LIMIT = 20_000;
 // Ignored output that a build or an install makes again, so losing it loses nothing.
 export const REBUILDABLE = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', '.next', '.expo', '.turbo', '.cache', '.vite', '.parcel-cache', '.svelte-kit', 'Pods', 'DerivedData', '.gradle', '__pycache__', '.pytest_cache', 'test-results', 'playwright-report']);
+// A folder named target is rebuildable only when it is Cargo's build folder: Cargo puts a CACHEDIR.TAG
+// file in it whose first line is this signature (the cache directory tag standard). Any other target/
+// folder, like docs/target/, may hold the only copy of something.
+export const CARGO_TAG_SIGNATURE = 'Signature: 8a477f597d28d172789f06886806bc55';
+export const CARGO_TARGET = 'target';
+// True when a CACHEDIR.TAG file's text starts with the cache directory tag signature.
+export function isCargoTargetTag(text) {
+  return typeof text === 'string' && text.split('\n', 1)[0].startsWith(CARGO_TAG_SIGNATURE);
+}
 // Ignored single files that hold nothing of value regardless of contents.
 export const REBUILDABLE_FILES = new Set(['.DS_Store']);
+
+// The schema files Tauri writes in gen/schemas/. Any subset may be present.
+const TAURI_SCHEMAS = new Set(['acl-manifests.json', 'capabilities.json', 'desktop-schema.json', 'macOS-schema.json', 'windows-schema.json']);
 const USAGE = 'Usage: node scripts/clean-worktrees.mjs [--delete] [--fetch|--no-fetch] [--in-use <path> ...] [--merged-branch <name> ...] [--merged-commit <sha>] [--ignore-pid <pid> ...] [--base origin/main] [--idle-hours 0.25]';
 
 // Parses `git worktree list --porcelain`. The first entry is the main checkout (the project root).
@@ -160,22 +174,49 @@ export function isGeneratedExpoEnv(text) {
 
 // The first ignored path (from `git ls-files --others --ignored --directory -z`) that is not inside
 // a REBUILDABLE folder, or null. git ends a folder's path with "/"; a FILE named dist is not a folder.
-// When `readIgnored` is given, an ignored expo-env.d.ts is rebuildable only if its contents match
-// Expo's generated stub.
-export function preciousIgnored(text, readIgnored = null) {
+// `readIgnored(relPath)` returns a file's text, or null when it is not a plain file. When it is given,
+// an ignored expo-env.d.ts is rebuildable only if its contents match Expo's generated stub, and a
+// folder named target only if it holds Cargo's CACHEDIR.TAG. Without it, both count as precious.
+// `listIgnored(relPath)` lists a folder's entries, folders ending in "/"; a listed gen/ or
+// gen/schemas/ is rebuildable only if `tauriGen` confirms it. Any error counts as precious.
+export function preciousIgnored(text, readIgnored = null, listIgnored = null) {
+  const read = (relPath) => {
+    if (typeof readIgnored !== 'function') return null;
+    try { return readIgnored(relPath); } catch { return null; } // unreadable counts as precious
+  };
+  const list = (relPath) => {
+    if (typeof listIgnored !== 'function') return null;
+    try { return listIgnored(relPath); } catch { return null; }
+  };
+  // Tauri's gen/: tauri.conf.json beside it, only schemas/ in it, and only known readable files in that.
+  const tauriGen = (folders) => {
+    const g = folders.at(-1) === 'schemas' ? folders.length - 2 : folders.length - 1;
+    if (folders[g] !== 'gen' || read([...folders.slice(0, g), 'tauri.conf.json'].join('/')) === null) return false;
+    const gen = folders.slice(0, g + 1).join('/');
+    if (!list(gen)?.every((e) => e === 'schemas/')) return false;
+    return list(`${gen}/schemas`)?.every((e) => TAURI_SCHEMAS.has(e) && read(`${gen}/schemas/${e}`) !== null) ?? false;
+  };
+  const cargoTarget = (folders, i) => folders[i] === CARGO_TARGET && isCargoTargetTag(read(`${folders.slice(0, i + 1).join('/')}/CACHEDIR.TAG`));
   for (const path of text.split('\0').filter(Boolean)) {
     const folders = path.split('/');
     const name = folders.pop(); // '' when the path ends in "/"; otherwise a file name, not a folder
     if (name !== '' && REBUILDABLE_FILES.has(name)) continue;
-    if (name === 'expo-env.d.ts' && typeof readIgnored === 'function') {
-      try {
-        const content = readIgnored(path);
-        if (content !== null && isGeneratedExpoEnv(content)) continue;
-      } catch { /* unreadable counts as precious */ }
+    if (name === 'expo-env.d.ts') {
+      const content = read(path);
+      if (content !== null && isGeneratedExpoEnv(content)) continue;
     }
-    if (!folders.some((part) => REBUILDABLE.has(part))) return path;
+    if (name === '' && tauriGen(folders)) continue;
+    if (!folders.some((part, i) => REBUILDABLE.has(part) || cargoTarget(folders, i))) return path;
   }
   return null;
+}
+
+// True when the folder at `dir` is Cargo's build folder: it holds a CACHEDIR.TAG with the signature.
+export function isCargoTargetDir(dir) {
+  try {
+    const tag = join(dir, 'CACHEDIR.TAG');
+    return lstatSync(tag).isFile() && isCargoTargetTag(readFileSync(tag, 'utf8'));
+  } catch { return false; }
 }
 
 const VALID_SHA = (s) => /^[0-9a-f]{40,64}$/.test(s) && !/^0+$/.test(s);
@@ -250,7 +291,11 @@ export function newestChange(dir, sinceMs, limit = FILE_LIMIT) {
     for (const item of items) {
       if (++seen > limit) return { ms, file, unchecked: `it has more than ${limit} files to check` };
       const p = join(d, item.name);
-      if (item.isDirectory()) { if (item.name !== '.git' && !REBUILDABLE.has(item.name)) stack.push(p); continue; }
+      if (item.isDirectory()) {
+        const skip = item.name === '.git' || REBUILDABLE.has(item.name) || (item.name === CARGO_TARGET && isCargoTargetDir(p));
+        if (!skip) stack.push(p);
+        continue;
+      }
       if (item.name.startsWith('.watchman-cookie-')) continue;
       let t;
       try { t = changedMs(lstatSync(p)); } catch { return { ms, file, unchecked: `a file in it could not be checked (${relative(dir, p)})` }; }
@@ -446,9 +491,14 @@ function deepFacts(dir, facts, sinceMs) {
       if (!lstatSync(full).isFile()) return null;
       return readFileSync(full, 'utf8');
     };
+    const listIgnored = (relPath) => readdirSync(join(dir, relPath), { withFileTypes: true }).map((e) => {
+      if (e.isDirectory()) return `${e.name}/`;
+      if (e.isFile()) return e.name;
+      throw new Error(`not a plain file or folder: ${e.name}`);
+    });
     const deep = {
       hiddenTracked: flaggedFile(git(['ls-files', '-v', '-z'], dir)),
-      preciousIgnored: preciousIgnored(git(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '--no-empty-directory', '-z'], dir), readIgnored),
+      preciousIgnored: preciousIgnored(git(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '--no-empty-directory', '-z'], dir), readIgnored, listIgnored),
       lostCommit: null,
     };
     const headLog = existsSync(join(facts.gitDir, 'logs', 'HEAD')) ? readFileSync(join(facts.gitDir, 'logs', 'HEAD'), 'utf8') : '';

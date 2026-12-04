@@ -1,6 +1,6 @@
 ---
 id: 0
-status: in_progress
+status: parked
 depends_on: []
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -42,3 +42,9 @@ Any new AI thread can open the repo, learn the project and its rules from the fi
 ## Decision log
 
 ## Review
+
+Round 1 (2026-12-04): reviewed 672c649 (Astra changes needed: 1 important provider fallback, 1 nit README; Neon High approve with 4 nits).
+Round 2 (2026-12-04): reviewed 7b0e37b (Astra changes needed: 2 important settings read block and partial save form; Neon High approve with 2 nits).
+Round 3 (2026-12-04): reviewed b01a344 (Astra and Neon High changes needed: 1 important Rust load_settings_at error handling).
+Round 4 (2026-12-04): reviewed f3448c54 (Neon High approve 0/0; Astra changes needed: 2 important, empty file vs missing file and reloadSeq unit test).
+Parked per REV-6 on 2026-12-04: PR #1 (61 files, 12 commits) split into clean Slices 001 (core engine and provider safety) and 002 (Tauri v2 desktop app with R4.1 and R4.2 fixed). Reference branch `origin/build/000-tauri-desktop` kept on GitHub.
