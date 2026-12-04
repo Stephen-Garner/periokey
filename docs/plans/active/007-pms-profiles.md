@@ -73,6 +73,9 @@ Ship unverified starting profiles for 9 dental PMS apps alongside Eaglesoft and 
 - All 9 new shipped PMS profiles omit `program_match`, set `ten_to_fifteen: "not_set"`, and set all 8 `verified` flags to `false`, so Live mode refuses to run before an office checks the executable name and keys (`INV-4`, `INV-6`, `CL-1`).
 - Custom profiles live in optional `Settings.customProfiles`, sanitized via a strict `Profile` allowlist on load, save, import, and export (`INV-5`). Imported and duplicated profiles reset all 8 `verified` flags to `false` (`INV-6`).
 - `README.md` is lead-only (CORE-3), so the head agent updates `README.md` before Task 1 review (`CL-1`).
+- Task 1 builder: reserved profile names are matched exactly (`constructor`, `prototype`, `toString`, `valueOf`, `__proto__`); only `constructor` and `prototype` can pass the lowercase pattern, the rest are listed so the rule still holds if the pattern ever widens. The check lives in exported `isProfileName` so Task 2's `slugifyProfileName` can reuse it.
+- Task 1 builder: `BASE_PROFILES` order is `eaglesoft`, the 9 new programs in plan order, then `generic`; `BASE_PROFILE_NAMES` is built from that list so it never drifts from it.
+- Task 1 builder: a label is only checked for non-empty trimmed text; the stored label is not trimmed, so existing saved labels keep their exact text.
 
 ## Review
 

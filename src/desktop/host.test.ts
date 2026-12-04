@@ -1,9 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pickProvider } from "../config.ts";
+import { fileURLToPath } from "node:url";
 import { unverifiedKeysForActions } from "../keymap.ts";
+import { loadProfiles } from "../load-profiles.ts";
 import { createEngine, type EngineMessage } from "../engine.ts";
 import {
+  BASE_PROFILE_NAMES,
+  BASE_PROFILES,
   clearKeys,
   cleanKey,
   configOf,
@@ -22,6 +26,33 @@ import {
   settingsFrom,
   tenToFifteenChoices,
 } from "./host.ts";
+
+test("the desktop app ships exactly the profiles in profiles/, in the same order and with the same values", () => {
+  const fromDisk = loadProfiles(
+    fileURLToPath(new URL("../../profiles", import.meta.url)),
+  );
+  const shipped = profilesWith({});
+  assert.deepEqual([...shipped.keys()].toSorted(), [...fromDisk.keys()]);
+  for (const [name, profile] of fromDisk)
+    assert.deepEqual(shipped.get(name), profile, name);
+  assert.deepEqual(
+    (BASE_PROFILES as { name: string }[]).map((p) => p.name),
+    [
+      "eaglesoft",
+      "open_dental",
+      "dentrix",
+      "dentrix_ascend",
+      "curve_hero",
+      "denticon",
+      "softdent",
+      "practiceworks",
+      "patterson_fuse",
+      "tab32",
+      "generic",
+    ],
+  );
+  assert.deepEqual([...BASE_PROFILE_NAMES].toSorted(), [...fromDisk.keys()]);
+});
 
 test("profile edits override the shipped keys but never the name", () => {
   const profiles = profilesWith({
