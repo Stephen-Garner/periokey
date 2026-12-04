@@ -123,13 +123,16 @@ export function createEngine(deps: EngineDeps): Engine {
   let pillStatus = "";
   let desktopWarning = "";
   let configBlock = "";
-  const typing = createSerialQueue((error) =>
+  // why: after close, late replies from the helper or the filter must not type, emit, or start timers.
+  let closed = false;
+  const typing = createSerialQueue((error) => {
+    if (closed) return;
     stopListening(
       error instanceof Error && error.message.startsWith("Paused")
         ? error.message
         : `Paused: typing failed (${error instanceof Error ? error.message : String(error)}). Check the chart.`,
-    ),
-  );
+    );
+  });
 
   function targetWindow(): string {
     return (
@@ -142,6 +145,7 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   function broadcastState(): void {
+    if (closed) return;
     const status = state.repeat
       ? "Repeat"
       : state.connecting
@@ -175,6 +179,7 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   function stopListening(note = ""): void {
+    if (closed) return;
     state.listening = false;
     state.connecting = false;
     state.note = note;
@@ -233,6 +238,7 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   function flashRepeat(note = ""): void {
+    if (closed) return;
     state.repeat = true;
     state.repeatNote = note;
     clearTimeout(repeatTimer);
@@ -268,13 +274,15 @@ export function createEngine(deps: EngineDeps): Engine {
     }
     // why: the filter runs inside the typing queue, so phrases type in the order spoken.
     void typing(async () => {
+      // why: Stop, close, or a settings block may come while the phrase waits in the queue; no speech goes out then.
+      if (closed || id !== sessionId || configBlock) return;
       const result = await filter(
         config.openAiKey,
         config.openAiFilterModel,
         text,
         context,
       );
-      if (id !== sessionId) return;
+      if (closed || id !== sessionId) return;
       await decide(text, result, true, id, timing)?.();
     });
   }
@@ -337,12 +345,12 @@ export function createEngine(deps: EngineDeps): Engine {
       return null;
     }
     return async () => {
-      if (id !== sessionId) return;
+      if (closed || id !== sessionId) return;
       if (mode === "live") {
         if (!state.listening || !injector || !keys) return;
         const focus = await focusOnTarget();
-        // why: Stop may have been pressed while the focus check was running.
-        if (id !== sessionId || !state.listening) return;
+        // why: Stop or close may have come while the focus check was running.
+        if (closed || id !== sessionId || !state.listening || !injector) return;
         if (focus !== "match") return pauseForFocus(focus);
         try {
           await injector.type(
@@ -356,19 +364,26 @@ export function createEngine(deps: EngineDeps): Engine {
           if (id !== sessionId && stoppedCount(error) === 0) return;
           throw error;
         }
+        if (closed) return;
       }
-      state.recent = [...state.recent, ...result.actions.map(entryLabel)].slice(
-        -9,
-      );
-      emit({
-        type: "entry",
-        actions: result.actions,
-        keys: keys
-          ? keys.map(describeKey)
-          : toothJump
-            ? result.actions.flatMap((action) => practiceSummary(action) ?? [])
-            : [`(10-15 key not set for ${profile.label})`],
-      });
+      // why: chart readings are patient data, so only practice shows them on the page.
+      if (mode === "practice") {
+        state.recent = [
+          ...state.recent,
+          ...result.actions.map(entryLabel),
+        ].slice(-9);
+        emit({
+          type: "entry",
+          actions: result.actions,
+          keys: keys
+            ? keys.map(describeKey)
+            : toothJump
+              ? result.actions.flatMap(
+                  (action) => practiceSummary(action) ?? [],
+                )
+              : [`(10-15 key not set for ${profile.label})`],
+        });
+      }
       emit({ type: "earcon", kind: "tick" });
       broadcastState();
     };
@@ -377,6 +392,7 @@ export function createEngine(deps: EngineDeps): Engine {
   function setMode(mode: Mode): void {
     stopListening();
     state.mode = mode;
+    if (mode === "live") state.recent = [];
     if (mode === "live" && !injector) {
       injector = deps.makeInjector();
       globalHotkey = injector?.watchHotkey(config.hotkey, toggle) ?? false;
@@ -387,7 +403,16 @@ export function createEngine(deps: EngineDeps): Engine {
 
   const focusTimer = setInterval(() => {
     if (state.mode !== "live" || !state.listening) return;
+    const id = sessionId;
     void focusOnTarget().then((focus) => {
+      // why: a slow reply from before Stop and Start must not judge the new session.
+      if (
+        closed ||
+        id !== sessionId ||
+        state.mode !== "live" ||
+        !state.listening
+      )
+        return;
       if (focus === "match") targetSeen = true;
       else if (targetSeen && state.listening) pauseForFocus(focus);
     });
@@ -441,7 +466,10 @@ export function createEngine(deps: EngineDeps): Engine {
     toggle,
     reconfigure(next, nextProfiles) {
       stopListening();
+      const prevHotkey = config.hotkey;
       config = next;
+      if (injector && config.hotkey !== prevHotkey)
+        globalHotkey = injector.watchHotkey(config.hotkey, toggle);
       profiles = nextProfiles;
       provider = providerFor(config, connect);
       if (!profiles.has(state.profile)) state.profile = config.profile;
@@ -459,10 +487,19 @@ export function createEngine(deps: EngineDeps): Engine {
     },
     broadcastState,
     close() {
+      if (closed) return;
+      closed = true;
+      state.listening = false;
+      state.connecting = false;
+      sessionId += 1;
+      recentPhrases = [];
       clearInterval(focusTimer);
       clearTimeout(repeatTimer);
+      injector?.stop?.();
       session?.close();
+      session = null;
       injector?.close();
+      injector = null;
     },
   };
 }

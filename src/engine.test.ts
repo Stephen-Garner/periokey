@@ -675,11 +675,14 @@ test("live: no message to the page ever holds the spoken words", async () => {
     await until(() => typed.length === 1);
     await wait(20);
     assert.equal(
-      sent.some((m) => m.type === "heard"),
+      sent.some((m) => m.type === "heard" || m.type === "entry"),
       false,
     );
+    assert.ok(sent.some((m) => m.type === "earcon" && m.kind === "tick"));
+    for (const state of sent.filter((m) => m.type === "state"))
+      assert.deepEqual(state.recent, []);
     const all = JSON.stringify(sent);
-    assert.doesNotMatch(all, /three two three|Garcia/);
+    assert.doesNotMatch(all, /three two three|Garcia|"depth"|"value"/);
   } finally {
     engine.close();
   }
@@ -812,4 +815,265 @@ test("close stops the focus watch and closes the speech connection", async () =>
   assert.equal(socketsClosed, 1);
   await wait(600);
   assert.equal(checks, after);
+});
+
+test("practice still shows chart readings, and switching to live clears them from the page", async () => {
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig({ AI_FILTER: "off", TARGET_WINDOW: "Perio Exam" }),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => fakeInjector([]),
+  });
+  try {
+    engine.handle({ type: "simulate", text: "three two three" });
+    await until(() => sent.some((m) => m.type === "entry"));
+    assert.deepEqual(lastState(sent)?.recent, ["3", "2", "3"]);
+    engine.handle({ type: "mode", mode: "live" });
+    assert.equal(lastState(sent)?.mode, "live");
+    assert.deepEqual(lastState(sent)?.recent, []);
+  } finally {
+    engine.close();
+  }
+});
+
+function heldInjector(typed: Keystroke[][]): {
+  injector: Injector;
+  calls: string[];
+} {
+  const calls: string[] = [];
+  const injector = fakeInjector(typed);
+  injector.showStatus = (status) => calls.push(`status:${status}`);
+  injector.stop = () => calls.push("stop");
+  return { injector, calls };
+}
+
+test("close during the focus check before typing types nothing and sends nothing", async () => {
+  const speech = fakeSpeech();
+  const typed: Keystroke[][] = [];
+  const { injector, calls } = heldInjector(typed);
+  let hold = false;
+  let release: (() => void) | undefined;
+  injector.focusCheck = () => {
+    if (!hold) return Promise.resolve("match");
+    return new Promise((resolve) => {
+      release = () => resolve("match");
+    });
+  };
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig(LIVE),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => injector,
+    openAiConnect: speech.connect,
+  });
+  engine.toggle();
+  await until(() => engine.isListening());
+  await wait(20);
+  hold = true;
+  speech.say("three two three");
+  await until(() => release !== undefined);
+  engine.close();
+  assert.ok(calls.includes("stop"));
+  assert.equal(engine.isListening(), false);
+  const before = sent.length;
+  const statusBefore = calls.length;
+  release?.();
+  await wait(20);
+  assert.equal(typed.length, 0);
+  assert.equal(sent.length, before);
+  assert.equal(calls.length, statusBefore);
+});
+
+test("close while keys are typing: a late typing failure sends nothing and pauses nothing", async () => {
+  const speech = fakeSpeech();
+  const { injector, calls } = heldInjector([]);
+  let fail: (() => void) | undefined;
+  injector.type = () =>
+    new Promise((_resolve, reject) => {
+      fail = () => reject(new Error("helper gone"));
+    });
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig(LIVE),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => injector,
+    openAiConnect: speech.connect,
+  });
+  engine.toggle();
+  await until(() => engine.isListening());
+  speech.say("three two three");
+  await until(() => fail !== undefined);
+  engine.close();
+  const before = sent.length;
+  const callsBefore = calls.length;
+  fail?.();
+  await wait(20);
+  assert.equal(sent.length, before);
+  assert.equal(calls.length, callsBefore);
+});
+
+for (const verdict of ["accept", "reject"] as const) {
+  test(`close during the AI filter (${verdict}): nothing is typed, sent, or timed afterwards`, async () => {
+    const speech = fakeSpeech();
+    const typed: Keystroke[][] = [];
+    const { injector, calls } = heldInjector(typed);
+    let answer: ((result: ParseResult) => void) | undefined;
+    const sent: EngineMessage[] = [];
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, AI_FILTER: "on" }),
+      profiles,
+      emit: (message) => sent.push(message),
+      makeInjector: () => injector,
+      openAiConnect: speech.connect,
+      filter: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    engine.toggle();
+    await until(() => engine.isListening());
+    speech.say("oh undo that and put four");
+    await until(() => answer !== undefined);
+    engine.close();
+    const before = sent.length;
+    const callsBefore = calls.length;
+    answer?.(
+      verdict === "accept"
+        ? {
+            status: "accept",
+            actions: [{ type: "back" }, { type: "depth", value: 4 }],
+          }
+        : { status: "reject", reason: "unclear" },
+    );
+    // why: longer than the 1500 ms repeat flash, so a timer started after close would show here.
+    await wait(1600);
+    assert.equal(typed.length, 0);
+    assert.equal(sent.length, before);
+    assert.equal(calls.length, callsBefore);
+  });
+}
+
+for (const late of ["mismatch", "throws"] as const) {
+  test(`close during the focus watch: a late ${late} reply sends nothing and pauses nothing`, async () => {
+    const speech = fakeSpeech();
+    const { injector, calls } = heldInjector([]);
+    let checks = 0;
+    let finish: (() => void) | undefined;
+    injector.focusCheck = () => {
+      checks += 1;
+      if (checks === 1) return Promise.resolve("match");
+      return new Promise((resolve, reject) => {
+        finish = () =>
+          late === "throws"
+            ? reject(new Error("helper gone"))
+            : resolve("mismatch");
+      });
+    };
+    const sent: EngineMessage[] = [];
+    const engine = createEngine({
+      config: readConfig(LIVE),
+      profiles,
+      emit: (message) => sent.push(message),
+      makeInjector: () => injector,
+      openAiConnect: speech.connect,
+    });
+    engine.toggle();
+    await until(() => engine.isListening());
+    await until(() => finish !== undefined);
+    engine.close();
+    const before = sent.length;
+    const callsBefore = calls.length;
+    finish?.();
+    await wait(20);
+    assert.equal(sent.length, before);
+    assert.equal(calls.length, callsBefore);
+  });
+}
+
+test("a settings block while a correction waits in the queue sends no speech to the AI filter", async () => {
+  let asked = 0;
+  const engine = createEngine({
+    config: readConfig({ OPENAI_API_KEY: "k" }),
+    profiles,
+    emit() {},
+    makeInjector: () => null,
+    filter: async () => {
+      asked += 1;
+      return { status: "ignore" };
+    },
+  });
+  try {
+    engine.handle({ type: "simulate", text: "oh undo that and put four" });
+    engine.setConfigBlock("Settings could not be read.");
+    await wait(20);
+    assert.equal(asked, 0);
+  } finally {
+    engine.close();
+  }
+});
+
+test("live: a slow focus reply from before Stop and Start does not judge the new session", async () => {
+  const speech = fakeSpeech();
+  const injector = fakeInjector([]);
+  let session = 1;
+  let staleMatch: (() => void) | undefined;
+  injector.focusCheck = () => {
+    if (session === 1)
+      return new Promise((resolve) => {
+        staleMatch = () => resolve("match");
+      });
+    return Promise.resolve("mismatch");
+  };
+  const engine = createEngine({
+    config: readConfig(LIVE),
+    profiles,
+    emit() {},
+    makeInjector: () => injector,
+    openAiConnect: speech.connect,
+  });
+  try {
+    engine.toggle();
+    await until(() => staleMatch !== undefined);
+    engine.toggle();
+    session = 2;
+    engine.toggle();
+    await until(() => engine.isListening());
+    staleMatch?.();
+    // why: one more 500 ms focus watch tick sees "mismatch" in the new session.
+    await wait(600);
+    assert.equal(engine.isListening(), true);
+  } finally {
+    engine.close();
+  }
+});
+
+test("live: reconfigure with a new hotkey makes the helper watch the new key", () => {
+  const injector = fakeInjector([]);
+  const watched: string[] = [];
+  injector.watchHotkey = (hotkey) => {
+    watched.push(hotkey);
+    return true;
+  };
+  const engine = createEngine({
+    config: readConfig(LIVE),
+    profiles,
+    emit() {},
+    makeInjector: () => injector,
+  });
+  try {
+    engine.reconfigure(
+      readConfig({ ...LIVE, PERIOKEY_HOTKEY: "F8" }),
+      profiles,
+    );
+    engine.reconfigure(
+      readConfig({ ...LIVE, PERIOKEY_HOTKEY: "F8" }),
+      profiles,
+    );
+    assert.deepEqual(watched, ["F9", "F8"]);
+  } finally {
+    engine.close();
+  }
 });
