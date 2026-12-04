@@ -175,24 +175,39 @@ struct Hotkey(Mutex<Option<String>>);
 fn set_hotkey(app: AppHandle, state: tauri::State<Hotkey>, hotkey: String) -> Result<(), String> {
     let shortcuts = app.global_shortcut();
     let mut current = state.0.lock().map_err(|_| "hotkey state is broken")?;
-    if current.as_deref() == Some(hotkey.as_str()) {
+    change_hotkey(
+        &mut current,
+        &hotkey,
+        || shortcuts.unregister_all().map_err(|e| e.to_string()),
+        |key| shortcuts.register(key).map_err(|e| e.to_string()),
+    )
+}
+
+/// Moves the global shortcut from `current` to `hotkey`, keeping `current` true to what is registered.
+fn change_hotkey(
+    current: &mut Option<String>,
+    hotkey: &str,
+    mut unregister_all: impl FnMut() -> Result<(), String>,
+    mut register: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    if current.as_deref() == Some(hotkey) {
         return Ok(());
     }
-    shortcuts.unregister_all().map_err(|e| e.to_string())?;
-    match shortcuts.register(hotkey.as_str()) {
+    unregister_all()?;
+    match register(hotkey) {
         Ok(()) => {
-            *current = Some(hotkey);
+            *current = Some(hotkey.to_string());
             Ok(())
         }
         Err(e) => {
             // why: if the old hotkey cannot come back, nothing is registered, so forget it;
             // otherwise a later set_hotkey(old) would return early without registering it.
             if let Some(old) = current.as_deref() {
-                if shortcuts.register(old).is_err() {
+                if register(old).is_err() {
                     *current = None;
                 }
             }
-            Err(e.to_string())
+            Err(e)
         }
     }
 }
@@ -608,5 +623,56 @@ mod tests {
         assert!(!err.contains("sk-old") && !err.contains("sk-new"));
         assert_eq!(fs::read_to_string(&path).unwrap(), OLD);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_lost_hotkey_is_registered_again_when_asked_for() {
+        let mut current = Some("F8".to_string());
+        let mut attempts = Vec::new();
+        let err = change_hotkey(
+            &mut current,
+            "F9",
+            || Ok(()),
+            |key| {
+                attempts.push(key.to_string());
+                Err("taken".into())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, "taken");
+        assert_eq!(attempts, ["F9", "F8"]);
+        assert_eq!(current, None);
+
+        change_hotkey(
+            &mut current,
+            "F8",
+            || Ok(()),
+            |key| {
+                attempts.push(key.to_string());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(attempts, ["F9", "F8", "F8"]);
+        assert_eq!(current.as_deref(), Some("F8"));
+    }
+
+    #[test]
+    fn a_failed_hotkey_change_keeps_the_restored_old_one() {
+        let mut current = Some("F8".to_string());
+        let result = change_hotkey(
+            &mut current,
+            "F9",
+            || Ok(()),
+            |key| {
+                if key == "F9" {
+                    Err("taken".into())
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(current.as_deref(), Some("F8"));
     }
 }
