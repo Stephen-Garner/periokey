@@ -51,3 +51,12 @@ Fix builder instructions:
 - Create branch `build/003-tauri-desktop-fix2` from `origin/build/003-tauri-desktop` and push to `origin/build/003-tauri-desktop` (`git push origin HEAD:build/003-tauri-desktop`) so PR #26 updates in place.
 - Answer R2.1 in `docs/findings/build-003-tauri-desktop.md` (`- R2.1 Important: fixed: <10 to 300 char note>`).
 - Run `cargo fmt --check`, `cargo check`, `cargo clippy`, `cargo test` in `src-tauri/`, `pnpm test`, and `node scripts/merge-pr.mjs --check --fast`, and stamp the product-code commit `Verified: tests, checks`.
+
+## 2026-12-04 builder: Task 1 fix round 2 (R2.1)
+
+- Done: R2.1. `src-tauri/src/lib.rs`: new pure helper `change_hotkey` holds the hotkey state change; `set_hotkey` calls it with closures over `global_shortcut()`. Behavior is unchanged.
+- Proof: new tests `a_lost_hotkey_is_registered_again_when_asked_for` (both registrations fail, state becomes `None`, then asking for the old hotkey makes a third `register` call) and `a_failed_hotkey_change_keeps_the_restored_old_one`. With `*current = None` removed, the first test fails (30 passed, 1 failed); restored, 31 passed.
+- Run: `cargo fmt --check` clean; `cargo check` and `cargo clippy` clean; `cargo test` 31 passed. `pnpm test` and `merge-pr.mjs --check --fast` results are in the builder report.
+- Not run: `docs/verify.md` practice page recipe; no TypeScript or page code changed.
+
+Handoff: only `src-tauri/src/lib.rs`, `docs/findings/build-003-tauri-desktop.md`, the plan Decision log, and this note changed. Nothing left for this round.
