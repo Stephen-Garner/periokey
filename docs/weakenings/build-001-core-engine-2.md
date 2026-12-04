@@ -1,2 +1,2 @@
 - src/engine.test.ts: 5 ms polls and 20 ms drains test Stop, focus, and socket races; 600 ms and 1600 ms waits outlast a 500 ms focus tick and the 1500 ms repeat flash to prove nothing acts after Stop or close; typed arrays are per-test, and the WebSocket stub is restored in finally.
-- src/injector.test.ts: the only edited line imports the new hotkeyCommand helper so a whole new test can check the clear command; no existing check changed.
+- src/injector.test.ts: the only edited lines import the new hotkeyCommand and routeHelperLine helpers so whole new tests can check the clear command and the H line routing; no existing check changed.

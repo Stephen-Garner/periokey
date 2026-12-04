@@ -16,6 +16,7 @@ import {
   desktopFromLine,
   isolatedDesktopWarning,
   typeReplyLog,
+  routeHelperLine,
 } from "./injector.ts";
 
 test("Windows SendKeys strings for digits, chords, and named keys", () => {
@@ -130,6 +131,33 @@ test("the helper's DESKTOP line is read, and only a non-Default desktop warns", 
     isolatedDesktopWarning("exebox-12") ?? "",
     /isolated Windows desktop "exebox-12".*start-periokey\.bat/,
   );
+});
+
+function feedHelperLines(lines: string[], hotkeyActive: boolean) {
+  const waiting: ((line: string) => void)[] = [];
+  const replies: string[] = [];
+  let presses = 0;
+  waiting.push((line) => replies.push(line));
+  for (const line of lines) {
+    routeHelperLine(line, hotkeyActive, {
+      desktop: () => {},
+      hotkey: () => presses++,
+      reply: (reply) => waiting.shift()?.(reply),
+    });
+  }
+  return { presses, replies };
+}
+
+test("a keyboard H line never answers a waiting command, and counts as a press only while a key is active", () => {
+  const late = feedHelperLines(["H", "F\tMATCH"], false);
+  assert.equal(late.presses, 0);
+  assert.deepEqual(late.replies, ["F\tMATCH"]);
+  assert.equal(parseFocusReply(late.replies[0] ?? ""), "match");
+  const live = feedHelperLines(["H", "F\tMATCH"], true);
+  assert.equal(live.presses, 1);
+  assert.deepEqual(live.replies, ["F\tMATCH"]);
+  assert.equal(feedHelperLines(["HOTKEY"], false).presses, 1);
+  assert.equal(feedHelperLines(["HOTKEY"], true).presses, 1);
 });
 
 test("typing problems become short console lines with counts only", () => {

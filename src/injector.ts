@@ -100,6 +100,25 @@ export function desktopFromLine(line: string): string | null {
   return line.startsWith("DESKTOP\t") ? line.slice("DESKTOP\t".length) : null;
 }
 
+export type HelperLineHandlers = {
+  desktop(name: string): void;
+  hotkey(): void;
+  reply(line: string): void;
+};
+
+export function routeHelperLine(
+  line: string,
+  hotkeyActive: boolean,
+  handlers: HelperLineHandlers,
+): void {
+  const desktop = desktopFromLine(line);
+  if (desktop !== null) handlers.desktop(desktop);
+  else if (line === "HOTKEY") handlers.hotkey();
+  else if (line === "H") {
+    if (hotkeyActive) handlers.hotkey();
+  } else handlers.reply(line);
+}
+
 export function isolatedDesktopWarning(desktop: string): string | null {
   if (desktop.toLowerCase() === "default") return null;
   return `Running on isolated Windows desktop "${desktop}" (not "Default"). Keystrokes and the floating pill will not reach Eaglesoft. Start PerioKey by double-clicking start-periokey.bat on Windows.`;
@@ -122,10 +141,11 @@ function windowsInjector(onDesktop?: (name: string) => void): Injector {
   let onHotkey: (() => void) | null = null;
   let hotkeyActive = false;
   createInterface({ input: helper.stdout }).on("line", (line) => {
-    const desktop = desktopFromLine(line);
-    if (desktop !== null) onDesktop?.(desktop);
-    else if (line === "HOTKEY" || (line === "H" && hotkeyActive)) onHotkey?.();
-    else waiting.shift()?.resolve(line);
+    routeHelperLine(line, hotkeyActive, {
+      desktop: (name) => onDesktop?.(name),
+      hotkey: () => onHotkey?.(),
+      reply: (reply) => waiting.shift()?.resolve(reply),
+    });
   });
   function fail(error: Error): void {
     dead ??= error;
@@ -166,7 +186,7 @@ function windowsInjector(onDesktop?: (name: string) => void): Injector {
     watchHotkey(hotkey, onPress) {
       const vk = hotkeyToVirtualKey(hotkey);
       onHotkey = onPress;
-      hotkeyActive = vk !== null;
+      hotkeyActive = !dead && vk !== null;
       if (!dead) helper.stdin.write(`${hotkeyCommand(hotkey)}\n`);
       return hotkeyActive;
     },
