@@ -448,8 +448,10 @@ test("page: virtual default and communications ids never tear down a working mic
   const first = mics.open("");
   requests[0]?.give();
   await first;
+  // why: not awaited, so a wrongly started open fails the count instead of hanging the test.
   for (const id of ["default", "communications"])
-    await mics.deviceChange(["builtin", "default", "communications"], id);
+    void mics.deviceChange(["builtin", "default", "communications"], id);
+  await settle();
   assert.equal(requests.length, 1);
   assert.equal(mics.current()?.deviceId, "builtin");
 });
