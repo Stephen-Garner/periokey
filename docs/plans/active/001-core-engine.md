@@ -56,6 +56,9 @@ Reference code for both tasks exists on `origin/build/000-tauri-desktop` and `do
 - Task 2 (builder): dropped the reference's `micBlockedNote`, `noTargetNote`, and `hello` message, since nothing in this slice uses them; Slice 002 can add them back with its desktop caller. Kept `noProgramNote`, `setConfigBlock`, and `setDesktopWarning` because the plan names them or the server uses them.
 - Task 2 (builder): kept Task 1's `↶tooth` label for `prev_tooth` in the recent list (the reference used `←T`), so the page looks the same as after Task 1.
 - Task 2 (builder): `src/server.ts` still logs `missingKeyNote` at startup, and its "speech" line uses `providerFor(config)` so it says "none" when the chosen service has no key, rather than naming that service.
+- Task 2 fix round 1 (builder): `close()` is final; a `closed` flag makes `broadcastState`, `stopListening`, `flashRepeat`, and the typing error handler do nothing afterward, so no late reply can emit, pause the helper, or start the repeat timer. A second `close()` is a no-op.
+- Task 2 fix round 1 (builder): in Live mode the page gets only the `tick` earcon for an accepted phrase, no `entry` and no `state.recent`; the "Keys sent" list and recent strip on the page stay empty in Live mode by design.
+- Task 2 fix round 1 (builder): the queued filter job also checks `configBlock` before sending speech, since a settings block must stop speech from leaving even if the session id did not change.
 
 ## Review
 

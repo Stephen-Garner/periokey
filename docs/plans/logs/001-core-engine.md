@@ -84,3 +84,24 @@ Fix all 5 findings below on a fresh builder branch (`build/001-core-engine-2-fix
 - **R1.3 [Important, Astra]** `src/engine.ts:360-371`, Live chart readings reach the page (PHI emission in Live mode): In Live mode, accepted phrases append clinical depth/action labels to `state.recent` and emit `{ type: "entry", actions, keys }`, sending patient chart readings to the page and later `state` messages. This violates the plan's zero-PHI-emission requirement in Live mode. Fix: update `state.recent` and emit `{ type: "entry", ... }` only in Practice mode (`mode === "practice"`); in Live mode, emit only `{ type: "earcon", kind: "tick" }` and `broadcastState()` (and clear `state.recent = []` when entering Live mode in `setMode("live")` so no practice entries linger). Extend the Live privacy test in `src/engine.test.ts` to assert that neither spoken words nor numeric chart readings/actions/keys appear in any emitted message (`heard`, `entry`, or `state.recent`) in Live mode, while Practice mode continues to emit `entry` and update `state.recent`.
 - **R1.4 [Important, Neon High]** `src/engine.ts:388-394`, stale async response race in `focusTimer`: `focusTimer` calls `focusOnTarget()` without capturing `sessionId`, and its `.then((focus) => ...)` does not check `id === sessionId && state.mode === "live" && state.listening && !closed` before mutating `targetSeen` or calling `pauseForFocus(focus)`. A delayed `focusCheck()` from Session 1 resolving after Stop + Start into Session 2 corrupts `targetSeen` or falsely pauses Session 2. Fix: capture `const id = sessionId;` before calling `focusOnTarget()` and guard the `.then(...)` callback with `if (closed || id !== sessionId || state.mode !== "live" || !state.listening) return;`. Add a regression test in `src/engine.test.ts` with a delayed `focusCheck()` across Stop + Start proving stale focus replies from Session 1 neither set `targetSeen` nor pause Session 2.
 - **R1.5 [Nit, Neon High]** `src/engine.ts:442-449`, stale hotkey registration on `reconfigure`: When `injector` is already created in Live mode and `reconfigure(next, nextProfiles)` changes `config.hotkey`, `injector.watchHotkey(config.hotkey, toggle)` is not called again, leaving the helper watching the old hotkey. Fix: in `reconfigure`, if `injector` is non-null and `next.hotkey !== prevHotkey`, update `globalHotkey = injector.watchHotkey(config.hotkey, toggle)` and add a unit test in `src/engine.test.ts`.
+
+## 2026-12-04 builder: task 2 fix round 1 (R1.1 to R1.5)
+
+Branch `build/001-core-engine-2-fix1`, started from `4ca91f2`.
+
+- R1.1 done. `close()` now sets `closed`, stops listening, bumps `sessionId`, clears phrases, calls `injector.stop()`, and nulls `session` and `injector`. `broadcastState`, `stopListening`, `flashRepeat`, the typing error handler, and the post-await steps bail when closed. Tests: "close during the focus check before typing...", "close while keys are typing...", "close during the AI filter (accept/reject)..." (waits 1600 ms, past the 1500 ms repeat timer), "close during the focus watch: a late mismatch/throws reply...".
+- R1.2 done. The queued filter job returns before `filter()` when closed, the session changed, or a settings block is set. Test: "a settings block while a correction waits in the queue sends no speech to the AI filter".
+- R1.3 done. Live mode emits only the `tick` earcon and state, never `entry` or `state.recent`; `setMode("live")` clears `state.recent`. The Live privacy test now also checks no `entry`, empty `recent`, no depth values. New test: "practice still shows chart readings, and switching to live clears them from the page".
+- R1.4 done. The focus watch captures `sessionId` and ignores a reply after close, a session change, a mode change, or Stop. Test: "live: a slow focus reply from before Stop and Start does not judge the new session".
+- R1.5 done. `reconfigure` calls `watchHotkey` again when the hotkey changed and an injector exists. Test: "live: reconfigure with a new hotkey makes the helper watch the new key".
+
+CORE-9 proof: with each fix removed in turn from the committed `src/engine.ts`, its tests failed (R1.1: all 6 close-race tests; R1.2, R1.3 x2, R1.4, R1.5: their named test), then the file was restored. `node --test src/engine.test.ts`: 36 pass, 0 fail.
+
+Verify run (`docs/verify.md`, practice page): started `PORT=4318 pnpm start`, page returned 200, drove the page's WebSocket with the generic profile: "three two bleeding" gave `3 2 B`, "twelve" gave `1 2`, "back" gave `⌫`; the terminal showed no error.
+
+Handoff:
+- `src/engine.ts`: the five fixes above.
+- `src/engine.test.ts`: 9 new tests, Live privacy test extended.
+- `docs/findings/build-001-core-engine-2.md`: answers R1.1 to R1.5.
+- `docs/weakenings/build-001-core-engine-2.md`: reason now also covers the 600 ms and 1600 ms waits.
+- Left: fresh dual review. Trap: Live mode no longer shows "Keys sent" on the page; that is the R1.3 fix, not a bug.

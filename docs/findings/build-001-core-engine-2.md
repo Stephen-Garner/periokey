@@ -1,0 +1,5 @@
+- R1.1 Important: fixed: close() now sets a closed flag, stops listening, bumps sessionId, stops the typer, and nulls session and injector; broadcastState, stopListening, flashRepeat, the typing error handler, and post-await steps all bail when closed. Five close-race tests in src/engine.test.ts.
+- R1.2 Important: fixed: the queued filter job now returns before calling filter() when closed, the session changed, or a settings block is set; test "a settings block while a correction waits in the queue sends no speech to the AI filter".
+- R1.3 Important: fixed: Live mode no longer adds chart readings to state.recent or emits entry (only the tick earcon), and switching to Live clears state.recent; the Live privacy test now also checks entry, recent, and depth values.
+- R1.4 Important: fixed: the focus watch captures sessionId and ignores a reply once closed, the session changed, or listening stopped; test "a slow focus reply from before Stop and Start does not judge the new session".
+- R1.5 Nit: fixed: reconfigure re-registers the hotkey with the live helper when it changed; test "reconfigure with a new hotkey makes the helper watch the new key".
