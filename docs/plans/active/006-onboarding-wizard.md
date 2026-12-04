@@ -68,6 +68,7 @@ Add a PHI-free foreground window/program and Windows admin-elevation (UIPI) dete
 - Task 1 builder: `program_is` lost its `cfg(any(windows, test))` gate because `build_foreground_report` uses it on every OS. On non-Windows release builds, rustc warns that `ElevationState::Standard`, `Elevated`, and `AccessDenied` are never built (only Windows code builds them). No `#[allow]` was added (switch-off guard).
 - Task 1 builder: the Live BAA check runs after `configBlock`, as planned. With no speech service chosen, `baaAcknowledgedFor` is false, so Live mode stays blocked.
 - Task 1 builder: `test_send_keys` does not cap `delay_ms`; the pill's `send_keys` does not either, and Task 2 picks the delay.
+- Task 1 R1 fixes: the window filter check lives in one cross-platform `title_fits(title, window_match)` (trim, lowercase, refuse blank) so macOS tests cover it; callers pass the raw filter instead of a pre-lowercased needle. The no-service BAA note names no screen, since the Node host has none and desktop already overrides it with `noBaaNote`.
 
 - Split Slice 006 into Task 1 (`build/006-uipi-and-baa-gate`) and Task 2 (`build/006-onboarding-wizard`) so Rust/engine security logic and Settings UI/tester logic are reviewed independently.
 

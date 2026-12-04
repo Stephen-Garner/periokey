@@ -1,0 +1,2 @@
+- R1.1 Important: fixed: new shared `title_fits` trims the window filter and refuses a blank one, and `title_matches` rejects a spaces-only filter too, so the detector and key tester never match on " "; test `a_blank_window_filter_matches_no_title_even_in_the_right_program` (Eaglesoft.exe, "Patient Ledger - Eaglesoft", filters "", " ", "   ", tab) fails without the fix.
+- R1.2 Nit: fixed: the no-service note now reads "Choose a service and confirm its signed BAA, or use Practice mode." with no Settings screen named; `src/config.test.ts` checks it never mentions Settings.

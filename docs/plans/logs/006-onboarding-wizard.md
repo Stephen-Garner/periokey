@@ -27,3 +27,22 @@ Handoff:
 - Trap: the commit hook reads `Verified:` only from the last paragraph, so keep it next to `Co-Authored-By:`.
 - Proposed `docs/project-rules.md` trap (head agent): Windows-only Rust in `mod win` cannot be compiled on macOS (`ring` fails to cross-build), so Windows CI is its only compile check.
 
+
+## 2026-12-04 builder: Task 1 Round 1 review fixes (R1.1, R1.2)
+
+Done:
+
+- R1.1 (blank window filter): done. `src-tauri/src/keys.rs` adds `title_fits`, used by `title_has`; `title_matches` returns false for a blank or spaces-only filter. Test: `a_blank_window_filter_matches_no_title_even_in_the_right_program`. CORE-9: with `title_fits` changed back to a plain `contains`, that test failed (panicked on `" "`); with the fix restored it passes.
+- R1.2 (host hint): done. `src/config.ts` no-service note no longer names Settings. Test: `src/config.test.ts` asserts the note has no "Settings".
+- Merged `origin/main` into the branch first (Round 1 receipt included).
+
+What the runs showed:
+
+- `cargo test` (macOS) 45 pass; `cargo fmt` clean; `node --test src/config.test.ts` 15 pass.
+- Windows-only `mod win` changes compile only on Windows CI (local cross-check still fails on `ring`, as before).
+- `node scripts/merge-pr.mjs --check --fast`: all 12 checks passed. `node scripts/findings.mjs`: "No review receipt has been added on this branch yet, so no answer is owed" (the Round 1 receipt reached the branch through the `origin/main` merge); answers are in `docs/findings/build-006-uipi-and-baa-gate.md` anyway.
+
+Handoff:
+
+- Files: `src-tauri/src/keys.rs` (`title_fits`, blank check, callers pass the raw filter), `src/config.ts` (note wording), `src/config.test.ts`, `docs/findings/build-006-uipi-and-baa-gate.md`.
+- Left: Task 2. No new traps.
