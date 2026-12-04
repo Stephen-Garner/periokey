@@ -1077,3 +1077,82 @@ test("live: reconfigure with a new hotkey makes the helper watch the new key", (
     engine.close();
   }
 });
+
+test("after close, a late hotkey press or page call opens no speech, makes no helper, and sends nothing", async () => {
+  const speech = fakeSpeech();
+  let connects = 0;
+  let injectors = 0;
+  let hotkey: (() => void) | undefined;
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig(LIVE),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => {
+      injectors += 1;
+      const injector = fakeInjector([]);
+      injector.watchHotkey = (_key, onPress) => {
+        hotkey = onPress;
+        return true;
+      };
+      return injector;
+    },
+    openAiConnect: (...args) => {
+      connects += 1;
+      return speech.connect(...args);
+    },
+  });
+  engine.handle({ type: "mode", mode: "practice" });
+  engine.close();
+  const before = sent.length;
+  assert.equal(injectors, 1);
+  hotkey?.();
+  engine.toggle();
+  engine.handle({ type: "toggle" });
+  engine.handle({ type: "simulate", text: "three two three" });
+  engine.handle({ type: "mode", mode: "live" });
+  engine.reconfigure(
+    readConfig({ ...LIVE, PERIOKEY_MODE: "practice" }),
+    profiles,
+  );
+  engine.setDesktopWarning("late warning");
+  engine.setConfigBlock("late block");
+  engine.setConfigBlock("");
+  engine.sendAudio(new Uint8Array(320));
+  await wait(20);
+  assert.equal(connects, 0);
+  assert.equal(injectors, 1);
+  assert.equal(engine.isListening(), false);
+  assert.equal(sent.length, before);
+  engine.close();
+});
+
+test("live: reconfigure from F9 to an unsupported F25 watches F25 and shows no global hotkey", () => {
+  const injector = fakeInjector([]);
+  const watched: string[] = [];
+  injector.watchHotkey = (key) => {
+    watched.push(key);
+    return /^F([1-9]|1[0-9]|2[0-4])$/.test(key);
+  };
+  const states: boolean[] = [];
+  const engine = createEngine({
+    config: readConfig(LIVE),
+    profiles,
+    emit: (message) => {
+      if (message.type === "state") states.push(message.globalHotkey);
+    },
+    makeInjector: () => injector,
+  });
+  try {
+    engine.broadcastState();
+    assert.equal(states.at(-1), true);
+    engine.reconfigure(
+      readConfig({ ...LIVE, PERIOKEY_HOTKEY: "F25" }),
+      profiles,
+    );
+    assert.deepEqual(watched, ["F9", "F25"]);
+    assert.equal(states.at(-1), false);
+  } finally {
+    engine.close();
+  }
+});

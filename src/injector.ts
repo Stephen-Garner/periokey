@@ -72,6 +72,11 @@ export function hotkeyToVirtualKey(hotkey: string): number | null {
   return match ? 0x6f + Number(match[1]) : null;
 }
 
+// why: an unsupported key sends 0, which tells the helper to stop watching the old key.
+export function hotkeyCommand(hotkey: string): string {
+  return `H\t${hotkeyToVirtualKey(hotkey) ?? 0}`;
+}
+
 export function typeCommand(
   keys: Keystroke[],
   delayMs: number,
@@ -115,10 +120,11 @@ function windowsInjector(onDesktop?: (name: string) => void): Injector {
   const waiting: Waiter[] = [];
   let dead: Error | null = null;
   let onHotkey: (() => void) | null = null;
+  let hotkeyActive = false;
   createInterface({ input: helper.stdout }).on("line", (line) => {
     const desktop = desktopFromLine(line);
     if (desktop !== null) onDesktop?.(desktop);
-    else if (line === "H" || line === "HOTKEY") onHotkey?.();
+    else if (line === "HOTKEY" || (line === "H" && hotkeyActive)) onHotkey?.();
     else waiting.shift()?.resolve(line);
   });
   function fail(error: Error): void {
@@ -159,10 +165,10 @@ function windowsInjector(onDesktop?: (name: string) => void): Injector {
     },
     watchHotkey(hotkey, onPress) {
       const vk = hotkeyToVirtualKey(hotkey);
-      if (vk === null) return false;
       onHotkey = onPress;
-      helper.stdin.write(`H\t${vk}\n`);
-      return true;
+      hotkeyActive = vk !== null;
+      if (!dead) helper.stdin.write(`${hotkeyCommand(hotkey)}\n`);
+      return hotkeyActive;
     },
     showStatus(status) {
       if (!dead) helper.stdin.write(`${statusCommand(status)}\n`);

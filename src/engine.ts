@@ -192,6 +192,8 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   function startListening(): void {
+    // why: a late hotkey or page message after close must not reopen speech or the helper.
+    if (closed) return;
     if (state.mode === "live" && !injector)
       return stopListening("Live mode needs Windows or macOS.");
     if (state.mode === "live" && !targetWindow()) {
@@ -233,6 +235,7 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   function toggle(): void {
+    if (closed) return;
     if (state.listening) stopListening();
     else startListening();
   }
@@ -390,6 +393,7 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   function setMode(mode: Mode): void {
+    if (closed) return;
     stopListening();
     state.mode = mode;
     if (mode === "live") state.recent = [];
@@ -419,6 +423,7 @@ export function createEngine(deps: EngineDeps): Engine {
   }, 500);
 
   function handle(raw: unknown): void {
+    if (closed) return;
     if (typeof raw !== "object" || raw === null) return;
     const message = raw as {
       type?: unknown;
@@ -460,11 +465,12 @@ export function createEngine(deps: EngineDeps): Engine {
   return {
     handle,
     sendAudio(pcm16) {
-      if (state.listening && session) session.sendAudio(pcm16);
+      if (!closed && state.listening && session) session.sendAudio(pcm16);
     },
     isListening: () => state.listening,
     toggle,
     reconfigure(next, nextProfiles) {
+      if (closed) return;
       stopListening();
       const prevHotkey = config.hotkey;
       config = next;
@@ -476,10 +482,12 @@ export function createEngine(deps: EngineDeps): Engine {
       broadcastState();
     },
     setDesktopWarning(warning) {
+      if (closed) return;
       desktopWarning = warning;
       broadcastState();
     },
     setConfigBlock(note) {
+      if (closed) return;
       if (configBlock && state.note === configBlock) state.note = "";
       configBlock = note;
       if (note) stopListening(note);

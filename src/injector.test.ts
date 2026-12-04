@@ -6,6 +6,7 @@ import {
   toSendKeys,
   toAppleScript,
   hotkeyToVirtualKey,
+  hotkeyCommand,
   typeReplyProblem,
   typeCommand,
   statusCommand,
@@ -55,6 +56,12 @@ test("hotkeys F1 to F24 map to Windows virtual key codes; others are refused", (
   assert.equal(hotkeyToVirtualKey("F24"), 0x87);
   assert.equal(hotkeyToVirtualKey("F25"), null);
   assert.equal(hotkeyToVirtualKey("Space"), null);
+});
+
+test("the hotkey command names the key, and an unsupported key sends 0 to clear the old one", () => {
+  assert.equal(hotkeyCommand("F9"), "H\t120");
+  assert.equal(hotkeyCommand("F25"), "H\t0");
+  assert.equal(hotkeyCommand("Space"), "H\t0");
 });
 
 test("the Windows helper's typing reply becomes a clear pause message", () => {
