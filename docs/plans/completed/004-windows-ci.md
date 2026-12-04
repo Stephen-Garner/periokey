@@ -1,17 +1,18 @@
 ---
 id: 4
-status: in_progress
+status: done
 depends_on: [3]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
-tests: []
-code: [src-tauri/tauri.conf.json, src-tauri/Cargo.toml, package.json]
+tests: [src/version-sync.test.ts]
+code: [src/version-sync.ts, src-tauri/tauri.conf.json, src-tauri/Cargo.toml, package.json, .github/workflows/ci.yml, .github/workflows/release.yml]
 log: docs/plans/logs/004-windows-ci.md
 invariants: [INV-3, INV-5]
 risk: normal
 undo: revert the Task 1 and Task 2 merge commits
 owns: [src/version-sync.ts, src/version-sync.test.ts, src-tauri/tauri.conf.json, src-tauri/Cargo.toml, package.json, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/kit.config.json]
 proof: pnpm run check:version, node --test src/version-sync.test.ts, pnpm test, cargo test in src-tauri/, node scripts/merge-pr.mjs --check, and green windows-latest cargo test + Tauri NSIS build in GitHub Actions ci.yml
+matched_plan: no, used tauri-apps/tauri-action@v1 (uploadUpdaterJson + updaterJsonPreferNsis) instead of v0 includeUpdaterJson
 ---
 
 # 004: Windows CI verification and NSIS installer hardening
@@ -22,11 +23,11 @@ Verify the Windows Tauri desktop build and Rust unit tests automatically in GitH
 
 ## Done when
 
-- [ ] `src/version-sync.ts` and `src/version-sync.test.ts` exist and `pnpm run check:version` verifies SemVer version sync across `package.json`, `src-tauri/Cargo.toml` (`[package]`), `src-tauri/Cargo.lock` (`periokey`), `src-tauri/tauri.conf.json` (both `"../package.json"` resolution and literal version strings), optional `--tag vX.Y.Z` matching, and NSIS/updater metadata invariants in `src-tauri/tauri.conf.json`.
-- [ ] `src-tauri/tauri.conf.json` has clean NSIS installer and updater metadata (`publisher`, `shortDescription`, `longDescription`, `copyright`, `category`, `windows.nsis.installMode: "currentUser"`, `installerIcon`, `uninstallerIcon`, `displayLanguageSelector: false`, `languages: ["English"]`, `windows.webviewInstallMode`, HTTPS updater endpoint, valid minisign pubkey, passive updater install mode) and passes `cargo check` and `cargo test` in `src-tauri/`.
-- [ ] `.github/workflows/ci.yml` runs on pull requests and pushes to `main` with both Linux checks (`ubuntu-latest`) and Windows verification (`windows-latest`: `pnpm run check:version`, `pnpm run build:desktop`, `cargo fmt --check`, `cargo test --locked`, and unsigned NSIS installer build with `createUpdaterArtifacts: false`), leaving kit-managed `.github/workflows/ci.yml.off` untouched (CORE-14).
-- [ ] `.github/workflows/release.yml` builds and publishes the signed Windows NSIS installer and `latest.json` updater manifest on `v*` tags after checking tag and version sync (`pnpm run check:version -- --tag "${{ github.ref_name }}"`), running `pnpm test` and `cargo test --locked`, and verifying `TAURI_SIGNING_PRIVATE_KEY` is configured.
-- [ ] `scripts/kit.config.json` includes a fast `version-sync` check running `pnpm run check:version`, `node scripts/merge-pr.mjs --check` passes cleanly, and the `windows-latest` CI job in `.github/workflows/ci.yml` runs and passes on GitHub Actions.
+- [x] `src/version-sync.ts` and `src/version-sync.test.ts` exist and `pnpm run check:version` verifies SemVer version sync across `package.json`, `src-tauri/Cargo.toml` (`[package]`), `src-tauri/Cargo.lock` (`periokey`), `src-tauri/tauri.conf.json` (both `"../package.json"` resolution and literal version strings), optional `--tag vX.Y.Z` matching, and NSIS/updater metadata invariants in `src-tauri/tauri.conf.json`.
+- [x] `src-tauri/tauri.conf.json` has clean NSIS installer and updater metadata (`publisher`, `shortDescription`, `longDescription`, `copyright`, `category`, `windows.nsis.installMode: "currentUser"`, `installerIcon`, `uninstallerIcon`, `displayLanguageSelector: false`, `languages: ["English"]`, `windows.webviewInstallMode`, HTTPS updater endpoint, valid minisign pubkey, passive updater install mode) and passes `cargo check` and `cargo test` in `src-tauri/`.
+- [x] `.github/workflows/ci.yml` runs on pull requests and pushes to `main` with both Linux checks (`ubuntu-latest`) and Windows verification (`windows-latest`: `pnpm run check:version`, `pnpm run build:desktop`, `cargo fmt --check`, `cargo test --locked`, and unsigned NSIS installer build with `createUpdaterArtifacts: false`), leaving kit-managed `.github/workflows/ci.yml.off` untouched (CORE-14).
+- [x] `.github/workflows/release.yml` builds and publishes the signed Windows NSIS installer and `latest.json` updater manifest on `v*` tags after checking tag and version sync (`pnpm run check:version -- --tag "${{ github.ref_name }}"`), running `pnpm test` and `cargo test --locked`, and verifying `TAURI_SIGNING_PRIVATE_KEY` is configured.
+- [x] `scripts/kit.config.json` includes a fast `version-sync` check running `pnpm run check:version`, `node scripts/merge-pr.mjs --check` passes cleanly, and the `windows-latest` CI job in `.github/workflows/ci.yml` runs and passes on GitHub Actions.
 
 ## Not in this slice
 
@@ -67,3 +68,7 @@ Task 1 (`004-1`, PR #35):
 Round 1 (2026-12-04): reviewed 6d5d631, changes needed, 3 important (Astra receipt 004-1-3fed1154.json) and 0 important, 2 nit (Neon High approve).
 Round 2 (2026-12-04): reviewed 55ff767, changes needed, 1 important (Astra receipt 004-1-5d56128d.json) and 0 important, 1 nit (Neon High approve).
 Round 3 (2026-12-04): reviewed 5f68517, approve, 0 findings (Astra receipt 004-1-5d1066c0.json + Neon High, LEVEL standard). Merged PR #35 at 235a286.
+
+Task 2 (`004-2`, PR #41):
+Round 1 (2026-12-04): reviewed 8b8513b, approve, 0 findings (Astra receipt 004-2-622c10de.json, 2 weakenings allowed, LEVEL standard; Actions run 47361135615 green on ubuntu-latest and windows-latest). Merged PR #41 at cba71dc.
+Review: approved by codex/gpt-6.2-astra on 2026-12-04

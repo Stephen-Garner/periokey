@@ -3,20 +3,20 @@
 Rewritten by the head agent at the end of each thread. Keep it to 30 lines or fewer (the checker enforces this).
 
 ## Current state
-- 2026-12-04: **Slice 003 is `done` and merged on `main` (PR #26 at `a732c73`, PR #29 at `cb4233d`)** after dual blind approval (0/0) from Codex Astra (`docs/receipts/003-1-d3a268f9.json`, `docs/receipts/003-2-48deb173.json`) and Gemini 4 Neon High.
-- The Tauri v2 desktop app shell (`src-tauri/`, `src/desktop/`, `desktop/`, `assets/periokey-logo.svg`, `pnpm run build:desktop`) is landed with 31 Rust unit tests and full Node/desktop tests passing, including R4.1 (missing vs blank/damaged `settings.json`), R4.2 (`reload.ts` `createReloadRunner`), macOS Live refusal (`desktopInjectorFor`), and serialized settings recovery/writes (`settings-state.ts`).
-- Unplanned roadmap rows are now 004 (Windows CI + NSIS installer hardening) through 012. Automated overnight loop is ON with a 25-minute T3 Code scheduled monitor (`docs/decisions/003-loop-monitoring.md`).
+- 2026-12-04: **Slice 004 is `done` and merged on `main` (PR #35 at `235a286`, PR #41 at `cba71dc`)** with official Codex Astra approval (`docs/receipts/004-1-5d1066c0.json`, `docs/receipts/004-2-622c10de.json`), Gemini 4 Neon High 0/0 approval on Task 1, and green GitHub Actions run `47361135615` (`checks` in 33s on `ubuntu-latest` + `windows-desktop` in 9m49s on `windows-latest` with `cargo test --locked` and `periokey-windows-nsis` `.exe` built and uploaded).
+- `src/version-sync.ts` (`pnpm run check:version`, 25 tests, fast check in `scripts/kit.config.json`) enforces SemVer sync across `package.json`, `Cargo.toml`, `Cargo.lock`, `tauri.conf.json`, and `--tag vX.Y.Z`, plus NSIS/updater metadata invariants (minisign key structure, HTTPS endpoint, `currentUser` install mode, relative icons).
+- Unplanned roadmap rows are now 005 through 012. Automated overnight loop is ON with a 25-minute T3 Code scheduled monitor (`docs/decisions/003-loop-monitoring.md`).
 
 ## Open branches
-- `origin/build/000-tauri-desktop` (PR #1 closed) and `origin/build/001-core-engine-2` (PR #17 closed): historical parked reference branches, now superseded by merged Slices 001, 002, and 003.
-- `lead/003-thread` (PR #24): Slice 003 head thread record, merged last.
+- `origin/build/000-tauri-desktop` (PR #1 closed) and `origin/build/001-core-engine-2` (PR #17 closed): historical parked reference branches, superseded by merged Slices 001 to 004.
+- `lead/004-thread` (PR #33): Slice 004 head thread record, merged last.
 
 ## Next step
-- Plan, open, build, dual-review (Codex Astra + Gemini 4 Neon High), merge, and close **Slice 004**: Windows CI verification and NSIS installer hardening (`.github/workflows/ci.yml` with `windows-latest` `cargo test` + Tauri NSIS build, `.github/workflows/release.yml`, version sync check across `package.json`/`Cargo.toml`/`tauri.conf.json`, and clean installer/updater metadata).
-- Keep Slice 004 small (1 to 2 tasks) so reviews converge cleanly within `maxTaskReviewRounds` (4).
+- Plan, open, build, dual-review (Codex Astra + Gemini 4 Neon High), merge, and close **Slice 005**: Keymap engine upgrades for Eaglesoft and all dental software: modifier combos (`alt+g`, `ctrl+...`, `shift+...`), function keys (`f1` to `f12`), expanded `ten_to_fifteen` styles (`plus_then_digit`, `shift_digit`, `alt_digit`, custom 10 to 15 map), comma-separated multi-executable `program_match` for browser PMS (`chrome.exe, msedge.exe`), per-key `verified` flags in `profiles/*.json`, and software-agnostic focus messages.
+- Keep Slice 005 small (1 to 2 tasks) so reviews converge within `maxTaskReviewRounds` (4).
 
 ## Watch out for
-- Always pass a unique single-token `Task: 004-1` (etc.), `Branch: origin/<branch>`, and remind reviewers to run `git fetch -q origin && node scripts/receipt.mjs fingerprints origin/<branch>` once cleanly with full untruncated output.
+- `src/keymap.ts`, `src/injector.ts`, `src/win-helper.ps1`, and `profiles/` are in `highRiskPaths` (`risk: high`, deep security review level; also matches `CL-1` in `docs/change-checklist.md` for `profiles/`). Remember `REVIEW.md` and `docs/project-rules.md`: keep unverified keys honestly marked unverified and test against real `profiles/*.json`.
+- Always pass unique single-token `Task: 005-1` (etc.), `Branch: origin/<branch>`, and remind reviewers to run `git fetch -q origin && node scripts/receipt.mjs fingerprints origin/<branch>` once cleanly with full untruncated output.
 - Verify `docs/weakenings/<branch>.md` and `docs/findings/<branch>.md` (10 to 300 chars per note, matching PR branch filename) before launching reviews.
-- Remember `.github/workflows/` changes count as weakenings (`check-settings-changed`) and need a plain reason line in `docs/weakenings/<branch>.md` plus reviewer ruling.
-- Keep Slices 004 through 010 focused and small; stop the loop cleanly once Slice 010 is `done` (Slices 011 and 012 are blocked on Stephen).
+- Keep Slices 005 through 010 focused and small; stop the loop cleanly once Slice 010 is `done` (Slices 011 and 012 are blocked on Stephen).

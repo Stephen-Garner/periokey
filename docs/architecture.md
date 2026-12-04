@@ -19,6 +19,7 @@ PerioKey runs either as a Tauri v2 desktop app (no-focus floating pill + Setting
 | Page | `public/` | Status, controls, last entries, practice chart, mic capture, sounds | Server |
 | Desktop backend | `src-tauri/src/` (`lib.rs`, `keys.rs`, `secrets.rs`) | Tauri v2 Rust backend: no-focus pill and Settings windows, OS credential store (`read_api_keys` locked to the pill window, `settings.json` stripped of keys), global hotkey registration, and Windows `SendInput` typing with PHI-free focus and executable checks | Windows OS APIs, OS credential store, Desktop UI via Tauri IPC |
 | Desktop UI | `src/desktop/`, `desktop/` (`pill.html`, `settings.html`, `style.css`) | Bundles via `pnpm run build:desktop` into gitignored `desktop/js/`; runs `createEngine` in the no-focus pill window (refusing Live mode on macOS until Slice 009), manages mic capture, serialized settings recovery/saves, partial-key save resilience, and Practice charting in Settings | Engine, Desktop backend via Tauri IPC |
+| Release and CI | `src/version-sync.ts`, `.github/workflows/ci.yml`, `.github/workflows/release.yml` | Verifies SemVer version sync across `package.json`, `Cargo.toml`, `Cargo.lock`, `tauri.conf.json`, and optional `v*` release tags plus NSIS/updater metadata (`pnpm run check:version`); runs Linux checks and `windows-latest` `cargo test` + NSIS builds on PRs, and publishes signed Windows installers + `latest.json` on `v*` tags | `package.json`, `src-tauri/`, GitHub Actions |
 
 ## How a spoken phrase flows
 
