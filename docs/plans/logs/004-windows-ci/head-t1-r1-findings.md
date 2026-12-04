@@ -1,0 +1,14 @@
+# Task 1 Round 1 findings (`build/004-version-installer`, reviewed `6d5d631`)
+
+Answer every finding in `docs/findings/build-004-version-installer.md` using one line per finding (`- R1.1 Important: fixed: <10-300 char note>` etc.) and prove each fixed Important finding with a test that fails without the fix (CORE-9). Also stamp the final code commit `Verified: tests, checks` and push to `build/004-version-installer`.
+
+## Official review (Codex Astra, receipt `docs/receipts/004-1-3fed1154.json`, 3 important, 0 nit)
+
+- **R1.1 [Important] `src/version-sync.ts:162`**: Invalid updater key passes the release check. Keeping the expected header and replacing the second line with `invalid` reported no errors. Decode the second line from base64 (verifying canonical base64 with no invalid characters) and verify the minisign public key binary format and length (42 bytes: 2-byte algorithm `"RW"`, 8-byte key ID, 32-byte Ed25519 public key; if the comment header ends with a 16-hex key ID, also verify it matches the 8-byte key ID in little-endian or big-endian minisign convention, checking against the real `tauri.conf.json` key first so valid keys pass). Add a unit test for a damaged second line (both non-base64 like `invalid` and wrong decoded length/prefix).
+- **R1.2 [Important] `src/version-sync.ts:51`**: Valid Cargo single-quoted string `version = '1.2.3'` under `[package]` is rejected as missing. Support both TOML basic (`"..."`) and literal (`'...'`) string forms under `[package]` (ignoring trailing inline comments) and add a test verifying both forms produce the same version.
+- **R1.3 [Important] `src/version-sync.ts:77`**: A valid literal prerelease version such as `1.2.3-rc.json` is mistaken for a `.json` file path and fails with missing file. Check for a valid literal SemVer version before treating `tauri.conf.json`'s `version` value as a `.json` path, and add a test with `1.2.3-rc.json` across all four files.
+
+## Parallel blind review (Gemini 4 Neon High, approve, 0 important, 2 nit)
+
+- **N1.1 [Nit] `src/version-sync.ts:331`**: Main-guard symlink mismatch. `process.argv[1] === fileURLToPath(import.meta.url)` silently exits `0` without running when invoked through a symlinked directory (for example `/tmp/...` -> `/private/tmp/...` on macOS). Compare `realpathSync(resolve(process.argv[1]))` against `realpathSync(fileURLToPath(import.meta.url))` (with a `resolve` fallback on error) and add a test covering invocation through a symlinked path.
+- **N1.2 [Nit] `src/version-sync.ts:27`**: Path-containment edge cases in `tauriVersion` and `checkIcon`. Reject `isAbsolute(value)` explicitly before resolving relative paths in `tauri.conf.json` (so absolute paths pointing inside the repo are rejected as non-portable), and in `isInside` check `rel !== ".." && !rel.startsWith(".." + sep)` instead of `!rel.startsWith("..")` so a legitimate in-tree filename starting with `..` is not falsely rejected. Add tests for absolute in-tree paths.

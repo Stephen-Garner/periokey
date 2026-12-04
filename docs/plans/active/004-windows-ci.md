@@ -1,6 +1,6 @@
 ---
 id: 4
-status: in_progress
+status: in_review
 depends_on: [3]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -62,3 +62,7 @@ Verify the Windows Tauri desktop build and Rust unit tests automatically in GitH
 - Task 1 R1 fix builder: a `tauri.conf.json` `version` that is strict SemVer is always a literal version, even when it ends in `.json`; only non-SemVer values ending in `.json` are paths, and absolute paths are rejected.
 
 ## Review
+
+Task 1 (`004-1`, PR #35):
+Round 1 (2026-12-04): reviewed 6d5d631, changes needed, 3 important (Astra receipt 004-1-3fed1154.json) and 0 important, 2 nit (Neon High approve).
+Round 2 (2026-12-04): reviewed 55ff767, changes needed, 1 important (Astra receipt 004-1-5d56128d.json) and 0 important, 1 nit (Neon High approve).
