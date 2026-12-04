@@ -80,4 +80,5 @@ Ship unverified starting profiles for 9 dental PMS apps alongside Eaglesoft and 
 
 ## Review
 
-Pending Task 1 build.
+Task 1 (`007-1`, PR #81):
+Round 1 (2026-12-04): reviewed 1016cd9, changes needed, 1 important (Astra receipt 007-1-1f513156.json: PR branch predated PR #82 README.md update; LEVEL deep, SECURITY clear, 2 weakenings allowed) and 0 important, 0 nit (Neon High approve).
