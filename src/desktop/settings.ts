@@ -1,7 +1,12 @@
-import { isKeyVerified, type Profile, type VerifiableKey } from "../keymap.ts";
+import {
+  isKeyVerified,
+  parseProgramMatch,
+  type Profile,
+  type VerifiableKey,
+} from "../keymap.ts";
 import type { Action } from "../parser.ts";
 import { SITES_PER_TOOTH, TEETH, applyToChart, emptyChart } from "../chart.ts";
-import { pickProvider } from "../config.ts";
+import { parseBaaAck, pickProvider, type Provider } from "../config.ts";
 import {
   clearKeys,
   configOf,
@@ -16,10 +21,23 @@ import {
 } from "./host.ts";
 import {
   UNKNOWN_KEYS as UNKNOWN,
+  formEdits,
+  onFormFields,
   saveForm,
   showKeyStatus,
   type SettingsForm,
 } from "./save-form.ts";
+import {
+  KEY_TEST_STEPS,
+  MARKED,
+  createOnboarding,
+  keyTestSignature,
+  testerPreview,
+  testerProfile,
+  targetSignature,
+  withVerifiedFlag,
+  type KeyTestStep,
+} from "./onboarding.ts";
 import {
   SETTINGS_BUSY,
   SETTINGS_READ_ERROR,
@@ -55,6 +73,7 @@ let saved: KeyStatus = await loadKeyStatus().catch(() => UNKNOWN);
 let view: View | null = null;
 let log: Heard[] = [];
 const chart = emptyChart();
+// why: Mark verified is allowed only for the exact keys and target a passing test just sent.
 
 const send = (message: Record<string, unknown>): void => {
   void tauri.event.emit("engine-in", message);
@@ -67,7 +86,68 @@ function keyFields(): HTMLInputElement[] {
 const form: SettingsForm = {
   field: (id) => el<HTMLInputElement>(id),
   keyFields,
+  baaAck: () => el("baaAck").checked,
 };
+
+const invoke = <T>(command: string, args?: Record<string, unknown>) =>
+  tauri.core.invoke<T>(command, args);
+
+const onboarding = createOnboarding({
+  view: {
+    testStatus: (text) => {
+      el("testStatus").textContent = text;
+    },
+    detectStatus: (text) => {
+      el("detectStatus").textContent = text;
+    },
+    detectTone: (tone) => {
+      el("detectStatus").dataset.tone = tone;
+    },
+    showDetectCancel: (shown) => {
+      el("detectCancel").hidden = !shown;
+    },
+    showUseProgram: (shown) => {
+      el("useProgram").hidden = !shown;
+    },
+    setProgramMatch: (name) => {
+      keyInput("program_match").value = name;
+    },
+    render: () => renderTester(),
+  },
+  invoke,
+  profile: () => currentProfile(),
+  filters: () => ({
+    windowMatch: keyInput("window_match").value.trim(),
+    programMatch: parseProgramMatch(keyInput("program_match").value).join(","),
+  }),
+});
+
+const NAMES: Record<Provider, string> = {
+  deepgram: "Deepgram",
+  openai: "OpenAI",
+};
+
+function chosenProvider(): Provider {
+  return el<HTMLSelectElement>("provider").value === "openai"
+    ? "openai"
+    : "deepgram";
+}
+
+// why: the checkbox and badge always speak for the service in the dropdown, read from what is saved (INV-7).
+function fillBaa(): void {
+  const provider = chosenProvider();
+  const baaSaved = parseBaaAck(settings.env.PERIOKEY_BAA_ACK).includes(
+    provider,
+  );
+  el("baaLabel").textContent =
+    `the office has a signed HIPAA BAA with ${NAMES[provider]}`;
+  el("baaAck").checked = baaSaved;
+  const badge = el("baaBadge");
+  badge.textContent = baaSaved
+    ? "BAA saved: live mode allowed"
+    : "no BAA saved: live mode stays off";
+  badge.dataset.tone = baaSaved ? "ok" : "warn";
+}
 
 // why: after a reload the dropdown must show the saved profile, not the one from a stale read.
 function fillForm(savedProfile = false): void {
@@ -76,6 +156,7 @@ function fillForm(savedProfile = false): void {
   el<HTMLSelectElement>("provider").value =
     pickProvider(settings.env.STT_PROVIDER, saved) ?? "deepgram";
   showKeyStatus(form, saved);
+  fillBaa();
   el("hotkey").value = config.hotkey;
   const profiles = profilesSafe(settings.profileEdits);
   const select = el<HTMLSelectElement>("profile");
@@ -102,6 +183,7 @@ function fillKeys(profile: Profile | undefined): void {
     );
   for (const field of keyFields())
     field.value = String(profile[field.dataset.key as keyof Profile] ?? "");
+  renderTester();
 }
 
 // why: WebView2 hides mic names and ids until the mic is allowed once, so ask here and close it.
@@ -145,7 +227,9 @@ function reloaded(): void {
 function saveControls(): HTMLButtonElement[] {
   return [
     el<HTMLButtonElement>("save"),
-    ...document.querySelectorAll<HTMLButtonElement>("[data-mode]"),
+    ...document.querySelectorAll<HTMLButtonElement>(
+      "[data-mode], [data-write]",
+    ),
   ];
 }
 
@@ -305,6 +389,7 @@ for (const button of document.querySelectorAll<HTMLElement>("[data-mode]"))
 el<HTMLSelectElement>("profile").addEventListener("change", (event) => {
   const name = (event.target as HTMLSelectElement).value;
   send({ type: "profile", name });
+  onboarding.switchProfile();
   fillKeys(profilesSafe(settings.profileEdits).get(name));
 });
 el("save").addEventListener("click", () => {
@@ -368,6 +453,148 @@ const listMicsIfHidden = (): void => {
 };
 document.addEventListener("visibilitychange", listMicsIfHidden);
 window.addEventListener("focus", listMicsIfHidden);
+
+function profileName(): string {
+  return el<HTMLSelectElement>("profile").value;
+}
+
+function currentProfile(): Profile | string {
+  return testerProfile(settings, profileName(), form);
+}
+
+function keyInput(name: string): HTMLInputElement {
+  const found = document.querySelector<HTMLInputElement>(
+    `[data-key="${name}"]`,
+  );
+  if (!found) throw new Error(`missing ${name} field`);
+  return found;
+}
+
+function makeButton(text: string, onClick: () => void): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "btn";
+  b.textContent = text;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function testerRow(step: KeyTestStep, profile: Profile | string): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "tester-row";
+  const what = document.createElement("span");
+  what.className = "what";
+  const preview = document.createElement("code");
+  preview.textContent = testerPreview(step.id, profile);
+  what.append(`${step.label}: `, preview);
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  const verified =
+    typeof profile !== "string" && isKeyVerified(profile, step.field);
+  badge.textContent = verified ? "verified" : "unverified";
+  badge.dataset.tone = verified ? "ok" : "warn";
+  const sendButton = makeButton(
+    "send test (3s)",
+    () => void onboarding.sendTest(step),
+  );
+  sendButton.disabled = onboarding.testing;
+  const mark = makeButton("mark verified", () => void markStep(step, true));
+  const unmark = makeButton("unmark", () => void markStep(step, false));
+  mark.dataset.write = "";
+  unmark.dataset.write = "";
+  mark.hidden = verified;
+  unmark.hidden = !verified;
+  mark.disabled = settingsState.busy();
+  unmark.disabled = settingsState.busy();
+  row.append(what, badge, sendButton, mark, unmark);
+  return row;
+}
+
+function renderTester(): void {
+  const profile = currentProfile();
+  el("tester").replaceChildren(
+    ...KEY_TEST_STEPS.map((step) => testerRow(step, profile)),
+  );
+  const cancel = makeButton("cancel", () => onboarding.cancelTest());
+  cancel.hidden = !onboarding.testing;
+  el("tester").append(cancel);
+  const target = onboarding.detected;
+  el("markTarget").hidden = !(
+    target &&
+    typeof profile !== "string" &&
+    target.report.titleMatches &&
+    target.report.programMatches &&
+    target.report.uipiStatus !== "blocked" &&
+    target.target === targetSignature(profile)
+  );
+}
+
+// why: a check, like Save, writes from the file as it is now and keeps hidden fields; the pill hears of it at once.
+async function saveCheck(
+  fields: VerifiableKey[],
+  verified: boolean,
+  stillTested: (profile: Profile) => boolean,
+): Promise<string> {
+  const base = await settingsState.beforeWrite();
+  if (!base) return SETTINGS_READ_ERROR;
+  if (base.reloaded) {
+    reloaded();
+    return SETTINGS_RELOADED;
+  }
+  const profile = currentProfile();
+  if (typeof profile === "string") return profile;
+  if (verified && !stillTested(profile))
+    return "Run a passing test first. If the keys or the window changed since then, test again.";
+  const next = withVerifiedFlag(
+    settings,
+    profileName(),
+    formEdits(form),
+    onFormFields(form),
+    fields,
+    verified,
+  );
+  if (typeof next === "string") return next;
+  try {
+    await saveSettings(next);
+  } catch {
+    return "Could not save the check. Try again.";
+  }
+  settings = next;
+  settingsState.set(next);
+  fillKeys(profilesSafe(settings.profileEdits).get(profileName()));
+  await tauri.event.emit("settings-changed");
+  return verified ? MARKED : "Unmarked.";
+}
+
+async function markStep(step: KeyTestStep, verified: boolean): Promise<void> {
+  await oneWrite(() =>
+    saveCheck(
+      [step.field],
+      verified,
+      (profile) =>
+        onboarding.testedSignature(step.id) ===
+        keyTestSignature(step.id, profile),
+    ),
+  );
+  el("testStatus").textContent = el("saved").textContent;
+  renderTester();
+}
+
+el("detect").addEventListener("click", () => void onboarding.detect());
+el("detectCancel").addEventListener("click", () => onboarding.cancelDetect());
+el("useProgram").addEventListener("click", () => onboarding.useProgram());
+el("markTarget").addEventListener("click", () => {
+  void oneWrite(() =>
+    saveCheck(
+      ["window_match", "program_match"],
+      true,
+      (profile) => onboarding.detected?.target === targetSignature(profile),
+    ),
+  ).then(() => onboarding.targetMarked(el("saved").textContent ?? ""));
+});
+el("keys").addEventListener("input", () => renderTester());
+el("keys").addEventListener("change", () => renderTester());
+el<HTMLSelectElement>("provider").addEventListener("change", () => fillBaa());
 
 fillForm();
 if (settingsState.unread()) el("saved").textContent = SETTINGS_READ_ERROR;

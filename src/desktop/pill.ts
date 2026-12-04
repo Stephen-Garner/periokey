@@ -80,6 +80,8 @@ const engine = createEngine({
     'Set "window title contains" in Settings to use Live mode with this profile.',
   noProgramNote:
     'Live mode waits until the office checks the dental program. Find its file name (for example in Task Manager), then enter it under "program file name" in Settings. List more than one with commas (chrome.exe, msedge.exe).',
+  noBaaNote:
+    "Live mode is off until the office confirms a signed HIPAA BAA with the chosen speech service. Confirm it in Settings, or use Practice mode.",
 });
 
 function emit(message: EngineMessage): void {

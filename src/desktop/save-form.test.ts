@@ -258,6 +258,8 @@ test("Save from the real Settings page keeps saved values and checks it has no f
     JSON.stringify({
       profileEdits: {
         generic: {
+          window_match: "Perio Exam",
+          program_match: "Eaglesoft.exe",
           after_each_depth: "tab",
           bleeding_steps_back_first: true,
           verified: { after_each_depth: true, bleeding: true },
@@ -323,6 +325,8 @@ for (const [field, bad, check] of [
       JSON.stringify({
         profileEdits: {
           eaglesoft: {
+            window_match: "Perio Exam",
+            program_match: "Eaglesoft.exe",
             ten_to_fifteen: "two_digits",
             after_each_depth: "tab",
             bleeding_steps_back_first: true,
@@ -415,5 +419,75 @@ for (const [field, checkedValue, extra] of [
       ],
       false,
     );
+  });
+}
+
+// why: INV-7, the checkbox speaks for the chosen service only, and a form without one leaves the saved list alone.
+test("INV-7: Save writes the BAA checkbox for the chosen service only", async () => {
+  const old = settingsFrom(
+    '{"env":{"STT_PROVIDER":"deepgram","PERIOKEY_BAA_ACK":"deepgram","PMS_PROFILE":"generic"}}',
+  );
+  const run = async (provider: string, baaAck?: () => boolean) => {
+    const { form } = fakeForm({
+      provider,
+      openaiKey: "",
+      deepgramKey: "",
+      hotkey: "F9",
+      profile: "generic",
+      mic: "",
+    });
+    const written: string[] = [];
+    const invoke = async <T>(
+      command: string,
+      args?: Record<string, unknown>,
+    ): Promise<T> => {
+      if (command === "save_settings") written.push(String(args?.json));
+      return (
+        command === "api_key_status" ? { openai: false, deepgram: false } : null
+      ) as T;
+    };
+    const note = await saveForm({
+      form: baaAck ? { ...form, baaAck } : form,
+      settings: old,
+      invoke,
+      keysSaved: () => {},
+      refill: () => {},
+      announce: async () => {},
+    });
+    assert.equal(note, "Saved.");
+    return settingsFrom(written[0] ?? "").env.PERIOKEY_BAA_ACK;
+  };
+  assert.equal(await run("openai", () => true), "deepgram,openai");
+  assert.equal(await run("deepgram", () => false), "");
+  assert.equal(await run("openai", () => false), "deepgram");
+  assert.equal(await run("openai"), "deepgram");
+});
+
+for (const [what, move] of [
+  ["program", { program_match: "b.exe" }],
+  ["window", { window_match: "Other Exam" }],
+] as const) {
+  test(`Save drops saved key checks when the ${what} filter changes`, async () => {
+    const onA = {
+      window_match: "Perio Exam",
+      program_match: "a.exe",
+      bleeding: "b",
+      undo: "backspace",
+    };
+    const settings = settingsFrom(
+      JSON.stringify({
+        profileEdits: {
+          eaglesoft: { ...onA, verified: { bleeding: true, undo: true } },
+        },
+      }),
+    );
+    const same = await saveEdit(settings, onA);
+    const kept = profilesWith(same.next?.profileEdits ?? {}).get("eaglesoft");
+    assert.equal(kept?.verified?.bleeding, true);
+    const { note, next } = await saveEdit(settings, { ...onA, ...move });
+    assert.equal(note, "Saved.");
+    const profile = profilesWith(next?.profileEdits ?? {}).get("eaglesoft");
+    assert.equal(profile?.verified?.bleeding, false);
+    assert.equal(profile?.verified?.undo, false);
   });
 }

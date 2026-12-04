@@ -551,3 +551,19 @@ test("desktop: on Windows the Live typing helper is made", () => {
       "desktop",
     );
 });
+
+test("INV-7 desktop: the saved BAA choice reaches the engine config for the chosen service only", () => {
+  const keys = { OPENAI_API_KEY: "sk-1", DEEPGRAM_API_KEY: "dg-1" };
+  const saved = (env: Record<string, string>) =>
+    configOf(settingsFrom(JSON.stringify({ env })), keys);
+  assert.deepEqual(saved({ PERIOKEY_BAA_ACK: "openai" }).baaAcknowledged, [
+    "openai",
+  ]);
+  assert.deepEqual(saved({}).baaAcknowledged, []);
+  assert.deepEqual(
+    saved({ STT_PROVIDER: "deepgram", PERIOKEY_BAA_ACK: "openai" })
+      .baaAcknowledged,
+    ["openai"],
+  );
+  assert.deepEqual(saved({ PERIOKEY_BAA_ACK: "true" }).baaAcknowledged, []);
+});
