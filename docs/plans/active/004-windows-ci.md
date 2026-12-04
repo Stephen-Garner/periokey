@@ -53,5 +53,10 @@ Verify the Windows Tauri desktop build and Rust unit tests automatically in GitH
 
 - Placed the version-sync and installer-metadata validator in `src/version-sync.ts` and `src/version-sync.test.ts` (run via `pnpm run check:version` on Node 24's native TypeScript execution) so it is automatically covered by `tsc --noEmit`, `eslint`, `oxlint`, `prettier`, and `pnpm test`.
 - Split Slice 004 into Task 1 (`build/004-version-installer`, built by Claude Opus 5.5 fast mode with parallel blind review from Codex Astra + Gemini 4 Neon High) and Task 2 (`lead/004-windows-ci` for `leadOnlyPaths` `.github/workflows/` and `scripts/kit.config.json`, blind-reviewed by Codex Astra with live `windows-latest` GitHub Actions verification).
+- Task 1 builder: `checkVersionSync`, `checkInstallerMetadata`, and `checkReleaseConfig` return a list of error strings (empty means pass) instead of throwing, so tests can assert each message and the CLI can print every problem at once.
+- Task 1 builder: when `src-tauri/Cargo.lock` exists but has no `periokey` entry, the check fails (treated as a mismatch), since a lockfile without the app's own package means it is stale.
+- Task 1 builder: a `tauri.conf.json` `version` ending in `.json` is treated as a path relative to `src-tauri/` (Tauri's own rule); anything else is a literal version.
+- Task 1 builder: the CLI ignores a lone `--`, so `pnpm run check:version -- --tag vX.Y.Z` works whether or not pnpm forwards the `--`.
+- Task 1 builder: `shortDescription` is "Speak perio chart numbers into the dental software." and `longDescription` is "PerioKey lets a dental hygienist speak periodontal chart numbers and types them into the dental software as keystrokes." (the plan did not give exact text).
 
 ## Review
