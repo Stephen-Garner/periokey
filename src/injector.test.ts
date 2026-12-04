@@ -1,11 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import type { Keystroke } from "./keymap.ts";
 import { stoppedCount } from "./focus.ts";
 import {
   toSendKeys,
   toAppleScript,
   hotkeyToVirtualKey,
+  hotkeyCommand,
   typeReplyProblem,
   typeCommand,
   statusCommand,
@@ -15,6 +18,9 @@ import {
   desktopFromLine,
   isolatedDesktopWarning,
   typeReplyLog,
+  routeHelperLine,
+  windowsInjectorFromProcess,
+  type HelperProcess,
 } from "./injector.ts";
 
 test("Windows SendKeys strings for digits, chords, and named keys", () => {
@@ -55,6 +61,12 @@ test("hotkeys F1 to F24 map to Windows virtual key codes; others are refused", (
   assert.equal(hotkeyToVirtualKey("F24"), 0x87);
   assert.equal(hotkeyToVirtualKey("F25"), null);
   assert.equal(hotkeyToVirtualKey("Space"), null);
+});
+
+test("the hotkey command names the key, and an unsupported key sends 0 to clear the old one", () => {
+  assert.equal(hotkeyCommand("F9"), "H\t120");
+  assert.equal(hotkeyCommand("F25"), "H\t0");
+  assert.equal(hotkeyCommand("Space"), "H\t0");
 });
 
 test("the Windows helper's typing reply becomes a clear pause message", () => {
@@ -125,6 +137,33 @@ test("the helper's DESKTOP line is read, and only a non-Default desktop warns", 
   );
 });
 
+function feedHelperLines(lines: string[], hotkeyActive: boolean) {
+  const waiting: ((line: string) => void)[] = [];
+  const replies: string[] = [];
+  let presses = 0;
+  waiting.push((line) => replies.push(line));
+  for (const line of lines) {
+    routeHelperLine(line, hotkeyActive, {
+      desktop: () => {},
+      hotkey: () => presses++,
+      reply: (reply) => waiting.shift()?.(reply),
+    });
+  }
+  return { presses, replies };
+}
+
+test("a keyboard H line never answers a waiting command, and counts as a press only while a key is active", () => {
+  const late = feedHelperLines(["H", "F\tMATCH"], false);
+  assert.equal(late.presses, 0);
+  assert.deepEqual(late.replies, ["F\tMATCH"]);
+  assert.equal(parseFocusReply(late.replies[0] ?? ""), "match");
+  const live = feedHelperLines(["H", "F\tMATCH"], true);
+  assert.equal(live.presses, 1);
+  assert.deepEqual(live.replies, ["F\tMATCH"]);
+  assert.equal(feedHelperLines(["HOTKEY"], false).presses, 1);
+  assert.equal(feedHelperLines(["HOTKEY"], true).presses, 1);
+});
+
 test("typing problems become short console lines with counts only", () => {
   assert.equal(typeReplyLog("OK", 3), null);
   assert.equal(
@@ -155,4 +194,72 @@ test("a Stop during typing reads back its key count, and only a Stop message giv
     null,
   );
   assert.equal(stoppedCount("Paused: stopped after 2 of 5 keys."), null);
+});
+
+function fakeHelper() {
+  const proc = new EventEmitter() as EventEmitter & {
+    stdin: PassThrough;
+    stdout: PassThrough;
+    kill(): boolean;
+  };
+  proc.stdin = new PassThrough();
+  proc.stdout = new PassThrough();
+  proc.kill = () => true;
+  const written: string[] = [];
+  proc.stdin.on("data", (chunk: Buffer) => written.push(chunk.toString()));
+  return { proc, helper: proc as unknown as HelperProcess, written };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a live helper watches a supported hotkey and a keyboard H line counts as a press", async () => {
+  const { proc, helper, written } = fakeHelper();
+  const injector = windowsInjectorFromProcess(helper);
+  let presses = 0;
+  assert.equal(
+    injector.watchHotkey("F9", () => presses++),
+    true,
+  );
+  await settle();
+  assert.deepEqual(written, ["H\t120\n"]);
+  proc.stdout.write("H\n");
+  await settle();
+  assert.equal(presses, 1);
+});
+
+for (const [how, kill] of [
+  ["exited", (proc: EventEmitter) => proc.emit("exit", 1, null)],
+  [
+    "failed to start",
+    (proc: EventEmitter) => proc.emit("error", new Error("spawn ENOENT")),
+  ],
+] as const) {
+  test(`watchHotkey on a helper that ${how} reports no hotkey, writes nothing, and ignores late H lines`, async () => {
+    const { proc, helper, written } = fakeHelper();
+    const injector = windowsInjectorFromProcess(helper);
+    kill(proc);
+    let presses = 0;
+    assert.equal(
+      injector.watchHotkey("F9", () => presses++),
+      false,
+    );
+    proc.stdout.write("H\n");
+    await settle();
+    assert.deepEqual(written, []);
+    assert.equal(presses, 0);
+  });
+}
+
+test("a hotkey that was active stops counting presses once the helper exits", async () => {
+  const { proc, helper } = fakeHelper();
+  const injector = windowsInjectorFromProcess(helper);
+  let presses = 0;
+  assert.equal(
+    injector.watchHotkey("F9", () => presses++),
+    true,
+  );
+  proc.emit("exit", 1, null);
+  proc.stdout.write("H\n");
+  await settle();
+  assert.equal(presses, 0);
 });

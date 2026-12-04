@@ -41,5 +41,8 @@ Reference code for this slice already exists on `origin/build/001-core-engine-2`
 ## Decision log
 
 - Split cleanly from parked Slice 001 Task 2 (`origin/build/001-core-engine-2`) into a 1-task slice with `depends_on: []` (Slice 001 Task 1 is already merged on `main`) so the engine and injector changes land with full macOS unit-test coverage of the dead-helper `watchHotkey` guard and a clean per-task review budget (`Task: 002-1`).
+- 2026-12-04 builder: `windowsInjector` now only spawns PowerShell and hands the process to a new exported `windowsInjectorFromProcess(helper, onDesktop)`, typed by a narrow `HelperProcess` (stdin, stdout, on, kill), so tests drive it with an EventEmitter plus PassThrough fake on macOS.
+- 2026-12-04 builder: the helper's `fail()` also sets `hotkeyActive = false`, so a hotkey that was active before the helper died ignores late `"H"` lines too (the plan asks that late `"H"` lines be ignored once the helper exits; the `!dead` guard alone covers only a `watchHotkey` call made after death). Pinned by its own test.
+- 2026-12-04 builder: the `src/engine.test.ts` weakening reason is copied word for word from the reviewed Slice 001 reason, since the file is ported unchanged.
 
 ## Review
