@@ -15,6 +15,7 @@ import {
   loadSettings,
   saveKey,
   saveSettings,
+  sameChecked,
   profilesSafe,
   profilesWith,
   readSettings,
@@ -76,6 +77,49 @@ test("a new 10 to 15 key list makes the 10 to 15 setting unchecked even when the
     },
   }).get("generic");
   assert.equal(custom?.verified?.ten_to_fifteen, true);
+});
+
+// why: a null companion is invalid and Save drops it; treating null like missing kept the check on a value nobody tested.
+test("a check compares its companion strictly: null is not missing, key order does not matter", () => {
+  const keys = { "10": "f10", "11": "alt+1" };
+  const reordered = { "11": "alt+1", "10": "f10" };
+  const custom = { ten_to_fifteen: "custom" };
+  assert.equal(
+    sameChecked(
+      { ...custom, ten_to_fifteen_keys: null },
+      { ...custom },
+      "ten_to_fifteen",
+    ),
+    false,
+  );
+  assert.equal(
+    sameChecked(
+      { bleeding: "b", bleeding_steps_back_first: null },
+      { bleeding: "b" },
+      "bleeding",
+    ),
+    false,
+  );
+  assert.equal(
+    sameChecked(
+      { ...custom, ten_to_fifteen_keys: keys },
+      { ...custom, ten_to_fifteen_keys: reordered },
+      "ten_to_fifteen",
+    ),
+    true,
+  );
+  assert.equal(
+    sameChecked(
+      { ...custom, ten_to_fifteen_keys: keys },
+      { ...custom, ten_to_fifteen_keys: { ...keys, "11": "alt+2" } },
+      "ten_to_fifteen",
+    ),
+    false,
+  );
+  assert.equal(
+    sameChecked({ bleeding: "b" }, { bleeding: "b" }, "bleeding"),
+    true,
+  );
 });
 
 test("stepping back before bleeding changes what bleeding types, so bleeding needs a new check", () => {

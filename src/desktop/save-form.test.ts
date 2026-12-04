@@ -315,8 +315,10 @@ for (const [field, bad, check] of [
   ["after_each_depth", "invalid", "after_each_depth"],
   ["bleeding_steps_back_first", "yes", "bleeding"],
   ["ten_to_fifteen_keys", { "10": "not a key!" }, "ten_to_fifteen"],
+  ["ten_to_fifteen_keys", null, "ten_to_fifteen"],
+  ["bleeding_steps_back_first", null, "bleeding"],
 ] as const) {
-  test(`Save drops an invalid hidden ${field} and its check, and keeps the valid hidden values`, async () => {
+  test(`Save drops an invalid hidden ${field} (${JSON.stringify(bad)}) and its check, and keeps the valid hidden values`, async () => {
     const settings = settingsFrom(
       JSON.stringify({
         profileEdits: {

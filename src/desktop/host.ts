@@ -90,26 +90,39 @@ export function settingsFrom(raw: string): Settings {
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const sameValue = (a: unknown, b: unknown): boolean =>
-  JSON.stringify(a) === JSON.stringify(b);
-
-// why: the 10 to 15 key list and stepping back before bleeding change what those keys type, so they need a new check.
-function valueOf(
-  profile: Record<string, unknown>,
-  field: VerifiableKey,
-): unknown {
-  if (field === "ten_to_fifteen")
-    return [profile.ten_to_fifteen, profile.ten_to_fifteen_keys];
-  if (field === "bleeding")
-    return [profile.bleeding, profile.bleeding_steps_back_first];
-  return profile[field];
+// why: JSON.stringify turns undefined into null inside arrays, so a dropped null value looked unchanged and kept its check.
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
+      return false;
+    return a.every((item, i) => sameValue(item, b[i]));
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every(
+    (key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]),
+  );
 }
 
-export const sameChecked = (
+// why: the 10 to 15 key list and stepping back before bleeding change what those keys type, so they need a new check.
+const COMPANIONS: Partial<Record<VerifiableKey, string>> = {
+  ten_to_fifteen: "ten_to_fifteen_keys",
+  bleeding: "bleeding_steps_back_first",
+};
+
+export function sameChecked(
   a: Record<string, unknown>,
   b: Record<string, unknown>,
   field: VerifiableKey,
-): boolean => sameValue(valueOf(a, field), valueOf(b, field));
+): boolean {
+  const companion = COMPANIONS[field];
+  return (
+    sameValue(a[field], b[field]) &&
+    (companion === undefined || sameValue(a[companion], b[companion]))
+  );
+}
 
 // why: a check holds only for the tested value; an edit that changes it is unchecked unless the edit says otherwise.
 function mergeVerified(
