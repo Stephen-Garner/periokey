@@ -1,12 +1,13 @@
 #[cfg(target_os = "windows")]
 mod win {
     use super::{
-        build_foreground_report, elevation_from, named_vk, target_matches, title_fits, type_each,
-        ElevationState, ForegroundReport, STOPPED_UP_TO, WINDOWS_PATHS,
+        build_foreground_report, elevation_from, named_vk, program_is, same_target, send_plan,
+        title_fits, valid_key_shape, ElevationState, ForegroundReport, STOPPED_UP_TO, TYPING,
+        WINDOWS_PATHS,
     };
     use crate::Key;
     use std::sync::atomic::Ordering;
-    use std::{thread, time::Duration};
+    use std::thread;
     use windows_sys::Win32::Foundation::{
         CloseHandle, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
     };
@@ -138,7 +139,7 @@ mod win {
             );
         }
         let (path, target) = inspect_process(front);
-        let title = title_matches(front, window_match);
+        let title = exam_window(front, window_match).is_some();
         build_foreground_report(
             WINDOWS_PATHS,
             true,
@@ -152,20 +153,25 @@ mod win {
         )
     }
 
+    // why: the exam window that matched, so typing can stop if another matching exam takes
+    // its place inside the same outer window (INV-4).
+    fn matched_exam(front: HWND, window_match: &str, program: &str) -> Option<HWND> {
+        let path = program_path(front)?;
+        if !program_is(WINDOWS_PATHS, &path, program) {
+            return None;
+        }
+        exam_window(front, window_match)
+    }
+
     fn matches(front: HWND, window_match: &str, program: &str) -> bool {
-        target_matches(
-            WINDOWS_PATHS,
-            program_path(front).as_deref(),
-            program,
-            || title_matches(front, window_match),
-        )
+        matched_exam(front, window_match, program).is_some()
     }
 
     // why: a Perio Exam left open behind another Eaglesoft window must not match, so only the
     // control that has keyboard focus and the windows that contain it are checked.
-    fn title_matches(front: HWND, window_match: &str) -> bool {
+    fn exam_window(front: HWND, window_match: &str) -> Option<HWND> {
         if window_match.trim().is_empty() {
-            return false;
+            return None;
         }
         let mut info: GUITHREADINFO = unsafe { std::mem::zeroed() };
         info.cbSize = size_of::<GUITHREADINFO>() as u32;
@@ -178,17 +184,17 @@ mod win {
             };
         for _ in 0..32 {
             if hwnd.is_null() {
-                return false;
+                return None;
             }
             if unsafe { IsIconic(hwnd) } == 0 && title_has(hwnd, window_match) {
-                return true;
+                return Some(hwnd);
             }
             if hwnd == front {
-                return false;
+                return None;
             }
             hwnd = unsafe { GetParent(hwnd) };
         }
-        false
+        None
     }
 
     pub fn focus_check(window_match: &str, program_match: &str) -> &'static str {
@@ -224,6 +230,7 @@ mod win {
     }
 
     fn virtual_key(key: &Key) -> Result<Vec<INPUT>, String> {
+        valid_key_shape(key)?;
         let mut mods: Vec<u16> = key
             .mods
             .iter()
@@ -245,6 +252,10 @@ mod win {
                 let (Some(ch), None) = (chars.next(), chars.next()) else {
                     return Err("unknown key".into());
                 };
+                // why: a tab, newline, or other control character would type a command, not a reading (INV-1).
+                if ch <= 0x1f || ch == 0x7f {
+                    return Err("unknown key".into());
+                }
                 let scan = unsafe { VkKeyScanW(ch) };
                 if scan == -1 {
                     return Err("key not on this keyboard layout".into());
@@ -284,38 +295,34 @@ mod win {
         })
     }
 
-    // why: the Settings key tester types through the same focus, program, and modifier checks
-    // as the pill, but never reads the pill's Stop counter, so a test cannot stop a phrase.
-    pub fn test_send_keys(
-        keys: &[Key],
-        delay_ms: u64,
-        window_match: &str,
-        program_match: &str,
-    ) -> String {
-        send_checked(keys, delay_ms, window_match, program_match, || false)
-    }
-
-    fn send_checked(
+    // why: both the outer window and the matched exam window inside it are kept from key 0, so
+    // a switch to another matching exam in the same outer window stops typing (INV-4).
+    pub fn send_checked(
         keys: &[Key],
         delay_ms: u64,
         window_match: &str,
         program_match: &str,
         stopped: impl Fn() -> bool,
     ) -> String {
-        let presses = match keys.iter().map(virtual_key).collect::<Result<Vec<_>, _>>() {
-            Ok(presses) => presses,
-            Err(message) => return format!("ERR {message}"),
-        };
-        let target = unsafe { GetForegroundWindow() };
-        if target.is_null() || !matches(target, window_match, program_match) {
-            return "LOST_FOCUS 0".into();
-        }
-        type_each(
-            presses.len(),
+        send_plan(
+            keys.iter().map(virtual_key).collect::<Result<Vec<_>, _>>(),
+            &TYPING,
             stopped,
-            |sent| {
+            || {
+                let outer = unsafe { GetForegroundWindow() };
+                if outer.is_null() {
+                    return Err("LOST_FOCUS 0".into());
+                }
+                matched_exam(outer, window_match, program_match)
+                    .map(|exam| (outer, exam))
+                    .ok_or_else(|| "LOST_FOCUS 0".into())
+            },
+            |(outer, exam), sent| {
                 let front = unsafe { GetForegroundWindow() };
-                if front != target || !matches(front, window_match, program_match) {
+                let now = (!front.is_null())
+                    .then(|| matched_exam(front, window_match, program_match).map(|w| (front, w)))
+                    .flatten();
+                if !same_target(outer, exam, now, |a, b| a == b) {
                     return Some(format!("LOST_FOCUS {sent}"));
                 }
                 if modifier_held() {
@@ -325,8 +332,7 @@ mod win {
                 }
                 None
             },
-            |sent| {
-                let inputs = &presses[sent];
+            |_, inputs, pause| {
                 let count = unsafe {
                     SendInput(
                         inputs.len() as u32,
@@ -337,9 +343,10 @@ mod win {
                 if count as usize != inputs.len() {
                     return Err("ERR Windows blocked the keystroke".into());
                 }
-                thread::sleep(Duration::from_millis(delay_ms));
+                thread::sleep(pause);
                 Ok(())
             },
+            delay_ms,
         )
     }
 
@@ -399,8 +406,31 @@ mod win {
 
     #[cfg(test)]
     mod tests {
-        use super::{named_vk, self_is_elevated};
+        use super::{named_vk, self_is_elevated, virtual_key};
+        use crate::Key;
         use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+
+        fn key(key: &str, mods: &[&str]) -> Key {
+            Key {
+                key: key.into(),
+                mods: mods.iter().map(|m| m.to_string()).collect(),
+            }
+        }
+
+        // why: a control character must never reach VkKeyScanW, which maps "\t" and "\r" to Tab and Enter.
+        #[test]
+        fn virtual_key_refuses_control_characters_unknown_keys_and_modifiers() {
+            for bad in [
+                "\u{0}", "\t", "\r", "\n", "\u{1f}", "\u{7f}", "", "ab", "f13", "{TAB}",
+            ] {
+                assert!(virtual_key(&key(bad, &[])).is_err(), "{bad:?}");
+            }
+            assert!(virtual_key(&key("3", &["cmd"])).is_err());
+            assert!(virtual_key(&key("3", &["Ctrl"])).is_err());
+            assert_eq!(virtual_key(&key("3", &[])).map(|i| i.len()), Ok(2));
+            assert_eq!(virtual_key(&key("tab", &[])).map(|i| i.len()), Ok(2));
+            assert_eq!(virtual_key(&key("2", &["ctrl"])).map(|i| i.len()), Ok(4));
+        }
 
         // why: elevation_from spells the code as a number so macOS can test it.
         #[test]
@@ -440,7 +470,11 @@ mod win {
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+use std::time::Duration;
 
 // why: Stop in the pill must reach a phrase that is already typing. Each phrase carries a
 // number, and a phrase quits before its next key once Stop has covered its number.
@@ -448,6 +482,121 @@ static STOPPED_UP_TO: AtomicU64 = AtomicU64::new(0);
 
 pub fn stop_typing(up_to: u64) {
     STOPPED_UP_TO.fetch_max(up_to, Ordering::SeqCst);
+}
+
+// why: the Settings key tester has its own run numbers, so its Cancel never stops a Live
+// phrase and a Live Stop never stops a test. Cancel covers the newest run; a later run gets a
+// bigger number, so an old Cancel never stops it.
+struct RunStops {
+    latest: AtomicU64,
+    stopped_up_to: AtomicU64,
+}
+
+impl RunStops {
+    const fn new() -> Self {
+        Self {
+            latest: AtomicU64::new(0),
+            stopped_up_to: AtomicU64::new(0),
+        }
+    }
+
+    fn begin(&self) -> u64 {
+        self.latest.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn stop(&self) {
+        self.stopped_up_to
+            .fetch_max(self.latest.load(Ordering::SeqCst), Ordering::SeqCst);
+    }
+
+    fn stopped(&self, run: u64) -> bool {
+        run <= self.stopped_up_to.load(Ordering::SeqCst)
+    }
+}
+
+static TEST_RUNS: RunStops = RunStops::new();
+
+pub fn stop_test_typing() {
+    TEST_RUNS.stop();
+}
+
+// why: Live typing and the Settings key tester must never mix keys in one chart, so only one
+// native send runs at a time; another is refused before any key (INV-4).
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+static TYPING: AtomicBool = AtomicBool::new(false);
+
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+pub const TYPING_BUSY: &str = "ERR typing_busy";
+
+// why: dropping the guard frees the lock even when typing panics, so a crash never blocks typing for good.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+struct TypingGuard(&'static AtomicBool);
+
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+impl TypingGuard {
+    fn take(flag: &'static AtomicBool) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| Self(flag))
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+impl Drop for TypingGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+// why: a huge delay would leave the chart half typed for minutes; one second is far above any real setting.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+const MAX_DELAY_MS: u64 = 1000;
+
+// why: the wait is only between keys; after the last key there is nothing left to wait for.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+fn pause_after(sent: usize, count: usize, delay_ms: u64) -> Duration {
+    if sent + 1 < count {
+        Duration::from_millis(delay_ms.min(MAX_DELAY_MS))
+    } else {
+        Duration::ZERO
+    }
+}
+
+// why: one order for every native send. Every key is checked before anything else, so a bad
+// key types nothing (INV-1); Stop is read before the lock and before any focus or permission
+// check; and only one send holds the lock. `start` checks focus and permission and returns the
+// target that every later key must still match.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+fn send_plan<P, T>(
+    plans: Result<Vec<P>, String>,
+    lock: &'static AtomicBool,
+    stopped: impl Fn() -> bool,
+    start: impl FnOnce() -> Result<T, String>,
+    mut check: impl FnMut(&T, usize) -> Option<String>,
+    mut send: impl FnMut(&T, &P, Duration) -> Result<(), String>,
+    delay_ms: u64,
+) -> String {
+    let plans = match plans {
+        Ok(plans) => plans,
+        Err(message) => return format!("ERR {message}"),
+    };
+    if stopped() {
+        return "STOPPED 0".into();
+    }
+    let Some(_busy) = TypingGuard::take(lock) else {
+        return TYPING_BUSY.into();
+    };
+    let target = match start() {
+        Ok(target) => target,
+        Err(reply) => return reply,
+    };
+    let count = plans.len();
+    type_each(
+        count,
+        &stopped,
+        |sent| check(&target, sent),
+        |sent| send(&target, &plans[sent], pause_after(sent, count, delay_ms)),
+    )
 }
 
 // why: virtual-key codes are written as numbers, not windows-sys names, so this table runs and
@@ -510,7 +659,7 @@ fn title_fits(title: &str, window_match: &str) -> bool {
     !needle.is_empty() && title.to_lowercase().contains(&needle)
 }
 
-#[cfg(any(target_os = "windows", target_os = "macos", test))]
+#[cfg(any(target_os = "macos", test))]
 fn target_matches(
     separators: &[char],
     path: Option<&str>,
@@ -544,6 +693,41 @@ fn type_each(
         }
     }
     "OK".into()
+}
+
+// why: the outer program and the exact window that matched at key 0 must both still be the
+// ones in front, so a second matching exam (another patient) never gets the rest of a phrase.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+fn same_target<A: PartialEq, W>(
+    outer: &A,
+    window: &W,
+    now: Option<(A, W)>,
+    same_window: impl Fn(&W, &W) -> bool,
+) -> bool {
+    now.is_some_and(|(now_outer, now_window)| {
+        now_outer == *outer && same_window(window, &now_window)
+    })
+}
+
+// why: the key shape every OS accepts: only ctrl, alt, and shift, each once, on a named key or
+// one printable character. Checked for every key before any key is sent (INV-1).
+#[cfg(any(target_os = "windows", test))]
+fn valid_key_shape(key: &crate::Key) -> Result<(), String> {
+    let mut seen: Vec<&str> = Vec::new();
+    for name in &key.mods {
+        if !matches!(name.as_str(), "ctrl" | "alt" | "shift") || seen.contains(&name.as_str()) {
+            return Err("unknown modifier".into());
+        }
+        seen.push(name);
+    }
+    if named_vk(&key.key).is_some() {
+        return Ok(());
+    }
+    let mut units = key.key.encode_utf16();
+    match (units.next(), units.next()) {
+        (Some(ch), None) if ch > 0x1f && ch != 0x7f => Ok(()),
+        _ => Err("unknown key".into()),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -689,21 +873,25 @@ pub fn test_send_keys(
     if let Some(refusal) = test_keys_refusal(keys.len()) {
         return refusal;
     }
-    test_send_checked(keys, delay_ms, window_match, program_match)
+    let run = TEST_RUNS.begin();
+    send_checked(keys, delay_ms, window_match, program_match, || {
+        TEST_RUNS.stopped(run)
+    })
 }
 
 #[cfg(target_os = "windows")]
-use win::test_send_keys as test_send_checked;
+use win::send_checked;
 
 #[cfg(target_os = "macos")]
-use mac::test_send_keys as test_send_checked;
+use mac::send_checked;
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn test_send_checked(
+fn send_checked(
     _keys: &[crate::Key],
     _delay_ms: u64,
     _window_match: &str,
     _program_match: &str,
+    _stopped: impl Fn() -> bool,
 ) -> String {
     "ERR live typing needs Windows or macOS".into()
 }
@@ -972,14 +1160,14 @@ fn focus_state(
 #[cfg(target_os = "macos")]
 mod mac {
     use super::{
-        build_foreground_report, focus_state, mac_key_plan, post_pair, target_matches, title_fits,
-        type_each, ElevationState, ForegroundReport, MacKeyPlan, MAC_COMMAND, MAC_CONTROL,
-        MAC_OPTION, MAC_PATHS, MAC_SHIFT, STOPPED_UP_TO,
+        build_foreground_report, focus_state, mac_key_plan, post_pair, same_target, send_plan,
+        target_matches, title_fits, ElevationState, ForegroundReport, MacKeyPlan, MAC_COMMAND,
+        MAC_CONTROL, MAC_OPTION, MAC_PATHS, MAC_SHIFT, STOPPED_UP_TO, TYPING,
     };
     use crate::Key;
     use std::ffi::c_void;
     use std::sync::atomic::Ordering;
-    use std::{thread, time::Duration};
+    use std::thread;
 
     type CFTypeRef = *const c_void;
     type CFIndex = isize;
@@ -1006,6 +1194,7 @@ mod mac {
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
         fn CFRelease(cf: CFTypeRef);
+        fn CFEqual(a: CFTypeRef, b: CFTypeRef) -> u8;
         fn CFGetTypeID(cf: CFTypeRef) -> CFTypeID;
         fn CFStringGetTypeID() -> CFTypeID;
         fn CFStringCreateWithBytes(
@@ -1050,7 +1239,12 @@ mod mac {
 
     impl CfRef {
         fn new(ptr: CFTypeRef) -> Option<Self> {
-            (!ptr.is_null()).then_some(Self(ptr))
+            // why: then_some would build Self(null) first and drop it, calling CFRelease(NULL), which crashes.
+            if ptr.is_null() {
+                None
+            } else {
+                Some(Self(ptr))
+            }
         }
     }
 
@@ -1201,11 +1395,10 @@ mod mac {
         )
     }
 
-    // why: the program the phrase started in, if it is still in front and still matches.
-    fn matching_pid(window_match: &str, program_match: &str) -> Option<Pid> {
-        front()
-            .filter(|front| matches(front, window_match, program_match))
-            .map(|front| front.pid)
+    // why: the program in front and its focused window, if they match.
+    fn matching_window(window_match: &str, program_match: &str) -> Option<(Pid, CfRef)> {
+        let front = front().filter(|front| matches(front, window_match, program_match))?;
+        Some((front.pid, front.window?))
     }
 
     // why: a held Ctrl turns "3" into Ctrl+3, which the dental software reads as a different command.
@@ -1242,42 +1435,32 @@ mod mac {
         })
     }
 
-    // why: the Settings key tester types through the same focus, program, and modifier checks
-    // as the pill, but never reads the pill's Stop counter, so a test cannot stop a phrase.
-    pub fn test_send_keys(
-        keys: &[Key],
-        delay_ms: u64,
-        window_match: &str,
-        program_match: &str,
-    ) -> String {
-        send_checked(keys, delay_ms, window_match, program_match, || false)
-    }
-
-    fn send_checked(
+    // why: the focused window is kept from key 0 and compared with CFEqual before every key,
+    // so a switch to another matching exam window in the same program stops typing (INV-4).
+    pub fn send_checked(
         keys: &[Key],
         delay_ms: u64,
         window_match: &str,
         program_match: &str,
         stopped: impl Fn() -> bool,
     ) -> String {
-        let plans = match keys.iter().map(mac_key_plan).collect::<Result<Vec<_>, _>>() {
-            Ok(plans) => plans,
-            Err(message) => return format!("ERR {message}"),
-        };
-        if !is_trusted() {
-            return ACCESSIBILITY_OFF.into();
-        }
-        let Some(target) = matching_pid(window_match, program_match) else {
-            return "LOST_FOCUS 0".into();
-        };
-        let Some(source) = CfRef::new(unsafe { CGEventSourceCreate(SOURCE_PRIVATE) }) else {
-            return "ERR macOS refused to make the keystroke".into();
-        };
-        type_each(
-            plans.len(),
+        send_plan(
+            keys.iter().map(mac_key_plan).collect::<Result<Vec<_>, _>>(),
+            &TYPING,
             stopped,
-            |sent| {
-                if matching_pid(window_match, program_match) != Some(target) {
+            || {
+                if !is_trusted() {
+                    return Err(ACCESSIBILITY_OFF.into());
+                }
+                let (pid, window) = matching_window(window_match, program_match)
+                    .ok_or_else(|| "LOST_FOCUS 0".to_string())?;
+                let source = CfRef::new(unsafe { CGEventSourceCreate(SOURCE_PRIVATE) })
+                    .ok_or_else(|| "ERR macOS refused to make the keystroke".to_string())?;
+                Ok((pid, window, source))
+            },
+            |(pid, window, _), sent| {
+                let now = matching_window(window_match, program_match);
+                if !same_target(pid, window, now, |a, b| unsafe { CFEqual(a.0, b.0) } != 0) {
                     return Some(format!("LOST_FOCUS {sent}"));
                 }
                 if modifier_held() {
@@ -1287,11 +1470,12 @@ mod mac {
                 }
                 None
             },
-            |sent| {
-                post(&source, target, &plans[sent])?;
-                thread::sleep(Duration::from_millis(delay_ms));
+            |(pid, _, source), plan, pause| {
+                post(source, *pid, plan)?;
+                thread::sleep(pause);
                 Ok(())
             },
+            delay_ms,
         )
     }
 
@@ -1319,13 +1503,19 @@ mod mac {
             );
         }
 
+        // why: CFRelease(NULL) crashes, so a null pointer must never be wrapped.
+        #[test]
+        fn a_null_core_foundation_pointer_is_never_wrapped_or_released() {
+            assert!(CfRef::new(std::ptr::null()).is_none());
+        }
+
         #[test]
         fn a_blank_window_filter_never_types() {
             let keys = [Key {
                 key: "3".into(),
                 mods: vec![],
             }];
-            let reply = test_send_keys(&keys, 0, "", "Google Chrome");
+            let reply = super::super::test_send_keys(&keys, 0, "", "Google Chrome");
             assert!(
                 reply == "LOST_FOCUS 0" || reply == ACCESSIBILITY_OFF,
                 "{reply}"
@@ -2048,6 +2238,264 @@ mod tests {
             "Eaglesoft",
         );
         assert_eq!(state, "MISMATCH");
+    }
+
+    fn three() -> Result<Vec<u8>, String> {
+        Ok(vec![1, 2, 3])
+    }
+
+    #[test]
+    fn a_key_shape_allows_only_known_modifiers_named_keys_and_one_printable_character() {
+        for good in ["3", "b", "+", "{", " ", "tab", "enter", "f12", "é"] {
+            assert_eq!(valid_key_shape(&key(good, &[])), Ok(()), "{good:?}");
+        }
+        assert_eq!(
+            valid_key_shape(&key("3", &["ctrl", "alt", "shift"])),
+            Ok(())
+        );
+        for bad in [
+            "", "ab", "33", "f13", "F1", "{TAB}", "\u{0}", "\t", "\r", "\n", "\u{1f}", "\u{7f}",
+            "😀",
+        ] {
+            assert_eq!(
+                valid_key_shape(&key(bad, &[])),
+                Err("unknown key".into()),
+                "{bad:?}"
+            );
+        }
+        for mods in [&["cmd"][..], &["Ctrl"], &["ctrl", "ctrl"], &[""]] {
+            assert_eq!(
+                valid_key_shape(&key("3", mods)),
+                Err("unknown modifier".into()),
+                "{mods:?}"
+            );
+        }
+    }
+
+    // why: [valid, invalid] must type nothing, and must not even look at the front window.
+    #[test]
+    fn a_bad_key_anywhere_refuses_the_phrase_before_stop_lock_focus_or_any_key() {
+        static LOCK: AtomicBool = AtomicBool::new(false);
+        let started = Cell::new(false);
+        let sent = Cell::new(0);
+        let plans: Result<Vec<u8>, String> = [key("3", &[]), key("\t", &[])]
+            .iter()
+            .map(|k| valid_key_shape(k).map(|()| 0u8))
+            .collect();
+        let reply = send_plan(
+            plans,
+            &LOCK,
+            || true,
+            || {
+                started.set(true);
+                Ok(())
+            },
+            |_, _| None,
+            |_, _, _| {
+                sent.set(sent.get() + 1);
+                Ok(())
+            },
+            0,
+        );
+        assert_eq!(reply, "ERR unknown key");
+        assert!(!started.get());
+        assert_eq!(sent.get(), 0);
+        assert!(!LOCK.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn stop_is_read_before_the_lock_and_before_any_focus_or_permission_check() {
+        static LOCK: AtomicBool = AtomicBool::new(false);
+        let started = Cell::new(false);
+        let reply = send_plan(
+            three(),
+            &LOCK,
+            || true,
+            || {
+                started.set(true);
+                Err::<(), _>("ERR Accessibility permission is off".to_string())
+            },
+            |_, _| None,
+            |_, _, _| Ok(()),
+            0,
+        );
+        assert_eq!(reply, "STOPPED 0");
+        assert!(!started.get());
+    }
+
+    #[test]
+    fn a_second_send_while_one_is_typing_is_refused_with_no_key_and_no_focus_check() {
+        static LOCK: AtomicBool = AtomicBool::new(false);
+        let held = TypingGuard::take(&LOCK).unwrap();
+        let started = Cell::new(false);
+        let sent = Cell::new(0);
+        let attempt = || {
+            send_plan(
+                three(),
+                &LOCK,
+                || false,
+                || {
+                    started.set(true);
+                    Ok(())
+                },
+                |_, _| None,
+                |_, _, _| {
+                    sent.set(sent.get() + 1);
+                    Ok(())
+                },
+                0,
+            )
+        };
+        assert_eq!(attempt(), TYPING_BUSY);
+        assert!(!started.get());
+        assert_eq!(sent.get(), 0);
+        drop(held);
+        assert_eq!(attempt(), "OK");
+        assert_eq!(sent.get(), 3);
+        assert!(!LOCK.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_send_inside_another_send_is_refused_so_keys_never_interleave() {
+        static LOCK: AtomicBool = AtomicBool::new(false);
+        let inner = RefCell::new(Vec::new());
+        let reply = send_plan(
+            three(),
+            &LOCK,
+            || false,
+            || Ok(()),
+            |_, _| None,
+            |_, _, _| {
+                let nested = send_plan(
+                    three(),
+                    &LOCK,
+                    || false,
+                    || Ok(()),
+                    |_, _| None,
+                    |_, _, _| Ok(()),
+                    0,
+                );
+                inner.borrow_mut().push(nested);
+                Ok(())
+            },
+            0,
+        );
+        assert_eq!(reply, "OK");
+        assert_eq!(*inner.borrow(), [TYPING_BUSY; 3]);
+    }
+
+    #[test]
+    fn a_panic_while_typing_still_frees_the_typing_lock() {
+        static LOCK: AtomicBool = AtomicBool::new(false);
+        let crashed = std::panic::catch_unwind(|| {
+            send_plan(
+                three(),
+                &LOCK,
+                || false,
+                || Ok(()),
+                |_, _| None,
+                |_, _, _| panic!("typing failed"),
+                0,
+            )
+        });
+        assert!(crashed.is_err());
+        assert!(!LOCK.load(Ordering::SeqCst));
+        assert!(TypingGuard::take(&LOCK).is_some());
+    }
+
+    #[test]
+    fn a_key_test_cancel_stops_the_running_test_between_keys() {
+        static LOCK: AtomicBool = AtomicBool::new(false);
+        let runs = RunStops::new();
+        let run = runs.begin();
+        let sent = Cell::new(0);
+        let reply = send_plan(
+            three(),
+            &LOCK,
+            || runs.stopped(run),
+            || Ok(()),
+            |_, _| None,
+            |_, _, _| {
+                sent.set(sent.get() + 1);
+                if sent.get() == 2 {
+                    runs.stop();
+                }
+                Ok(())
+            },
+            0,
+        );
+        assert_eq!(reply, "STOPPED 2");
+        assert_eq!(sent.get(), 2);
+    }
+
+    #[test]
+    fn an_old_key_test_cancel_never_stops_a_later_test() {
+        let runs = RunStops::new();
+        runs.stop();
+        let first = runs.begin();
+        assert!(!runs.stopped(first));
+        runs.stop();
+        assert!(runs.stopped(first));
+        let second = runs.begin();
+        assert!(!runs.stopped(second));
+    }
+
+    #[test]
+    fn the_wait_between_keys_is_capped_at_one_second_and_skipped_after_the_last_key() {
+        for (delay, want) in [(5_000, 1_000), (40, 40), (0, 0)] {
+            static LOCK: AtomicBool = AtomicBool::new(false);
+            let pauses = RefCell::new(Vec::new());
+            let reply = send_plan(
+                three(),
+                &LOCK,
+                || false,
+                || Ok(()),
+                |_, _| None,
+                |_, _, pause: Duration| {
+                    pauses.borrow_mut().push(pause.as_millis() as u64);
+                    Ok(())
+                },
+                delay,
+            );
+            assert_eq!(reply, "OK");
+            assert_eq!(*pauses.borrow(), [want, want, 0], "delay {delay}");
+        }
+        assert_eq!(pause_after(0, 1, 50), Duration::ZERO);
+    }
+
+    #[test]
+    fn only_the_same_outer_window_and_the_same_exam_window_pass() {
+        let eq = |a: &u32, b: &u32| a == b;
+        assert!(same_target(&1, &10, Some((1, 10)), eq));
+        assert!(!same_target(&1, &10, Some((1, 11)), eq));
+        assert!(!same_target(&1, &10, Some((2, 10)), eq));
+        assert!(!same_target(&1, &10, None, eq));
+    }
+
+    // why: two exams for two patients can sit in one Eaglesoft window; a switch must stop typing.
+    #[test]
+    fn a_switch_to_another_matching_exam_in_the_same_window_stops_typing() {
+        static LOCK: AtomicBool = AtomicBool::new(false);
+        let front = Cell::new((1u32, 10u32));
+        let sent = Cell::new(0);
+        let reply = send_plan(
+            three(),
+            &LOCK,
+            || false,
+            || Ok(front.get()),
+            |(outer, exam), sent| {
+                (!same_target(outer, exam, Some(front.get()), |a, b| a == b))
+                    .then(|| format!("LOST_FOCUS {sent}"))
+            },
+            |_, _, _| {
+                sent.set(sent.get() + 1);
+                front.set((1, 11));
+                Ok(())
+            },
+            0,
+        );
+        assert_eq!(reply, "LOST_FOCUS 1");
+        assert_eq!(sent.get(), 1);
     }
 
     #[cfg(target_os = "windows")]

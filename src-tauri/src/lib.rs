@@ -16,14 +16,42 @@ pub struct Key {
     pub mods: Vec<String>,
 }
 
+// why: every command names the windows that may call it, checked before any key, hotkey,
+// credential, or file is touched. Unknown commands and unknown windows get nothing.
+fn may_call(command: &str, label: &str) -> bool {
+    match command {
+        "send_keys" | "stop_typing" | "focus_check" | "set_hotkey" | "read_api_keys"
+        | "show_settings" | "hide_pill" => label == "pill",
+        "save_settings" | "test_send_keys" | "stop_test_typing" | "set_api_key"
+        | "clear_api_keys" => label == "settings",
+        "load_settings" | "api_key_status" | "detect_foreground" => {
+            matches!(label, "settings" | "pill")
+        }
+        _ => false,
+    }
+}
+
+// why: the error names the command, never its arguments, which may hold keys or titles.
+fn gated<T>(label: &str, command: &str, run: impl FnOnce() -> T) -> Result<T, String> {
+    if may_call(command, label) {
+        Ok(run())
+    } else {
+        Err(format!("this window may not call {command}"))
+    }
+}
+
 #[tauri::command]
 async fn send_keys(
+    window: Window,
     keys: Vec<Key>,
     delay_ms: u64,
     window_match: String,
     program_match: String,
     token: u64,
 ) -> String {
+    if !may_call("send_keys", window.label()) {
+        return "ERR typing runs only from the pill".into();
+    }
     tauri::async_runtime::spawn_blocking(move || {
         keys::send_keys(&keys, delay_ms, &window_match, &program_match, token)
     })
@@ -33,12 +61,12 @@ async fn send_keys(
 
 // why: the pill checks the window before Live mode and Settings runs the office check; no other window may look.
 fn may_detect_foreground(label: &str) -> bool {
-    matches!(label, "settings" | "pill")
+    may_call("detect_foreground", label)
 }
 
 // why: only the Settings key tester, run by a person at the chart, may send test keys.
 fn may_test_send_keys(label: &str) -> bool {
-    label == "settings"
+    may_call("test_send_keys", label)
 }
 
 #[tauri::command]
@@ -72,13 +100,25 @@ async fn test_send_keys(
 }
 
 #[tauri::command]
-fn stop_typing(up_to: u64) {
-    keys::stop_typing(up_to);
+fn stop_typing(window: Window, up_to: u64) -> Result<(), String> {
+    gated(window.label(), "stop_typing", || keys::stop_typing(up_to))
+}
+
+// why: Cancel in the Settings key tester stops a test that is typing, between keys.
+#[tauri::command]
+fn stop_test_typing(window: Window) -> Result<(), String> {
+    gated(window.label(), "stop_test_typing", keys::stop_test_typing)
 }
 
 #[tauri::command]
-fn focus_check(window_match: String, program_match: String) -> &'static str {
-    keys::focus_check(&window_match, &program_match)
+fn focus_check(
+    window: Window,
+    window_match: String,
+    program_match: String,
+) -> Result<&'static str, String> {
+    gated(window.label(), "focus_check", || {
+        keys::focus_check(&window_match, &program_match)
+    })
 }
 
 fn settings_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -109,17 +149,36 @@ fn load_settings_at(path: &std::path::Path, store: &dyn secrets::Store) -> Resul
     }
     match secrets::strip_keys(&raw) {
         Ok((cleaned, true)) => {
-            // why: a failed move leaves the old file as it was; the next launch tries again.
-            // A failed rewrite is ignored too: keys are already in the store, and the next
-            // launch tries the cleanup again instead of refusing to open.
-            if secrets::move_old_keys(&raw, store).is_ok() {
-                let _ = write_settings(path, &cleaned);
+            // why: a failed move leaves the old file as it was, and a failed rewrite leaves it
+            // too (the keys are already in the store); the next load tries again. Either way a
+            // key is still in plain text on disk, so the reply says so and Live mode waits.
+            let moved =
+                secrets::move_old_keys(&raw, store).and_then(|()| write_settings(path, &cleaned));
+            match moved {
+                Ok(()) => Ok(cleaned),
+                Err(_) => flag_plaintext_key(&cleaned),
             }
-            Ok(cleaned)
         }
         Ok((cleaned, false)) => Ok(cleaned),
         Err(e) => Err(e.into()),
     }
+}
+
+pub const MIGRATION_ERROR: &str = "Could not finish moving an older API key out of settings.json. Fix permissions or credential storage, then reload Settings before using Live mode.";
+
+// why: fixed text only, never a key or the file, so the windows can warn without seeing a secret (INV-5).
+fn flag_plaintext_key(cleaned: &str) -> Result<String, String> {
+    let mut value: serde_json::Value =
+        serde_json::from_str(cleaned).map_err(|_| MIGRATION_ERROR.to_string())?;
+    let root = value
+        .as_object_mut()
+        .ok_or_else(|| MIGRATION_ERROR.to_string())?;
+    root.insert(secrets::PLAINTEXT_KEY_REMAINING.into(), true.into());
+    root.insert(
+        secrets::MIGRATION_ERROR_FIELD.into(),
+        MIGRATION_ERROR.into(),
+    );
+    serde_json::to_string(&value).map_err(|_| MIGRATION_ERROR.to_string())
 }
 
 // why: only a missing file is None; any other read error stops a write, so an unreadable
@@ -173,46 +232,64 @@ fn clear_api_keys_at(
 }
 
 #[tauri::command]
-fn load_settings(app: AppHandle) -> Result<String, String> {
-    load_settings_at(&settings_path(&app)?, &secrets::OsStore)
+fn load_settings(app: AppHandle, window: Window) -> Result<String, String> {
+    gated(window.label(), "load_settings", || {
+        load_settings_at(&settings_path(&app)?, &secrets::OsStore)
+    })?
 }
 
 #[tauri::command]
-fn save_settings(app: AppHandle, json: String) -> Result<(), String> {
-    save_settings_at(&settings_path(&app)?, &json, &secrets::OsStore)
+fn save_settings(app: AppHandle, window: Window, json: String) -> Result<(), String> {
+    gated(window.label(), "save_settings", || {
+        save_settings_at(&settings_path(&app)?, &json, &secrets::OsStore)
+    })?
 }
 
 #[tauri::command]
 fn read_api_keys(window: Window) -> Result<BTreeMap<String, String>, String> {
-    secrets::read_for(window.label(), &secrets::OsStore)
+    gated(window.label(), "read_api_keys", || {
+        secrets::read_for(window.label(), &secrets::OsStore)
+    })?
 }
 
 #[tauri::command]
-fn api_key_status() -> Result<secrets::KeyStatus, String> {
-    secrets::status(&secrets::OsStore)
+fn api_key_status(window: Window) -> Result<secrets::KeyStatus, String> {
+    gated(window.label(), "api_key_status", || {
+        secrets::status(&secrets::OsStore)
+    })?
 }
 
 #[tauri::command]
 fn set_api_key(window: Window, name: String, value: String) -> Result<(), String> {
-    secrets::set_for(window.label(), &secrets::OsStore, &name, &value)
+    gated(window.label(), "set_api_key", || {
+        secrets::set_for(window.label(), &secrets::OsStore, &name, &value)
+    })?
 }
 
 #[tauri::command]
 fn clear_api_keys(app: AppHandle, window: Window) -> Result<(), String> {
-    let path = settings_path(&app)?;
-    clear_api_keys_at(
-        window.label(),
-        &path,
-        &secrets::OsStore,
-        &secrets::KEY_NAMES,
-    )
+    gated(window.label(), "clear_api_keys", || {
+        let path = settings_path(&app)?;
+        clear_api_keys_at(
+            window.label(),
+            &path,
+            &secrets::OsStore,
+            &secrets::KEY_NAMES,
+        )
+    })?
 }
 
 #[derive(Default)]
 struct Hotkey(Mutex<Option<String>>);
 
 #[tauri::command]
-fn set_hotkey(app: AppHandle, state: tauri::State<Hotkey>, hotkey: String) -> Result<(), String> {
+fn set_hotkey(
+    app: AppHandle,
+    window: Window,
+    state: tauri::State<Hotkey>,
+    hotkey: String,
+) -> Result<(), String> {
+    gated(window.label(), "set_hotkey", || ())?;
     let shortcuts = app.global_shortcut();
     let mut current = state.0.lock().map_err(|_| "hotkey state is broken")?;
     change_hotkey(
@@ -261,8 +338,13 @@ fn hotkey_event_name(state: ShortcutState) -> &'static str {
     }
 }
 
+// why: the tray calls open_settings directly in Rust; over IPC only the pill may open Settings.
 #[tauri::command]
-fn show_settings(app: AppHandle) {
+fn show_settings(app: AppHandle, window: Window) -> Result<(), String> {
+    gated(window.label(), "show_settings", || open_settings(&app))
+}
+
+fn open_settings(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("settings") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -271,10 +353,12 @@ fn show_settings(app: AppHandle) {
 }
 
 #[tauri::command]
-fn hide_pill(app: AppHandle) {
-    if let Some(window) = app.get_webview_window("pill") {
-        keys::hide(&window);
-    }
+fn hide_pill(app: AppHandle, window: Window) -> Result<(), String> {
+    gated(window.label(), "hide_pill", || {
+        if let Some(pill) = app.get_webview_window("pill") {
+            keys::hide(&pill);
+        }
+    })
 }
 
 fn show_pill(app: &AppHandle) {
@@ -331,6 +415,7 @@ pub fn run() {
             focus_check,
             detect_foreground,
             test_send_keys,
+            stop_test_typing,
             load_settings,
             save_settings,
             read_api_keys,
@@ -366,7 +451,7 @@ pub fn run() {
             }
             tray.on_menu_event(|app, event| match event.id.as_ref() {
                 "pill" => show_pill(app),
-                "settings" => show_settings(app.clone()),
+                "settings" => open_settings(app),
                 "update" => {
                     tauri::async_runtime::spawn(check_update(app.clone(), true));
                 }
@@ -689,6 +774,143 @@ mod tests {
         assert!(!may_test_send_keys("pill"));
         assert!(!may_test_send_keys("main"));
         assert!(!may_test_send_keys(""));
+    }
+
+    #[test]
+    fn each_command_answers_only_the_windows_that_need_it() {
+        let pill = [
+            "send_keys",
+            "stop_typing",
+            "focus_check",
+            "set_hotkey",
+            "read_api_keys",
+            "show_settings",
+            "hide_pill",
+        ];
+        let settings = [
+            "save_settings",
+            "test_send_keys",
+            "stop_test_typing",
+            "set_api_key",
+            "clear_api_keys",
+        ];
+        let both = ["load_settings", "api_key_status", "detect_foreground"];
+        for command in pill {
+            assert!(may_call(command, "pill"), "{command}");
+            assert!(!may_call(command, "settings"), "{command}");
+        }
+        for command in settings {
+            assert!(may_call(command, "settings"), "{command}");
+            assert!(!may_call(command, "pill"), "{command}");
+        }
+        for command in both {
+            assert!(
+                may_call(command, "settings") && may_call(command, "pill"),
+                "{command}"
+            );
+        }
+        for command in pill.iter().chain(&settings).chain(&both) {
+            for label in ["main", "", "Settings", "PILL", "settings "] {
+                assert!(!may_call(command, label), "{command} {label:?}");
+            }
+        }
+        assert!(!may_call("unknown_command", "settings"));
+        assert!(!may_call("unknown_command", "pill"));
+    }
+
+    // why: a refused window must not reach any key, hotkey, credential, or file step.
+    #[test]
+    fn a_refused_window_never_runs_the_command() {
+        for (command, label) in [
+            ("send_keys", "settings"),
+            ("set_hotkey", "settings"),
+            ("read_api_keys", "settings"),
+            ("save_settings", "pill"),
+            ("test_send_keys", "pill"),
+            ("stop_test_typing", "pill"),
+            ("set_api_key", "pill"),
+            ("clear_api_keys", "pill"),
+            ("load_settings", "main"),
+        ] {
+            let ran = std::cell::Cell::new(false);
+            let err = gated(label, command, || ran.set(true)).unwrap_err();
+            assert!(!ran.get(), "{command} ran for {label}");
+            assert!(err.contains(command));
+        }
+        let ran = std::cell::Cell::new(false);
+        gated("pill", "send_keys", || ran.set(true)).unwrap();
+        assert!(ran.get());
+    }
+
+    fn flags(loaded: &str) -> (Option<bool>, Option<String>) {
+        let value: serde_json::Value = serde_json::from_str(loaded).unwrap();
+        (
+            value["plaintextKeyRemaining"].as_bool(),
+            value["migrationError"].as_str().map(str::to_string),
+        )
+    }
+
+    #[test]
+    fn a_failed_key_move_keeps_the_file_and_flags_the_load_without_quoting_the_key() {
+        let path = temp_settings("flag-move");
+        let loaded = load_settings_at(&path, &Broken).unwrap();
+        assert_eq!(flags(&loaded), (Some(true), Some(MIGRATION_ERROR.into())));
+        assert!(!loaded.contains("sk-old") && loaded.contains("m1"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), OLD);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_rewrite_keeps_the_moved_key_and_flags_the_load_until_a_reload_works() {
+        let path = temp_settings("flag-write");
+        let dir = path.parent().unwrap().to_path_buf();
+        set_mode(&dir, 0o500);
+        let store = Memory::default();
+        let loaded = load_settings_at(&path, &store);
+        set_mode(&dir, 0o700);
+        let loaded = loaded.unwrap();
+        assert_eq!(flags(&loaded), (Some(true), Some(MIGRATION_ERROR.into())));
+        assert!(!loaded.contains("sk-old"));
+        assert_eq!(
+            store.get("OPENAI_API_KEY").unwrap().as_deref(),
+            Some("sk-old")
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), OLD);
+        let reloaded = load_settings_at(&path, &store).unwrap();
+        assert_eq!(flags(&reloaded), (None, None));
+        assert!(!fs::read_to_string(&path).unwrap().contains("sk-old"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_reload_after_the_store_recovers_clears_the_flags() {
+        let path = temp_settings("flag-recover");
+        let store = Flaky::default();
+        assert_eq!(
+            flags(&load_settings_at(&path, &store).unwrap()).0,
+            Some(true)
+        );
+        store.works.set(true);
+        let loaded = load_settings_at(&path, &store).unwrap();
+        assert_eq!(flags(&loaded), (None, None));
+        assert!(!fs::read_to_string(&path).unwrap().contains("sk-old"));
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_load_only_flags_are_never_saved_or_read_back_from_disk() {
+        let path = temp_settings("flag-save");
+        fs::remove_file(&path).unwrap();
+        let json = format!(
+            r#"{{"mic":"m2","plaintextKeyRemaining":true,"migrationError":"{MIGRATION_ERROR}"}}"#
+        );
+        save_settings_at(&path, &json, &Memory::default()).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"mic":"m2"}"#);
+        fs::write(&path, &json).unwrap();
+        let loaded = load_settings_at(&path, &Memory::default()).unwrap();
+        assert_eq!(flags(&loaded), (None, None));
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

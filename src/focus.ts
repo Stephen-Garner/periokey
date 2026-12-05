@@ -47,6 +47,12 @@ const KNOWN_HELPER_ERRORS = new Set([
   "typing thread stopped",
   "key not on a US keyboard",
 ]);
+// why: fixed error codes from the helpers become plain words for the office.
+const HELPER_ERROR_CODES = new Map([
+  ["invalid_key", "a key in the phrase is not allowed"],
+  ["send_failed", "Windows blocked the keystroke"],
+  ["typing_busy", "another typing run was still going"],
+]);
 const MODIFIER_HELD =
   /^(?:MODIFIER_HELD (\d+)|ERR Ctrl, Alt, Shift, or (?:Windows|Command) key held down after (\d+) keys)$/;
 
@@ -55,7 +61,10 @@ function safeHelperError(reply: string): string {
   if (held)
     return `a Ctrl, Alt, Shift, Windows, or Command key was held down after ${held[1] ?? held[2]} keys`;
   const text = reply.startsWith("ERR ") ? reply.slice(4) : "";
-  return KNOWN_HELPER_ERRORS.has(text) ? text : HELPER_ERROR;
+  return (
+    HELPER_ERROR_CODES.get(text) ??
+    (KNOWN_HELPER_ERRORS.has(text) ? text : HELPER_ERROR)
+  );
 }
 
 // why: console lines carry only counts and fixed helper error text, never titles or words.

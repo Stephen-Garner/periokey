@@ -5,6 +5,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub const KEY_NAMES: [&str; 2] = ["OPENAI_API_KEY", "DEEPGRAM_API_KEY"];
+// why: load_settings adds these when an old key could not leave settings.json; they describe
+// this load only, so they are dropped from every save and every load before being added.
+pub const PLAINTEXT_KEY_REMAINING: &str = "plaintextKeyRemaining";
+pub const MIGRATION_ERROR_FIELD: &str = "migrationError";
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 const SERVICE: &str = "PerioKey";
 
@@ -21,9 +25,17 @@ pub struct KeyStatus {
     pub deepgram: bool,
 }
 
-/// Removes every API key from a settings file. Returns the cleaned JSON and whether a key was found.
+/// Removes every API key from a settings file, at any depth, and the load-only migration
+/// fields. Returns the cleaned JSON and whether a key was found.
 pub fn strip_keys(json: &str) -> Result<(String, bool), &'static str> {
-    strip(json, &KEY_NAMES)
+    let (cleaned, found) = strip(json, &KEY_NAMES)?;
+    let mut value: Value = serde_json::from_str(&cleaned).map_err(|_| "could not save settings")?;
+    if let Some(root) = value.as_object_mut() {
+        root.remove(PLAINTEXT_KEY_REMAINING);
+        root.remove(MIGRATION_ERROR_FIELD);
+    }
+    let cleaned = serde_json::to_string(&value).map_err(|_| "could not save settings")?;
+    Ok((cleaned, found))
 }
 
 /// Removes only the named keys; the cleaned JSON, or None when none of them was there.
@@ -34,19 +46,48 @@ pub fn strip_named(json: &str, names: &[&str]) -> Result<Option<String>, &'stati
 
 fn strip(json: &str, names: &[&str]) -> Result<(String, bool), &'static str> {
     let mut value: Value = serde_json::from_str(json).map_err(|_| "settings are not valid JSON")?;
-    let mut found = false;
-    if let Some(root) = value.as_object_mut() {
-        for name in names {
-            found |= root.remove(*name).is_some();
-        }
-        if let Some(env) = root.get_mut("env").and_then(Value::as_object_mut) {
-            for name in names {
-                found |= env.remove(*name).is_some();
-            }
-        }
-    }
+    let found = strip_value(&mut value, names);
     let cleaned = serde_json::to_string(&value).map_err(|_| "could not save settings")?;
     Ok((cleaned, found))
+}
+
+// why: a key pasted into profileEdits, customProfiles, or any nested list must not reach disk either (INV-5).
+fn strip_value(value: &mut Value, names: &[&str]) -> bool {
+    let mut found = false;
+    match value {
+        Value::Object(map) => {
+            for name in names {
+                found |= map.remove(*name).is_some();
+            }
+            for child in map.values_mut() {
+                found |= strip_value(child, names);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                found |= strip_value(child, names);
+            }
+        }
+        _ => {}
+    }
+    found
+}
+
+// why: the first non-blank copy of a key found anywhere, depth first, for keys nested where
+// the env and top level did not hold one.
+fn find_nested<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
+    match value {
+        Value::Object(map) => {
+            let here = map
+                .get(name)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty());
+            here.or_else(|| map.values().find_map(|child| find_nested(child, name)))
+        }
+        Value::Array(items) => items.iter().find_map(|child| find_nested(child, name)),
+        _ => None,
+    }
 }
 
 /// Moves each key an older build left in settings.json into the store, before the file loses it.
@@ -59,7 +100,8 @@ pub fn move_old_keys(json: &str, store: &dyn Store) -> Result<(), String> {
             .flatten()
             .filter_map(Value::as_str)
             .map(str::trim)
-            .find(|value| !value.is_empty());
+            .find(|value| !value.is_empty())
+            .or_else(|| find_nested(&old, name));
         if let Some(value) = found {
             if store.get(name)?.is_none() {
                 store.set(name, value)?;
@@ -332,6 +374,48 @@ pub mod tests {
         assert_eq!(value["mic"], "m1");
         let (_, again) = strip_keys(&cleaned).unwrap();
         assert!(!again);
+    }
+
+    #[test]
+    fn keys_nested_anywhere_are_stripped() {
+        let old = r#"{"OPENAI_API_KEY":"sk-top","env":{"DEEPGRAM_API_KEY":"dg-env"},"profileEdits":{"eaglesoft":{"OPENAI_API_KEY":"sk-edit","window_match":"Perio"}},"customProfiles":[{"id":"x","env":{"DEEPGRAM_API_KEY":"dg-custom"}},[{"OPENAI_API_KEY":"sk-deep"}]],"mic":"m1"}"#;
+        let (cleaned, found) = strip_keys(old).unwrap();
+        assert!(found);
+        for secret in ["sk-top", "dg-env", "sk-edit", "dg-custom", "sk-deep"] {
+            assert!(!cleaned.contains(secret), "{secret} kept");
+        }
+        let value: Value = serde_json::from_str(&cleaned).unwrap();
+        assert_eq!(value["profileEdits"]["eaglesoft"]["window_match"], "Perio");
+        assert_eq!(value["customProfiles"][0]["id"], "x");
+        assert_eq!(value["mic"], "m1");
+        for nested in [
+            r#"{"profileEdits":{"a":{"OPENAI_API_KEY":"sk-1"}}}"#,
+            r#"{"customProfiles":[{"DEEPGRAM_API_KEY":"dg-1"}]}"#,
+            r#"[{"OPENAI_API_KEY":"sk-1"}]"#,
+        ] {
+            let (cleaned, found) = strip_keys(nested).unwrap();
+            assert!(found, "{nested}");
+            assert!(!cleaned.contains("sk-1") && !cleaned.contains("dg-1"));
+        }
+    }
+
+    // why: a key that only sat in a nested place must reach the store before the file loses it.
+    #[test]
+    fn a_key_found_only_in_a_nested_place_still_moves_to_the_store() {
+        let store = Memory::default();
+        let old = r#"{"profileEdits":{"a":{"OPENAI_API_KEY":" "}},"customProfiles":[{"OPENAI_API_KEY":"sk-nested"}]}"#;
+        move_old_keys(old, &store).unwrap();
+        assert_eq!(
+            store.get("OPENAI_API_KEY").unwrap().as_deref(),
+            Some("sk-nested")
+        );
+        let preferred = r#"{"env":{"OPENAI_API_KEY":"sk-env"},"customProfiles":[{"OPENAI_API_KEY":"sk-nested"}]}"#;
+        let store = Memory::default();
+        move_old_keys(preferred, &store).unwrap();
+        assert_eq!(
+            store.get("OPENAI_API_KEY").unwrap().as_deref(),
+            Some("sk-env")
+        );
     }
 
     #[test]
