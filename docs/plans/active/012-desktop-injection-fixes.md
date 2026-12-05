@@ -53,6 +53,11 @@ Fix all Area B security and spec-compliance sweep findings across Windows/macOS 
 - 2026-12-04 (builder 012-1 R1): `keys::queue_test_send` takes the key test's run number, then hands the typing to `spawn_blocking`, so a Cancel that lands while the test waits for a worker thread stops it before key 0. A Cancel that reaches Rust before the `test_send_keys` call itself is still missed (unchanged from above).
 - 2026-12-04 (builder 012-1 R1): `win-helper.ps1` `RunKeys` takes a `pause` that runs before each key after the first, ahead of that key's Stop, focus, and modifier checks, so focus is still checked right before the key. `WaitBetweenKeys` cuts the wait into 10 ms slices that watch the hotkey and Stop. The PowerShell path now also skips the wait after the final key.
 - 2026-12-04 (builder 012-1 R1): Lone UTF-16 surrogates are refused in keys and in both matches (`\p{Cs}`); paired surrogates (emoji) in a match stay allowed.
+- Task 2 (builder): plain-text-key block reuses `setConfigBlock` (pausing Practice and Live cleanly on one block path).
+- Task 2 (builder): `settings-changed` stops the mic and sets a `Paused: reloading settings` block immediately; `createSettingsReload` drops stale reads/errors while a newer reload runs.
+- Task 2 (builder): `stop_test_typing` fires only while native `test_send_keys` is in flight; a cancelled run never marks passed, even on `OK`.
+- Task 2 (builder): patient-title guard also covers Mark verified (`withVerifiedFlag`); `exportProfileJson` throws `PATIENT_TITLE_ERROR`; chart-ID match requires `#`, letter-dash prefix, or 3+ digits so `SoftDent (v16)` stays allowed.
+- Task 2 (builder): Settings migration warning mounts in TS under `#micHint` (no HTML edit) and hides after a successful Save; `shouldOpenMic` lives in `mic-sync.ts` and is served to `public/app.js`.
 
 ## Review
 

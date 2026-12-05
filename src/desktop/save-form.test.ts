@@ -22,6 +22,7 @@ import {
   type MicView,
   type SettingsForm,
 } from "./save-form.ts";
+import { PATIENT_TITLE_ERROR } from "./custom-profiles.ts";
 
 function fakeForm(values: Record<FieldId, string>): {
   form: SettingsForm;
@@ -894,4 +895,75 @@ test("overlapping mic list refreshes show only the newest list", async () => {
     last?.options.map((o) => o.value),
     ["", "usb-headset"],
   );
+});
+
+const PATIENT_TITLES = [
+  "New Perio Exam for - Jane Doe (12345)",
+  "Chart for - John Smith",
+  "Perio Exam - Smith, Jane (P-4821)",
+  "Perio Chart for: Maria Lopez",
+  "Perio Exam (#456)",
+];
+
+const GENERIC_TITLES = [
+  "Perio Exam",
+  "Patterson Eaglesoft",
+  "Open Dental",
+  "Dentrix - Perio Chart",
+  "Curve Hero (Perio)",
+  "tab32",
+];
+
+test("INV-3: Save refuses a window title that names a patient, writes nothing, and never repeats the title", async () => {
+  for (const title of PATIENT_TITLES) {
+    const commands: string[] = [];
+    let refilled = false;
+    const { form } = fakeForm({
+      provider: "deepgram",
+      openaiKey: "sk-typed",
+      deepgramKey: "",
+      hotkey: "F9",
+      profile: "eaglesoft",
+      mic: "",
+    });
+    const note = await saveForm({
+      form: {
+        ...form,
+        keyFields: () => [{ value: title, dataset: { key: "window_match" } }],
+      },
+      settings: settingsFrom(""),
+      invoke: async <T>(command: string) => {
+        commands.push(command);
+        return null as T;
+      },
+      keysSaved: () => {},
+      refill: () => {
+        refilled = true;
+      },
+      announce: async () => {},
+    });
+    assert.equal(note, PATIENT_TITLE_ERROR, title);
+    assert.deepEqual(commands, [], title);
+    assert.equal(refilled, false, title);
+    for (const part of [
+      "Jane",
+      "John",
+      "Smith",
+      "Maria",
+      "12345",
+      "4821",
+      "456",
+    ])
+      assert.equal(note.includes(part), false, `${title}: ${part}`);
+  }
+});
+
+test("INV-3: Save accepts generic dental software window titles", async () => {
+  for (const title of GENERIC_TITLES) {
+    const { note, next } = await saveEdit(settingsFrom(""), {
+      window_match: title,
+    });
+    assert.equal(note, "Saved.", title);
+    assert.equal(next?.profileEdits.eaglesoft?.window_match, title);
+  }
 });
