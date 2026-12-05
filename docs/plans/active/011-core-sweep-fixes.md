@@ -46,3 +46,6 @@ Land all 10 Area A core runtime security and spec-compliance sweep fixes carried
 - 2026-12-04 (builder): R4.3 reuses the `starts` gate for mic switches, so any listening change cancels a pending switch. A mic switch while stopped opens no mic and closes the kept one, so the next Start opens the newly chosen mic instead of the old one. `public/app.js` needed no change.
 
 ## Review
+
+Task 1 (`011-1`, PR #141):
+Round 1 (2026-12-04): reviewed a1f2775, changes needed, 3 important (Astra receipt 011-1-586de61e.json, all 11 weakenings allowed, CL-1 ok) and 0 important, 0 nit (Neon High approve, SECURITY: clear).

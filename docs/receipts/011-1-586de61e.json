@@ -1,0 +1,90 @@
+{
+  "task": "011-1",
+  "verdict": "changes needed",
+  "model": "gpt-6.2-astra",
+  "tool": "codex",
+  "at": "2026-12-05T02:52:48.136Z",
+  "session": "/Users/stephengarner/.codex/archived_sessions/rollout-2026-12-04T19-50-42-01a2441c-682e-7b13-9976-c3ba1f5d402f.jsonl",
+  "fingerprints": [
+    {
+      "fingerprint": "64d274868e94f08eb541944ff98578aa501bb546",
+      "commit": "e4e2827b5fadb2094989a14e7c4c2461847f052d"
+    },
+    {
+      "fingerprint": "b495cea8c5ff1f402c5fdd8641604b4f311c853c",
+      "commit": "44478389052a1853e574030c732a96eddd32d4fc"
+    }
+  ],
+  "protectedTests": [
+    {
+      "file": "src/ai-filter.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/chart.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/desktop/host.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/desktop/mic-sync.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/engine.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/injector.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/keymap.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/page-modules.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/parser.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/server.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/stt.test.ts",
+      "ruling": "allowed"
+    }
+  ],
+  "weakenings": [
+    "15a2a78f4e80",
+    "262690447405",
+    "343f0c4e57a6",
+    "5e5c2d6874cf",
+    "87f18dbba3e8",
+    "d1cd1bf127bb",
+    "d2fb9624f7a9",
+    "de9b5e91cbbb",
+    "e2374515583e",
+    "f7a65384b0bf"
+  ],
+  "counts": {
+    "important": 3,
+    "nit": 0,
+    "preExisting": 0
+  },
+  "level": "deep",
+  "security": "open",
+  "checklist": [
+    {
+      "id": "CL-1",
+      "answer": "ok"
+    }
+  ],
+  "slice": 11
+}
