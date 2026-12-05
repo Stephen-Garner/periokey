@@ -52,3 +52,6 @@ Fix all Area B security and spec-compliance sweep findings across Windows/macOS 
 - 2026-12-04 (builder 012-1): `win-helper.ps1` reads stdin on a background C# thread (`PkIn`). Each line keeps the count of `S` lines read before it, so only a Stop sent after a phrase stops it. While keys type, the helper still watches the hotkey and prints H/HR, so PerioKey can send S. The PowerShell send step still waits after the final key (only the Rust path drops that wait); the delay is capped at 1000 ms in both.
 
 ## Review
+
+Task 1 (`012-1`, PR #150):
+Round 1 (2026-12-04): reviewed a85955c, changes needed, 4 important (Astra receipt 012-1-8a363cda.json, LEVEL: deep, SECURITY: open, src/injector.test.ts weakening allowed) and 0 important, 2 nit (Neon High approve, LEVEL: deep, SECURITY: clear, src/injector.test.ts weakening allowed).
