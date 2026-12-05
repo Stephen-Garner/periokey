@@ -3,18 +3,21 @@
 Rewritten by the head agent at the end of each thread. Keep it to 30 lines or fewer (the checker enforces this).
 
 ## Current state
-- 2026-12-04: **Slice 011 is `done` and merged on `main` (PR #141 at `136a415`, 541 Node tests passing).** All 10 Area A core runtime security/spec-compliance sweep fixes (`INV-1` through `INV-7`), `src/server.test.ts`, shared `tooth: true` parser/AI tooth-number tagging, and Stop/capture-loss gated `createPageCapture` + `createMicSwitch` recovery received parallel blind approval in Round 3 from Codex Astra (`docs/receipts/011-1-7a48345e.json`, `0/0`, `LEVEL: deep`, `SECURITY: clear`, `CL-1: ok`) and Gemini 4 Neon High (`0 important, 1 nit`, `SECURITY: clear`).
-- Slices 002 through 009 and Slice 011 are `done` on `main`; Slices 000, 001, and 010 are `parked` per REV-6. All 7 invariants (`INV-1` through `INV-7`) are `protected`. Automated overnight loop is ON with the 25-minute monitor (`docs/decisions/003-loop-monitoring.md`).
+- 2026-12-04: **Slice 012 is built, CI-green, and blind-approved by Gemini 4 Neon High across both tasks, waiting ONLY on Stephen to merge PR #153 (`lead/neon-only-review`).**
+  - **PR #150 (`012-1`, `build/012-rust-injection-fixes` at `b518820`)**: Round 2 approved `0/0` by Gemini 4 Neon High (`LEVEL: deep`, `SECURITY: clear`, weakening allowed); all 3 CI jobs (`CI/checks`, `CI/macos-desktop`, `CI/windows-desktop` with 77 Windows Rust tests + `-SelfTest`) green.
+  - **PR #156 (`012-2`, `build/012-desktop-ui-fixes` at `9583b44`)**: Round 1 approved `0 important, 1 nit` by Gemini 4 Neon High (`LEVEL: standard`, `SECURITY: clear`, all 7 weakenings allowed); all 3 CI jobs green.
+- PR #154 (Neon-only docs/rules) is merged on `main`. PR #153 (`scripts/kit.config.json`: `models.reviewer: "antigravity/gemini-4-neon"`, `models.headAgent: []`, `features.testReasons: "observe"`) waits on Stephen to merge on GitHub because `origin/main` still has `features.testReasons: true` requiring a Codex/Claude JSONL receipt.
+- Slices 002 through 009 and Slice 011 are `done`; Slices 000, 001, and 010 are `parked`. All 7 invariants (`INV-1` through `INV-7`) are `protected`. Automated loop is ON.
 
 ## Open branches
-- `origin/build/000-tauri-desktop`, `origin/build/001-core-engine-2`, and `origin/build/010-core-sweep-fixes`: historical parked reference branches superseded by Slices 002 through 011.
-- `lead/011-thread` (PR #139): Slice 011 head thread record, merged last.
+- `lead/neon-only-review` (PR #153): waiting on Stephen to merge on GitHub.
+- `build/012-rust-injection-fixes` (PR #150) and `build/012-desktop-ui-fixes` (PR #156): approved, CI-green, ready to merge via `merge-pr.mjs` right after PR #153 merges.
+- `lead/012-thread` (PR #148): Slice 012 head draft thread record (stays open until Slice 012 closes and hands off to Slice 013).
+- `origin/build/000-tauri-desktop`, `origin/build/001-core-engine-2`, `origin/build/010-core-sweep-fixes`: historical parked reference branches.
 
 ## Next step
-- Open, build, blind-review with a fresh Gemini 4 Neon High subagent (never Codex Astra), merge, and close **Slice 012**: Area B Desktop Rust backend, Windows/macOS injection, `src/win-helper.ps1`/`src/injector.ts`, and Desktop UI sweep fixes from `docs/plans/logs/010-security-sweep-guide/head-t2-sweep-findings.md`, split cleanly into **2 focused tasks** (`012-1`: `src/injector.ts`, `src/win-helper.ps1`, and `src-tauri/src/` Rust fixes including the macOS `CfRef` null-pointer crash fix, mid-phrase exam HWND/`AXFocusedWindow` guard, IPC `window.label()` scoping, recursive secret stripping, and failed-migration surfacing; `012-2`: `src/desktop/` UI guards for patient window titles, inherited verification reset on target change, immediate stop on BAA revocation, plus Neon High's non-blocking Slice 011 R3 nit in `public/app.js` `openChosenMic` checking `mics.current()`).
-- Then hand off to **Slice 013** (`docs/invariants.md`, `README.md`, `docs/office-setup.md`, and `.github/workflows/release.yml` action SHA pinning).
+- As soon as Stephen merges **PR #153**, merge **PR #150** (`node scripts/merge-pr.mjs 150 --wait 240 --no-clean`), then merge **PR #156** (`node scripts/merge-pr.mjs 156 --wait 240 --no-clean`), close **Slice 012** (updating `reviewer: "antigravity/gemini-4-neon"` on the plan), and hand off to **Slice 013** (`docs/invariants.md`, `README.md`, `docs/office-setup.md`, and `.github/workflows/release.yml` SHA pinning).
 
 ## Watch out for
-- **Do not stop the loop until Slice 013 is `done`!** Slices 012 and 013 are both unblocked; Slices 014 and 015 wait on Stephen (on-site Eaglesoft check and signed HIPAA BAA). Slice 013 will stop the loop cleanly under stop condition #2.
-- Run `cargo fmt --check` and `cargo test --locked` in `src-tauri/` plus `pnpm run build:desktop` and `pnpm test` for Slice 012; remember Windows `SendInput` vs `PostMessage` boundary is already decided in Slice 010's Decision log.
-- Use unique single-token `Task: 012-1` and `Task: 012-2`, `Branch: origin/<branch>`, keep `owns` <= 10 non-broad paths and plan <= 12,288 bytes, and keep findings/weakenings notes <= 300 chars.
+- Never use Codex Astra (`gpt-6.2-astra`) for code reviews; use ONLY fresh blind Gemini 4 Neon High subagents (`AGENTS.md`, `docs/project-rules.md`).
+- Do not stop the loop until Slice 013 is `done`; Slice 013 will stop the loop cleanly under stop condition #2 (Slices 014 and 015 wait on Stephen).
