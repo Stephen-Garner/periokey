@@ -45,6 +45,7 @@ Land all 10 Area A core runtime security and spec-compliance sweep fixes carried
 - 2026-12-04 (builder): R4.1 reads `minus`/`negative` + number and `<number> point <number>` after `tooth`/`teeth` as one `out_of_range` token; `minus` or `point` with no number after stays an ordinary word.
 - 2026-12-04 (builder): R4.3 reuses the `starts` gate for mic switches, so any listening change cancels a pending switch. A mic switch while stopped opens no mic and closes the kept one, so the next Start opens the newly chosen mic instead of the old one. `public/app.js` needed no change.
 - 2026-12-04 (builder, R1): R1.1 lets a sound-alike stand for the number after minus/negative and on either side of point after tooth/teeth ("tooth for point five" rejects too). R1.2 adds `recover` and `deviceChange` to `createPageCapture`; recovery after Stop or capture loss closes the dead mic so the next Start opens a fresh one, while a switch back after Stop does nothing. R1.3 counts "tooth number N" and fillers before N as naming the tooth.
+- 2026-12-04 (builder, R2): R2.2 marks the tooth number on the parser token (`tooth: true`) instead of exporting a second check, so the AI filter reads exactly what the parser decided; at most one "number" word may sit between tooth/teeth and the number. R2.1 passes `live` only to `recover`: `switchBack` already opens at most one mic with no fallback or note, and `replace` closes it after Stop, so it was left alone.
 
 ## Review
 
