@@ -153,6 +153,18 @@ const CORRECTION_WORDS = new Set([
   "correction",
 ]);
 const CORRECTION_VERBS = new Set(["make", "change"]);
+const NEGATIONS = new Set(["no", "not"]);
+
+// why: "three two three, no, four" changes the depths just said, so typing any part of it would chart the wrong number.
+export function negatedDepths(tokens: Token[]): boolean {
+  return tokens.some(
+    (token, i) =>
+      token.kind === "unknown" &&
+      NEGATIONS.has(token.word) &&
+      tokens.slice(0, i).some(isDepth) &&
+      tokens.slice(i + 1).some((later) => later.kind === "number"),
+  );
+}
 
 // why: fast speech glues "2 3" into "23"; real 10 to 15 readings come out alone.
 function splitGluedDigits(digits: string): number[] | null {
@@ -269,9 +281,11 @@ function extractRuns(tokens: Token[]): Action[] {
 
 // why: a depth run inside chatter types only when nothing else in the phrase could change its meaning (INV-1).
 function chatterHazard(tokens: Token[]): string | null {
+  if (negatedDepths(tokens)) return "a correction must be said again plainly";
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     const next = tokens[i + 1];
+    const previous = tokens[i - 1];
     if (token?.kind === "out_of_range")
       return `"${token.word}" is not a depth from 1 to 15`;
     if (
@@ -281,6 +295,13 @@ function chatterHazard(tokens: Token[]): string | null {
       return `${token.value} is not a depth from 1 to 15`;
     if (token?.kind === "command" && token.command !== "bleeding")
       return "back, skip, and pause must be said alone";
+    // why: matches the plain path, so "buccal bleeding three two three" never drops the bleeding mark silently.
+    if (
+      token?.kind === "command" &&
+      token.command === "bleeding" &&
+      !(previous && isDepth(previous))
+    )
+      return "bleeding must follow a depth";
     if (
       token?.kind === "command" &&
       next?.kind === "command" &&

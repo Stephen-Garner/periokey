@@ -118,6 +118,8 @@ test("bleeding said alone marks the last site", () => {
 test("bleeding twice in a row, or before any depth in a longer phrase, is rejected", () => {
   assertStatus("three bleeding bleeding", "reject");
   assertStatus("bleeding three two", "reject");
+  assertStatus("buccal bleeding three two three", "reject");
+  assertStatus("open wider bleeding, three two three", "reject");
 });
 
 test("bleeding does not count toward the depth limit", () => {
@@ -237,6 +239,8 @@ test("a depth run in chatter is rejected whole when the phrase also holds a bad 
     "buccal three two three, change that to four",
     "buccal three two three 3.5",
     "buccal three two three -2",
+    "Three two three, no, four",
+    "three two three not four",
   ])
     assertStatus(text, "reject");
 });

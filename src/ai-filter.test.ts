@@ -39,6 +39,9 @@ test("a lone sound-alike, spoken corrections, and tooth edits go to the AI", () 
     "actually make that 4",
     "redo that tooth as 3 3 2",
     "redo previous tooth as 3 3 2",
+    "Three two three, no, four",
+    "change tooth 3 to four",
+    "tooth sixteen should be three three two",
   ])
     assert.equal(routes(text), true, text);
 });
@@ -57,6 +60,20 @@ test("ordinary conversation, clean fixed-rule runs, and plain rejected numbers n
     "wait, what time is it",
     "sorry about that",
     "put your head back",
+    "I need to change my appointment",
+    "I need to fix my car for work",
+  ])
+    assert.equal(routes(text), false, text);
+});
+
+test("a phrase holding a depth the fixed rules refused never calls the AI, even with a tooth word or correction cue", () => {
+  for (const text of [
+    "buccal three two three sixteen",
+    "buccal three two three zero",
+    "buccal three two three -2",
+    "buccal three two three 3.5",
+    "actually make that sixteen",
+    "lingual 3 2 302",
   ])
     assert.equal(routes(text), false, text);
 });

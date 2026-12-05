@@ -301,11 +301,14 @@ export function createEngine(deps: EngineDeps): Engine {
           'Set "program_match" in the active profile (for example Eaglesoft.exe, or chrome.exe, msedge.exe) to use Live mode.',
       );
     // why: a target nobody checked in the real software could match the wrong window or program, so Live waits for both checks (INV-6).
+    // why: the check covers only the profile's window name; a different TARGET_WINDOW override was never checked.
     const liveProfile = profiles.get(state.profile);
+    const override = config.targetWindow.trim();
     if (
       state.mode === "live" &&
       (!liveProfile ||
         !isKeyVerified(liveProfile, "window_match") ||
+        (override !== "" && override !== liveProfile.window_match.trim()) ||
         !isKeyVerified(liveProfile, "program_match"))
     )
       return stopListening(
