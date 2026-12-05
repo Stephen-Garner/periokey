@@ -75,3 +75,6 @@ Enable safe, PHI-free Live charting and onboarding on the macOS desktop app usin
 - Split Slice 009 into Task 1 (`build/009-macos-desktop`, Claude Opus 5.5 fast mode + dual blind review Astra & Neon High) and Task 2 (`lead/009-macos-ci` for `.github/workflows/`, blind-reviewed by Astra with live CI across Ubuntu, Windows, and macOS).
 
 ## Review
+
+Task 1 (`009-1`, PR #118):
+Round 1 (2026-12-04): reviewed 6752e99, changes needed, 3 important (Astra receipt 009-1-066c7dd3.json) and 1 important, 3 nit (Neon High).
