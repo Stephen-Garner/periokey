@@ -1,6 +1,6 @@
 ---
 id: 10
-status: in_review
+status: parked
 depends_on: [2, 3, 4, 5, 6, 7, 8, 9]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -54,3 +54,4 @@ Task 1 (`010-1`, PR #130):
 Round 1 (2026-12-04): reviewed 59adccf, changes needed, 7 important (Astra receipt 010-1-4bc24d8b.json) and 2 important, 1 nit (Neon High).
 Round 2 (2026-12-04): reviewed 288df9f, changes needed, 3 important (Astra receipt 010-1-99d93eb4.json, all 10 weakenings allowed) and 0 important, 2 nit (Neon High approve).
 Round 3 (2026-12-04): reviewed 248b02e, changes needed, 3 important (Astra receipt 010-1-9a5739aa.json, all 10 weakenings allowed) and 0 important, 0 nit (Neon High approve).
+Round 4 (2026-12-04): reviewed 7265e95, changes needed, 3 important (Astra receipt 010-1-81fb901c.json, all 11 weakenings allowed) and 0 important, 0 nit (Neon High approve). Parked per REV-6 (4/4 task rounds reached); PR #130 closed preserving `origin/build/010-core-sweep-fixes` and remaining work split cleanly into Slices 011, 012, and 013.

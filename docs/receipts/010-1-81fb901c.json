@@ -1,0 +1,110 @@
+{
+  "task": "010-1",
+  "verdict": "changes needed",
+  "model": "gpt-6.2-astra",
+  "tool": "codex",
+  "at": "2026-12-05T02:31:05.705Z",
+  "session": "/Users/stephengarner/.codex/archived_sessions/rollout-2026-12-04T19-28-15-01a24407-dad8-7f51-bfeb-85db052090b7.jsonl",
+  "fingerprints": [
+    {
+      "fingerprint": "c681e37a13aa2d692e7747a3462e68f7855f105d",
+      "commit": "fc34e434b134e8a2eb9f22c682199781087309bf"
+    },
+    {
+      "fingerprint": "1834975b7a450f69b2b99a6234800f50fec6fccd",
+      "commit": "ccd41aad7f25f51b60c03822f3f5cdee27421489"
+    },
+    {
+      "fingerprint": "2f363302788988d2bb334440c2d2da84df59a569",
+      "commit": "a30d237abcecff01236e4244cac9fc319bd109a9"
+    },
+    {
+      "fingerprint": "dfad42835c9c7ff422679f96784a2d389f182786",
+      "commit": "826e7355a2cb8f322d4147a866fa7b271a12471e"
+    },
+    {
+      "fingerprint": "50bf55536149e57e622d1f704b02e774230ab29a",
+      "commit": "8d299e2ecf446e113849e5c281064e495083287a"
+    },
+    {
+      "fingerprint": "9c6844b7111ed3c515db222273f1a5fa23850b96",
+      "commit": "a7ce37fea38dc80096b7a1a7d9577d34ebc918de"
+    },
+    {
+      "fingerprint": "acc3a08849c10a218e7101db389fb510a84f2774",
+      "commit": "637caecf64ab682b90bf80d3c9a91dfa25966ef6"
+    }
+  ],
+  "protectedTests": [
+    {
+      "file": "src/ai-filter.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/chart.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/desktop/host.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/desktop/mic-sync.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/engine.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/injector.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/keymap.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/page-modules.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/parser.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/server.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/stt.test.ts",
+      "ruling": "allowed"
+    }
+  ],
+  "weakenings": [
+    "10249fde91a6",
+    "15a2a78f4e80",
+    "262690447405",
+    "87f18dbba3e8",
+    "a06947da4341",
+    "b09212e98f62",
+    "d2fb9624f7a9",
+    "de9b5e91cbbb",
+    "eb8e3682bc19",
+    "f7a65384b0bf"
+  ],
+  "counts": {
+    "important": 3,
+    "nit": 0,
+    "preExisting": 0
+  },
+  "level": "deep",
+  "security": "open",
+  "checklist": [
+    {
+      "id": "CL-1",
+      "answer": "ok"
+    }
+  ],
+  "slice": 10
+}
