@@ -13,3 +13,13 @@
 - Proof: docs-only task, so no product test changes; `docs/verify.md` has no section for docs. Ran `node scripts/merge-pr.mjs --check --fast` (result in the commit and report). Zero em dashes (`grep -c` on the file is 0).
 
 Handoff: one new file, `docs/office-setup.md`. Left for Task 2 (lead-only): link the guide from `README.md`, and fix README's line "macOS can run live mode too (for testing in TextEdit)", which no longer matches `src/engine.ts` (Node Live refuses on macOS). Trap: the guide's on-site Eaglesoft facts must change when Slice 014 verifies more keys.
+
+## 2026-12-05 builder: Task 1 Round 1 review fixes
+
+- R1.1, done: `docs/office-setup.md` section 6 now matches `send_checked` in `src-tauri/src/keys.rs` (same pid and focused window via `matching_window`, title match, held modifiers, Stop) and the shipped messages (`ACCESSIBILITY_WARNING` in `src/desktop/onboarding.ts`, the helper error in `src/focus.ts`, Live pause notes in `src/focus.ts` and `src/engine.ts`).
+- R1.2, done: troubleshooting row quotes "lost focus after N of M keys" (`src/focus.ts`) and "Stopped after N of M keys" (`src/desktop/onboarding.ts`).
+- R1.3, done: section 4 hotkey and pedal steps say to press **save**.
+- R1.4, done: troubleshooting row quotes the give-up message from `src/stt.ts`.
+- Proof: docs-only, no product tests; answers in `docs/findings/build-013-office-setup.md`; zero em dashes; `node scripts/merge-pr.mjs --check --fast` run before commit.
+
+Handoff: files changed are `docs/office-setup.md`, `docs/findings/build-013-office-setup.md`, and this log. Nothing left for Task 1 beyond Round 2 review.

@@ -106,7 +106,7 @@ If the saved USB mic is unplugged while PerioKey is listening, it says "Micropho
 
 The hotkey starts and stops listening from anywhere, even while the dental software is in front. The default is F9.
 
-To change it, press **capture key / pedal**, then press the key or step on the pedal. Escape cancels. You can also type it in the **start/stop hotkey** box. Allowed keys:
+To change it, press **capture key / pedal**, then press the key or step on the pedal. Escape cancels. You can also type it in the **start/stop hotkey** box. Then press **save**. Allowed keys:
 
 - `F1` to `F24`
 - `Pause`, `ScrollLock`, `Insert`
@@ -124,7 +124,7 @@ A bare letter, digit, or Space is not allowed. Those are typed into the chart al
 
 ### USB foot pedal
 
-Most USB foot pedals act like a keyboard (a "HID" device, the kind Windows and macOS treat as a keyboard). Each comes with a small tool from its maker to choose which key it sends. Set the pedal to a key nobody types, such as `F13` to `F24`, `Pause`, or `ScrollLock`. Then use **capture key / pedal** and step on it. Choose `hold` mode if you want to talk only while your foot is down.
+Most USB foot pedals act like a keyboard (a "HID" device, the kind Windows and macOS treat as a keyboard). Each comes with a small tool from its maker to choose which key it sends. Set the pedal to a key nobody types, such as `F13` to `F24`, `Pause`, or `ScrollLock`. Then use **capture key / pedal** and step on it. Choose `hold` mode if you want to talk only while your foot is down. Press **save** when done.
 
 ## 5. Windows: admin rights and how typing is kept safe
 
@@ -168,11 +168,11 @@ macOS asks before any app can type keys or use the mic.
 2. Turn on **PerioKey**. If it is not listed, press **+** and add it from Applications.
 3. Restart PerioKey.
 
-Until this is on, the tester says "macOS has not let PerioKey check windows or type" and Live typing refuses with "Accessibility permission is off".
+Until this is on, **detect active window** says "macOS has not let PerioKey check windows or type", and **send test** refuses with "Accessibility permission is off". Live mode does not type: it pauses with "Paused: no active window detected..." or "Paused: typing failed. Check the chart."
 
 **Microphone:** macOS asks the first time PerioKey listens. Click **Allow**. If you clicked Don't Allow, open **System Settings > Privacy & Security > Microphone** and turn PerioKey on.
 
-**How typing works on a Mac:** PerioKey sends each key straight to the checked dental program by its process number (macOS `CGEventPostToPid`), not to whatever is in front. Before every key it also checks that the same program is still in front and that no Ctrl, Alt, Shift, or Command key is held. Keep only one patient's chart open in the dental program, since this check is by program, not by window.
+**How typing works on a Mac:** PerioKey sends each key straight to the checked dental program by its process number (macOS `CGEventPostToPid`), not to whatever is in front. Before every key it also checks that the same program is still in front, that the same focused window is still in front and its title still matches, that no Ctrl, Alt, Shift, or Command key is held, and that Stop was not pressed. Still keep only one patient's chart open in the dental program: keys go to the program as a whole, and browser tabs share one window.
 
 The Node server cannot type on a Mac. Use the desktop app for Live mode.
 
@@ -287,11 +287,11 @@ If another window comes to the front, PerioKey stops listening and drops any hal
 | Live mode will not start | Check the key is saved, the BAA box is checked for the chosen service, and the window and program are marked verified. PerioKey shows a note that names the missing step. |
 | "an older API key is still saved in plain text" | PerioKey could not move an old key into the password store. Fix folder and password store permissions, then press save or restart (section 2). |
 | A phrase buzzes in Live but works in Practice | It needs a key that is not verified yet, or 10 to 15 mm is not set. Run the tester for that key (section 7). |
-| "Stopped after N of M keys" | Another window came to the front. Check that spot in the chart and fix it by hand. |
+| "lost focus after N of M keys" (Live mode) or "Stopped after N of M keys" (key tester or Stop) | Another window came to the front, or Stop was pressed. Check that spot in the chart and fix it by hand. |
 | Hotkey or pedal does nothing | Use **capture key / pedal** again. Make sure the pedal sends a key from the allowed list (section 4). |
 | "Microphone unplugged" | Plug the USB mic back in, or pick another mic in Settings. |
 | Window title refused as a patient name | Use only the shared part of the title, such as `Perio Exam`. |
-| Speech connection closed | A network drop or long silence. Press the hotkey to reconnect. |
+| Speech connection closed | A network drop or long silence. Press the hotkey to reconnect. If PerioKey says "Speech connection dropped and did not come back. Check the internet connection and the API key, then press Start.", it gave up after 3 tries or the key was refused: check both the internet and the API key. |
 | Windows says "Windows protected your PC" | Click **More info**, then **Run anyway** (section 1). |
 | macOS will not open PerioKey | System Settings > Privacy & Security > **Open Anyway** (section 1). |
 | Node server on Windows: keys never reach the chart | Start it from `start-periokey.bat` on the normal desktop, not from a sandboxed or remote terminal (section 5). |
