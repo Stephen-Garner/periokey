@@ -6,7 +6,7 @@ Progress notes, handoffs, and review records for Slice 012. Keep this file separ
 
 ## 2026-12-04 builder: Task 1 (012-1) Rust backend, native injection, win-helper.ps1 and injector.ts fixes
 
-Product commit: 2ccfa17. Branch: `build/012-rust-injection-fixes`.
+Product commit: 25daa2a. Branch: `build/012-rust-injection-fixes`.
 
 Each item, and the test that proves it (every fix was also undone once and a test failed, CORE-9):
 
