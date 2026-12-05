@@ -1,6 +1,10 @@
 # Task 2 Brief: Desktop UI Guards, Test Cancellation, Migration Blocking, and `openChosenMic` Nit (`build/012-desktop-ui-fixes`)
 
-Build Task 2 on `build/012-desktop-ui-fixes` branched from `origin/main` (after Task 1 has merged). Add Node regression tests that fail without each fix (CORE-9). If any existing test file is modified beyond appending whole new tests, record one plain-English reason line per file (<= 300 chars) in `docs/weakenings/build-012-desktop-ui-fixes.md` (`node scripts/test-changes.mjs` must exit 0).
+Build Task 2 on `build/012-desktop-ui-fixes` branched from `origin/main` (Task 1 PR #150 is approved `0/0` with green CI and touches only disjoint Rust/`win-helper.ps1`/`injector.ts`/`focus.ts` files; do NOT touch those files in Task 2). Exact Task 1 Rust IPC contract to wire against:
+- `invoke("stop_test_typing")` (no arguments, settings-only) cancels any queued or in-flight `test_send_keys` call.
+- `load_settings` JSON root object optionally contains `"plaintextKeyRemaining": true` and `"migrationError": "<fixed safe message>"` when a legacy plain-text key could not be migrated or removed from `settings.json`.
+
+Add Node regression tests that fail without each fix (CORE-9). Prefer appending whole new tests so `node scripts/test-changes.mjs` stays clean with zero weakenings; if any existing assertion must change, record one plain-English reason line per file (<= 300 chars) in `docs/weakenings/build-012-desktop-ui-fixes.md` (`node scripts/test-changes.mjs` must exit 0).
 
 ## 1. Settings key-tester cancellation (`src/desktop/onboarding.ts`, `src/desktop/settings.ts`) (INV-4)
 
