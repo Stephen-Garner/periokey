@@ -1,10 +1,10 @@
 ---
 id: 11
-status: in_review
+status: done
 depends_on: [2, 3, 4, 5, 6, 7, 8, 9]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
-tests: [src/parser.test.ts, src/ai-filter.test.ts, src/chart.test.ts, src/keymap.test.ts, src/injector.test.ts, src/engine.test.ts, src/stt.test.ts, src/desktop/host.test.ts, src/desktop/mic-sync.test.ts, src/page-modules.test.ts]
+tests: [src/parser.test.ts, src/ai-filter.test.ts, src/chart.test.ts, src/keymap.test.ts, src/injector.test.ts, src/engine.test.ts, src/stt.test.ts, src/desktop/host.test.ts, src/desktop/mic-sync.test.ts, src/page-modules.test.ts, src/server.test.ts]
 code: [src/parser.ts, src/ai-filter.ts, src/chart.ts, src/keymap.ts, src/engine.ts, src/focus.ts, src/stt.ts, src/server.ts, src/desktop/mic-sync.ts, public/app.js, profiles/generic.json]
 log: docs/plans/logs/011-core-sweep-fixes.md
 invariants: [INV-1, INV-2, INV-3, INV-4, INV-5, INV-6, INV-7]
@@ -12,6 +12,7 @@ risk: high
 undo: revert the Slice 011 merge commit
 owns: [src/parser.ts, src/ai-filter.ts, src/keymap.ts, src/engine.ts, src/focus.ts, src/stt.ts, src/server.ts, src/desktop/, public/app.js, profiles/generic.json]
 proof: Run docs/verify.md in practice mode, pnpm test (including new src/server.test.ts and R4.1-R4.3 regression tests), pnpm run check:version, pnpm run build:desktop, and node scripts/merge-pr.mjs --check with dual blind approval (Codex Astra 011-1 + Gemini 4 Neon High).
+matched_plan: yes
 ---
 
 # 011: Core runtime security and spec-compliance sweep fixes
@@ -22,11 +23,11 @@ Land all 10 Area A core runtime security and spec-compliance sweep fixes carried
 
 ## Done when
 
-- [ ] All 10 Area A core runtime sweep fixes from `origin/build/010-core-sweep-fixes` (`7265e95`) are carried forward cleanly onto `build/011-core-sweep-fixes` (with zero edits to Slice 010 plan/log/findings/weakenings files or lead-only paths) and every weakening reason is recorded in `docs/weakenings/build-011-core-sweep-fixes.md`.
-- [ ] `R4.1` (`src/parser.ts`): spoken signed (`"minus"`, `"negative"`) and decimal (`"<num> point <num>"`) tooth numbers (e.g. `"tooth three point five buccal three two three"`, `"tooth minus two buccal three two three"`) emit `out_of_range` and reject whole with 0 AI calls and 0 keys (with both AI off and AI on), proved by parser and Live engine tests.
-- [ ] `R4.2` (`src/ai-filter.ts`): `needsAiFilter` requires a strong number on the tooth-word rule so ordinary speech with weak homophones (`"My teeth are not too sensitive"`) makes 0 AI calls and types 0 keys, while real tooth edits (`"tooth 16 buccal three two three"`, `"tooth three buccal four three four"`) still route to AI.
-- [ ] `R4.3` (`src/desktop/mic-sync.ts`, `public/app.js`): `createPageCapture` cancels pending automatic opens and pending `switchMic` operations when Stop arrives (`listening: false`) and closes any track opened late after Stop or capture loss, proved by `src/desktop/mic-sync.test.ts` tests for both Stop timings.
-- [ ] `docs/verify.md` practice check, `pnpm test`, `pnpm run check:version`, `pnpm run build:desktop`, and `node scripts/merge-pr.mjs --check` pass, and the code PR (`build/011-core-sweep-fixes`) receives parallel blind approval from Codex Astra (`011-1`) and Gemini 4 Neon High.
+- [x] All 10 Area A core runtime sweep fixes from `origin/build/010-core-sweep-fixes` (`7265e95`) are carried forward cleanly onto `build/011-core-sweep-fixes` (with zero edits to Slice 010 plan/log/findings/weakenings files or lead-only paths) and every weakening reason is recorded in `docs/weakenings/build-011-core-sweep-fixes.md`.
+- [x] `R4.1` (`src/parser.ts`): spoken signed (`"minus"`, `"negative"`) and decimal (`"<num> point <num>"`) tooth numbers (e.g. `"tooth three point five buccal three two three"`, `"tooth minus two buccal three two three"`) emit `out_of_range` and reject whole with 0 AI calls and 0 keys (with both AI off and AI on), proved by parser and Live engine tests.
+- [x] `R4.2` (`src/ai-filter.ts`): `needsAiFilter` requires a strong number on the tooth-word rule so ordinary speech with weak homophones (`"My teeth are not too sensitive"`) makes 0 AI calls and types 0 keys, while real tooth edits (`"tooth 16 buccal three two three"`, `"tooth three buccal four three four"`) still route to AI.
+- [x] `R4.3` (`src/desktop/mic-sync.ts`, `public/app.js`): `createPageCapture` cancels pending automatic opens and pending `switchMic` operations when Stop arrives (`listening: false`) and closes any track opened late after Stop or capture loss, proved by `src/desktop/mic-sync.test.ts` tests for both Stop timings.
+- [x] `docs/verify.md` practice check, `pnpm test`, `pnpm run check:version`, `pnpm run build:desktop`, and `node scripts/merge-pr.mjs --check` pass, and the code PR (`build/011-core-sweep-fixes`) receives parallel blind approval from Codex Astra (`011-1`) and Gemini 4 Neon High.
 
 ## Not in this slice
 
@@ -52,3 +53,5 @@ Land all 10 Area A core runtime security and spec-compliance sweep fixes carried
 Task 1 (`011-1`, PR #141):
 Round 1 (2026-12-04): reviewed a1f2775, changes needed, 3 important (Astra receipt 011-1-586de61e.json, all 11 weakenings allowed, CL-1 ok) and 0 important, 0 nit (Neon High approve, SECURITY: clear).
 Round 2 (2026-12-04): reviewed 30c7a2a, changes needed, 2 important (Astra receipt 011-1-6121aa06.json, all 11 weakenings allowed, CL-1 ok) and 0 important, 1 nit (Neon High approve, SECURITY: clear).
+Round 3 (2026-12-04): reviewed 6be6cb9, approve, 0 important, 0 nit (Astra receipt 011-1-7a48345e.json, LEVEL: deep, SECURITY: clear, all 11 weakenings allowed, CL-1 ok) and 0 important, 1 nit (Neon High approve, LEVEL: deep, SECURITY: clear).
+Review: approved by codex/gpt-6.2-astra on 2026-12-04
