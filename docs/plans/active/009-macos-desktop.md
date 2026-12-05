@@ -72,6 +72,7 @@ Enable safe, PHI-free Live charting and onboarding on the macOS desktop app usin
 - Task 1 builder: key events carry only the flags PerioKey sets (no extra `NumericPad` or `SecondaryFn` bits on arrows or F keys); the simplest form that delivers the key code. Unchecked in real software.
 - Task 1 builder: a single space character `" "` also maps to `kVK_Space`, since it is printable ASCII; non-ASCII characters (for example `é`) are refused as "key not on a US keyboard".
 - Task 1 builder: `canMarkTarget` also drives the detect tone in `createOnboarding`, so a check made while the profile form has errors now shows the warn tone.
+- Task 1 R1: path rules pass as separator lists (`WINDOWS_PATHS`, `MAC_PATHS`); Stop is re-checked in shared `type_each`; Windows-only enum variants are cfg-gated, not `allow`ed. Details: plan log.
 - Split Slice 009 into Task 1 (`build/009-macos-desktop`, Claude Opus 5.5 fast mode + dual blind review Astra & Neon High) and Task 2 (`lead/009-macos-ci` for `.github/workflows/`, blind-reviewed by Astra with live CI across Ubuntu, Windows, and macOS).
 
 ## Review
