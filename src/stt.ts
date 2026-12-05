@@ -39,7 +39,6 @@ export type TimedPhrase = {
 
 export const TRANSCRIPTION_FAILED_MESSAGE =
   "Paused: one phrase could not be heard. Check the chart, then press Start and say it again.";
-const FAILED = "\u0000failed";
 const PREFIX_PADDING_MS = 300;
 
 export type SttHandlers = {
@@ -299,8 +298,11 @@ export function createOpenAiCollector(
   const starts = new Map<string, number>();
   const stoppedAt = new Map<string, number>();
   let lastEnd: number | undefined;
+  // why: after a lost phrase, nothing later may come out, or depths would land on the wrong sites.
+  let halted = false;
   return {
     handle(message) {
+      if (halted) return [];
       const id = typeof message.item_id === "string" ? message.item_id : "";
       if (!id) return [];
       const start = message.audio_start_ms;
@@ -341,9 +343,17 @@ export function createOpenAiCollector(
         done.set(id, text);
       } else if (
         message.type === "conversation.item.input_audio_transcription.failed"
-      )
-        done.set(id, FAILED);
-      else return [];
+      ) {
+        // why: report the loss now, not after earlier phrases that may never arrive; every waiting phrase is dropped.
+        halted = true;
+        const t = timing.get(id) ?? {};
+        order.length = 0;
+        done.clear();
+        timing.clear();
+        starts.clear();
+        stoppedAt.clear();
+        return [{ text: "", timing: t, failed: true }];
+      } else return [];
       const phrases: TimedPhrase[] = [];
       while (order[0] !== undefined && done.has(order[0])) {
         const next = order.shift() ?? "";
@@ -355,10 +365,6 @@ export function createOpenAiCollector(
         timing.delete(next);
         starts.delete(next);
         stoppedAt.delete(next);
-        if (text === FAILED) {
-          phrases.push({ text: "", timing: t, failed: true });
-          break;
-        }
         if (text) phrases.push({ text, timing: t });
       }
       return phrases;
@@ -424,7 +430,12 @@ export function openAiProvider(
         }
         for (const phrase of collector.handle(message)) {
           // why: a phrase lost in the middle means later ones would land on the wrong sites, so the session ends here.
-          if (phrase.failed) return loss.fail(TRANSCRIPTION_FAILED_MESSAGE);
+          if (phrase.failed) {
+            // why: stop reading and close now, so no later message or audio goes through this socket.
+            closing = true;
+            socket.close();
+            return loss.fail(TRANSCRIPTION_FAILED_MESSAGE);
+          }
           handlers.onPhrase(phrase.text, phrase.timing);
         }
       });

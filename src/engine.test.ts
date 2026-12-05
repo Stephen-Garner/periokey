@@ -2209,25 +2209,35 @@ test("after close, a late pedal press or release does nothing", () => {
 function rawSpeech(): {
   connect: OpenAiConnect;
   send(message: object): void;
+  appends: number;
+  closes: number;
 } {
   const listeners = new Map<string, Listener[]>();
   const fire = (type: string, data?: string): void => {
     for (const listener of listeners.get(type) ?? []) listener({ data });
   };
-  return {
-    connect: () => {
+  const speech = {
+    appends: 0,
+    closes: 0,
+    connect: (() => {
       setTimeout(() => fire("open"), 0);
       return {
         readyState: 1,
-        send() {},
-        close() {},
-        addEventListener(type, listener) {
+        send(data: unknown) {
+          if (String(data).includes("input_audio_buffer.append"))
+            speech.appends += 1;
+        },
+        close() {
+          speech.closes += 1;
+        },
+        addEventListener(type: string, listener: Listener) {
           listeners.set(type, [...(listeners.get(type) ?? []), listener]);
         },
       };
-    },
-    send: (message) => fire("message", JSON.stringify(message)),
+    }) as OpenAiConnect,
+    send: (message: object) => fire("message", JSON.stringify(message)),
   };
+  return speech;
 }
 
 // INV-7 for Deepgram, matching the OpenAI checks above.
@@ -2527,6 +2537,47 @@ test("INV-1 live: a failed transcription pauses Live and later phrases never typ
       ],
     ]);
     assert.equal(lastState(sent)?.note, TRANSCRIPTION_FAILED_MESSAGE);
+  } finally {
+    engine.close();
+  }
+});
+
+test("INV-1 live: a failed transcription pauses Live at once, even while an earlier phrase is still pending, and stops forwarding audio", async () => {
+  const speech = rawSpeech();
+  const typed: Keystroke[][] = [];
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, PMS_PROFILE: "eaglesoft" }),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => fakeInjector(typed),
+    openAiConnect: speech.connect,
+  });
+  try {
+    engine.toggle();
+    await until(
+      () => engine.isListening() && lastState(sent)?.connecting === false,
+    );
+    engine.sendAudio(Buffer.alloc(8));
+    assert.equal(speech.appends, 1);
+    for (const item_id of ["a", "b"])
+      speech.send({ type: "input_audio_buffer.committed", item_id });
+    speech.send({
+      type: "conversation.item.input_audio_transcription.failed",
+      item_id: "b",
+    });
+    assert.equal(engine.isListening(), false);
+    assert.equal(lastState(sent)?.note, TRANSCRIPTION_FAILED_MESSAGE);
+    assert.ok(speech.closes >= 1);
+    engine.sendAudio(Buffer.alloc(8));
+    assert.equal(speech.appends, 1);
+    speech.send({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "a",
+      transcript: "three two three",
+    });
+    await wait(20);
+    assert.deepEqual(typed, []);
   } finally {
     engine.close();
   }

@@ -136,6 +136,23 @@ test("OpenAI phrases come out in committed order, and a failed item stops the qu
   assert.deepEqual(collector.handle({ type: "session.updated" }), []);
 });
 
+test("OpenAI: a failed item is reported at once, even with an earlier phrase still pending, and nothing comes out after it", () => {
+  const collector = createOpenAiCollector();
+  assert.deepEqual(collector.handle(committed("a")), []);
+  assert.deepEqual(collector.handle(committed("b")), []);
+  const out = collector.handle({
+    type: "conversation.item.input_audio_transcription.failed",
+    item_id: "b",
+  });
+  assert.deepEqual(
+    out.map((p) => [p.text, p.failed === true]),
+    [["", true]],
+  );
+  assert.deepEqual(collector.handle(completed("a", "three two three")), []);
+  assert.deepEqual(collector.handle(committed("d")), []);
+  assert.deepEqual(collector.handle(completed("d", "four")), []);
+});
+
 function started(id: string, ms: number) {
   return {
     type: "input_audio_buffer.speech_started",
@@ -786,6 +803,48 @@ test("OpenAI: a failed transcription ends the session with a fixed note, and lat
     assert.equal(fatal, true);
     session.close();
   });
+});
+
+test("OpenAI: on a failed transcription the provider closes its own socket and reads no later message", () => {
+  const listeners = new Map<string, ((event: { data?: unknown }) => void)[]>();
+  let closes = 0;
+  const fire = (type: string, data?: object): void => {
+    for (const listener of listeners.get(type) ?? [])
+      listener({ data: data && JSON.stringify(data) });
+  };
+  const phrases: string[] = [];
+  const errors: string[] = [];
+  openAiProvider("oa", "m", "ws://unused", 300, () => ({
+    readyState: 1,
+    send() {},
+    close() {
+      closes += 1;
+    },
+    addEventListener(
+      type: string,
+      listener: (event: { data?: unknown }) => void,
+    ) {
+      listeners.set(type, [...(listeners.get(type) ?? []), listener]);
+    },
+  })).start({
+    onReady: () => {},
+    onPhrase: (text) => phrases.push(text),
+    onError: (message) => errors.push(message),
+  });
+  fire("open");
+  fire("message", committed("a"));
+  fire("message", {
+    type: "conversation.item.input_audio_transcription.failed",
+    item_id: "a",
+  });
+  assert.equal(closes, 1);
+  assert.deepEqual(errors, [TRANSCRIPTION_FAILED_MESSAGE]);
+  fire("message", { type: "error" });
+  fire("close");
+  fire("message", committed("b"));
+  fire("message", completed("b", "four"));
+  assert.deepEqual(phrases, []);
+  assert.deepEqual(errors, [TRANSCRIPTION_FAILED_MESSAGE]);
 });
 
 type ManualSocket = {
