@@ -139,6 +139,29 @@ test("talk about teeth with only sound-alike numbers never calls the AI; real to
     assert.equal(routes(text), true, text);
 });
 
+test("a spoken signed or decimal tooth number with a sound-alike never calls the AI (R1.1)", () => {
+  for (const text of [
+    "tooth minus too buccal three two three",
+    "tooth three point too buccal three two three",
+  ])
+    assert.equal(routes(text), false, text);
+});
+
+test("patient talk with 'teeth' and an unrelated number never calls the AI; a number that names the tooth still does (R1.3)", () => {
+  for (const text of [
+    "My teeth hurt for three days",
+    "my tooth has hurt since 2 weeks ago",
+  ])
+    assert.equal(routes(text), false, text);
+  for (const text of [
+    "tooth 16 buccal three two three",
+    "tooth three buccal four three four",
+    "tooth 14 three two three",
+    "tooth number 14 three two three",
+  ])
+    assert.equal(routes(text), true, text);
+});
+
 test("a filter input longer than the cap is dropped without calling OpenAI", async () => {
   let calls = 0;
   const original = globalThis.fetch;

@@ -294,6 +294,53 @@ test("live: a spoken signed or decimal tooth number, or teeth talk with only sou
   }
 });
 
+test("live: a signed or decimal tooth number with a sound-alike, or patient talk about teeth with an unrelated number, never reaches the AI and types nothing, with the AI on or off (R1.1, R1.3)", async () => {
+  for (const aiFilter of ["off", "on"]) {
+    const speech = fakeSpeech();
+    const typed: Keystroke[][] = [];
+    const asked: string[] = [];
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, AI_FILTER: aiFilter }),
+      profiles,
+      emit() {},
+      makeInjector: () => fakeInjector(typed),
+      openAiConnect: speech.connect,
+      filter: async (_key, _model, text): Promise<ParseResult> => {
+        asked.push(text);
+        return { status: "accept", actions: [{ type: "depth", value: 3 }] };
+      },
+    });
+    try {
+      engine.toggle();
+      await until(() => engine.isListening());
+      speech.say("tooth minus too buccal three two three");
+      speech.say("tooth three point too buccal three two three");
+      speech.say("My teeth hurt for three days");
+      speech.say("four");
+      await until(() => typed.length === 1);
+      assert.deepEqual(asked, [], aiFilter);
+      assert.deepEqual(typed, [[{ key: "4", mods: [] }]], aiFilter);
+      if (aiFilter === "on") {
+        // why: real tooth edits still go to the AI, so the block above is not just the AI being off.
+        for (const text of [
+          "tooth 16 buccal three two three",
+          "tooth three buccal four three four",
+          "tooth 14 three two three",
+        ])
+          speech.say(text);
+        await until(() => typed.length === 4);
+        assert.deepEqual(asked, [
+          "tooth 16 buccal three two three",
+          "tooth three buccal four three four",
+          "tooth 14 three two three",
+        ]);
+      }
+    } finally {
+      engine.close();
+    }
+  }
+});
+
 test("live: talk about teeth around 'not' never reaches the AI, while a spoken 'no' edit still does", async () => {
   const speech = fakeSpeech();
   const typed: Keystroke[][] = [];

@@ -291,3 +291,13 @@ test("a spoken signed or decimal tooth number rejects the phrase instead of typi
     depths(4, 3, 4),
   );
 });
+
+test("a spoken signed or decimal tooth number with a sound-alike rejects the phrase (R1.1)", () => {
+  for (const text of [
+    "tooth minus too buccal three two three",
+    "tooth three point too buccal three two three",
+    "tooth negative to buccal three two three",
+    "tooth for point five buccal three two three",
+  ])
+    assertStatus(text, "reject");
+});

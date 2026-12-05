@@ -236,6 +236,20 @@ function wholeNumberAt(
 
 const SPOKEN_SIGNS = new Set(["minus", "negative"]);
 
+// why: speech-to-text writes "two" as "too" or "to", so inside a signed or decimal tooth number a sound-alike counts as a number too.
+function numberOrSoundAlikeAt(
+  words: Word[],
+  i: number,
+): { text: string; length: number } | null {
+  const whole = wholeNumberAt(words, i);
+  if (whole) return whole;
+  const word = words[i];
+  if (!word || word.signedOrDecimal) return null;
+  return lookup(HOMOPHONES, word.text) === undefined
+    ? null
+    : { text: word.text, length: 1 };
+}
+
 // why: "minus two" or "three point five" after "tooth" names no tooth; the whole span is read as one bad number. null when words[i] starts no such number.
 function spokenSignedOrDecimalAt(
   words: Word[],
@@ -244,14 +258,14 @@ function spokenSignedOrDecimalAt(
   const word = words[i];
   if (!word || word.signedOrDecimal) return null;
   if (SPOKEN_SIGNS.has(word.text)) {
-    const number = wholeNumberAt(words, i + 1);
+    const number = numberOrSoundAlikeAt(words, i + 1);
     return number
       ? { text: `${word.text} ${number.text}`, length: 1 + number.length }
       : null;
   }
-  const whole = wholeNumberAt(words, i);
+  const whole = numberOrSoundAlikeAt(words, i);
   if (!whole || words[i + whole.length]?.text !== "point") return null;
-  const fraction = wholeNumberAt(words, i + whole.length + 1);
+  const fraction = numberOrSoundAlikeAt(words, i + whole.length + 1);
   if (!fraction) return null;
   return {
     text: `${whole.text} point ${fraction.text}`,

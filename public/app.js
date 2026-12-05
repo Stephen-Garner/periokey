@@ -166,7 +166,7 @@ async function openMic(deviceId) {
     },
   };
   track?.addEventListener("ended", () => {
-    if (mics.current() === handle) void recoverMic();
+    if (mics.current() === handle) void capture.recover();
   });
   return handle;
 }
@@ -202,11 +202,6 @@ async function openChosenMic(restart = false) {
   }
 }
 
-// why: a USB mic pulled mid-exam falls back to another mic; with none left, listening stops instead of sending silence.
-async function recoverMic() {
-  if (micStarted) await mics.recover(chosenMic);
-}
-
 // why: set by a device change, so only a real USB event (never a plain list refresh) tries the switch back.
 let switchBack = false;
 
@@ -225,11 +220,7 @@ const listMics = createLatestRunner(
     if (!switchBack) return;
     switchBack = false;
     // why: when the chosen USB mic is plugged back in, switch back to it; other USB events leave a working mic alone.
-    if (micStarted)
-      void mics.deviceChange(
-        inputs.map((d) => d.deviceId),
-        chosenMic,
-      );
+    void capture.deviceChange(inputs.map((d) => d.deviceId));
   },
 );
 
@@ -253,6 +244,9 @@ const capture = createPageCapture({
     micStarted = false;
     mics.close();
   },
+  // why: a USB mic pulled mid-exam falls back to another mic; with none left, listening stops instead of sending silence.
+  recover: () => mics.recover(chosenMic),
+  switchBack: (availableIds) => mics.deviceChange(availableIds, chosenMic),
   onBlocked: () => sendJson({ type: "micBlocked" }),
   onError: (error) => showNote(`Microphone error: ${error.message}`),
 });

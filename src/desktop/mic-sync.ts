@@ -288,15 +288,20 @@ export type PageCapture = {
   onState(wasListening: boolean | undefined): void;
   start(send: () => void): Promise<void>;
   switchMic(): Promise<void>;
+  recover(): Promise<void>;
+  deviceChange(availableIds: string[]): Promise<void>;
 };
 
-// why: every mic open on the page (button or hotkey Start, the automatic start on a listening state, a mic change) goes through one gate, so a tab that loses capture opens no mic and keeps none.
+// why: every mic open on the page (button or hotkey Start, the automatic start on a listening state, a mic change, USB unplug recovery, a switch back to the saved USB mic) goes through one gate, so a tab that loses capture opens no mic and keeps none.
 export function createPageCapture(deps: {
   state(): PageCaptureState | null;
   resume(): Promise<void>;
   open(restart: boolean): Promise<void>;
   micStarted(): boolean;
   close(): void;
+  // why: reopen after the open mic ended, and switch back to the saved USB mic; both keep the working mic until the new one opens.
+  recover(): Promise<void>;
+  switchBack(availableIds: string[]): Promise<void>;
   onBlocked(): void;
   onError(error: unknown): void;
 }): PageCapture {
@@ -364,6 +369,24 @@ export function createPageCapture(deps: {
     }
   }
 
+  // why: a replacement mic that lands after Stop or after losing capture is shut, so no mic stays open.
+  async function replace(open: () => Promise<void>): Promise<void> {
+    await open();
+    if (!owns() || !listening()) deps.close();
+  }
+
+  async function recover(): Promise<void> {
+    if (!deps.micStarted()) return;
+    // why: the ended mic is gone; after Stop or capture loss nothing reopens, and the next Start opens a fresh mic.
+    if (!owns() || !listening()) return deps.close();
+    await replace(deps.recover);
+  }
+
+  async function deviceChange(availableIds: string[]): Promise<void> {
+    if (!deps.micStarted() || !owns() || !listening()) return;
+    await replace(() => deps.switchBack(availableIds));
+  }
+
   function onState(wasListening: boolean | undefined): void {
     const state = deps.state();
     if (!state) return;
@@ -377,5 +400,5 @@ export function createPageCapture(deps: {
       void autoStart();
   }
 
-  return { onState, start, switchMic };
+  return { onState, start, switchMic, recover, deviceChange };
 }

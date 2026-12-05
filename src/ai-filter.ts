@@ -44,6 +44,9 @@ const TOOTH_WORDS = new Set([
   "mesial",
   "distal",
 ]);
+const SURFACE_WORDS = new Set(
+  [...TOOTH_WORDS].filter((word) => word !== "tooth" && word !== "teeth"),
+);
 // why: the request holds the phrase and up to 3 recent phrases; anything longer is not a spoken chart edit.
 export const MAX_FILTER_INPUT_CHARS = 2000;
 const MAX_BACKS = 12;
@@ -117,7 +120,9 @@ export function needsAiFilter(text: string, parseResult: ParseResult): boolean {
   if (has(EDIT_CUES) && (hasStrongNumber || hasTooth || has(POINTER_WORDS)))
     return true;
   if (has(CORRECTION_CUES) && (hasStrongNumber || hasTooth)) return true;
-  if (hasTooth && hasStrongNumber) return true;
+  // why: a surface word with a number names a chart spot; bare "tooth" or "teeth" counts only when a number names the tooth, so "my teeth hurt for three days" never calls the AI.
+  if (has(SURFACE_WORDS) && hasStrongNumber) return true;
+  if (namedTooth(tokens)) return true;
   if (parseResult.status !== "accept") return false;
   // why: decision 002, a clean phrase the fixed rules accept ("three", "10") never calls the AI; a lone sound-alike ("to", "for") may be chatter, so the AI still checks it.
   const depths = parseResult.actions.filter((a) => a.type === "depth").length;
@@ -141,6 +146,21 @@ const afterNumber = (tokens: Token[], i: number): boolean => {
   }
   return false;
 };
+
+// why: "tooth 16", "tooth number three", or "teeth um fourteen": a strong number right after the tooth word names the tooth.
+function namedTooth(tokens: Token[]): boolean {
+  return tokens.some((token, i) => {
+    if (!afterToothWord(token)) return false;
+    const next = tokens
+      .slice(i + 1)
+      .find(
+        (later) =>
+          later.kind !== "filler" &&
+          !(later.kind === "unknown" && later.word === "number"),
+      );
+    return next !== undefined && strongNumber(next);
+  });
+}
 
 const strongNumber = (token: Token): boolean =>
   token.kind === "number" && token.strong;
