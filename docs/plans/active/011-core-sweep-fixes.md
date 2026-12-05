@@ -1,6 +1,6 @@
 ---
 id: 11
-status: in_review
+status: in_progress
 depends_on: [2, 3, 4, 5, 6, 7, 8, 9]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -43,3 +43,6 @@ Land all 10 Area A core runtime security and spec-compliance sweep fixes carried
 - Split from parked Slice 010 Task 1 (`origin/build/010-core-sweep-fixes` at `7265e95`) per REV-6 so the 10 already-converged Area A sweep fixes and the final 3 surgical fixes (`R4.1`-`R4.3`) land cleanly on a fresh review budget (`011-1`).
 
 ## Review
+
+Task 1 (`011-1`, PR #141):
+Round 1 (2026-12-04): reviewed a1f2775, changes needed, 3 important (Astra receipt 011-1-586de61e.json, all 11 weakenings allowed, CL-1 ok) and 0 important, 0 nit (Neon High approve, SECURITY: clear).
