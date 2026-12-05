@@ -296,6 +296,15 @@ export type PageCapture = {
   deviceChange(availableIds: string[]): Promise<void>;
 };
 
+// why: a Start that lands while unplug recovery has dropped the old mic finds micStarted still true but no mic; it must open one, not trust the flag.
+export function shouldOpenMic(
+  micStarted: boolean,
+  hasMic: boolean,
+  restart: boolean,
+): boolean {
+  return restart || !micStarted || !hasMic;
+}
+
 // why: every mic open on the page (button or hotkey Start, the automatic start on a listening state, a mic change, USB unplug recovery, a switch back to the saved USB mic) goes through one gate, so a tab that loses capture opens no mic and keeps none.
 export function createPageCapture(deps: {
   state(): PageCaptureState | null;

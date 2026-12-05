@@ -19,6 +19,10 @@ import {
   onFormFields,
   type SettingsForm,
 } from "./save-form.ts";
+import {
+  PATIENT_TITLE_ERROR,
+  looksLikePatientWindowTitle,
+} from "./custom-profiles.ts";
 
 export { updateBaaAckEnv } from "../config.ts";
 
@@ -397,6 +401,8 @@ export function withVerifiedFlag(
       marked?.ten_to_fifteen === "custom"
     )
       return CUSTOM_TEN_TO_FIFTEEN_NOTE;
+    if (looksLikePatientWindowTitle(marked?.window_match ?? ""))
+      return PATIENT_TITLE_ERROR;
     return foldCustomEdits(next);
   } catch (error) {
     return errorText(error);
@@ -481,6 +487,7 @@ export function createOnboarding(deps: OnboardingDeps) {
   const tested = new Map<KeyTestStepId, string>();
   let detected: DetectedTarget | null = null;
   let testing = false;
+  let sending = false;
   let testCancelled = false;
   let testRun = 0;
   let detectRun = 0;
@@ -519,12 +526,23 @@ export function createOnboarding(deps: OnboardingDeps) {
         return;
       }
       const signature = keyTestSignature(step.id, profile);
+      sending = true;
       const result = await runKeyTest(step.id, profile, invoke);
+      sending = false;
       if (run !== testRun) return;
+      // why: a test cancelled while it typed never counts as passed, even if Rust finished it before the Stop landed.
+      if (testCancelled) {
+        tested.delete(step.id);
+        view.testStatus(
+          `Cancelled, so this test did not pass. ${result.ok ? "Check the chart: the keys may have been sent." : result.note}`,
+        );
+        return;
+      }
       if (result.ok && signature) tested.set(step.id, signature);
       else tested.delete(step.id);
       view.testStatus(result.note);
     } finally {
+      sending = false;
       testing = false;
       view.render();
     }
@@ -582,6 +600,11 @@ export function createOnboarding(deps: OnboardingDeps) {
     }
   }
 
+  // why: Cancel or a profile switch must stop keys the native tester is typing now, not only the countdown (INV-4).
+  function stopTyping(): void {
+    if (sending) void invoke("stop_test_typing").catch(() => {});
+  }
+
   return {
     get testing(): boolean {
       return testing;
@@ -594,6 +617,7 @@ export function createOnboarding(deps: OnboardingDeps) {
     sendTest,
     cancelTest(): void {
       testCancelled = true;
+      stopTyping();
     },
     detect,
     cancelDetect(): void {
@@ -621,6 +645,7 @@ export function createOnboarding(deps: OnboardingDeps) {
     // why: a countdown or reply started for the old profile must not type, mark, or show anything for the new one.
     switchProfile(): void {
       testCancelled = true;
+      stopTyping();
       testRun += 1;
       detectCancelled = true;
       detectRun += 1;

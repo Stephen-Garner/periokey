@@ -1,0 +1,6 @@
+- src/desktop/custom-profiles.test.ts: only two names were added to the import list, for new patient window title tests; no existing test or assertion changed.
+- src/desktop/host.test.ts: only PLAINTEXT_KEY_NOTE was added to the import list; the flagged "skip" is the profile's skip key inside a new INV-6 test, not a test skip marker, and no existing assertion changed.
+- src/desktop/mic-sync.test.ts: only shouldOpenMic was added to the import list, for new tests of the openChosenMic race; no existing test or assertion changed.
+- src/desktop/onboarding.test.ts: only an import line was added, for a new Mark verified patient title test; no existing test or assertion changed.
+- src/desktop/reload.test.ts: the existing import was split over several lines and new imports were added for new reload tests; every existing test and assertion is unchanged.
+- src/desktop/save-form.test.ts: only an import line was added, for new Save patient window title tests; no existing test or assertion changed.

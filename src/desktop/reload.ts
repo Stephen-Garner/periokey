@@ -34,3 +34,29 @@ export function createPendingProfile(): {
     },
   };
 }
+
+export const RELOADING_NOTE =
+  "Paused: reloading settings. Press Start again once they load.";
+
+// why: a settings change may revoke the BAA or switch service; the mic and engine stop before the new settings are read, and stay blocked until the newest read lands (INV-7).
+export function createSettingsReload<T>(deps: {
+  stopNow(): void;
+  block(note: string): void;
+  read(): Promise<T>;
+  apply(value: T): void | Promise<void>;
+  failNote: string;
+}): () => Promise<void> {
+  let seq = 0;
+  return async () => {
+    const mine = ++seq;
+    deps.stopNow();
+    deps.block(RELOADING_NOTE);
+    try {
+      const value = await deps.read();
+      if (mine !== seq) return;
+      await deps.apply(value);
+    } catch {
+      if (mine === seq) deps.block(deps.failNote);
+    }
+  };
+}

@@ -18,6 +18,10 @@ import {
   type Settings,
 } from "./host.ts";
 import { createLatestRunner } from "./mic-sync.ts";
+import {
+  PATIENT_TITLE_ERROR,
+  looksLikePatientWindowTitle,
+} from "./custom-profiles.ts";
 
 export type Field = { value: string; placeholder: string };
 export type FieldId =
@@ -295,7 +299,10 @@ export async function saveForm(deps: SaveDeps): Promise<string> {
   };
   let next: Settings;
   try {
-    profilesWith(edited.profileEdits, edited.customProfiles);
+    const saved = profilesWith(edited.profileEdits, edited.customProfiles);
+    // why: checked before any key or setting is written, so a title copied from an open chart is never saved (INV-3).
+    if (looksLikePatientWindowTitle(saved.get(profile)?.window_match ?? ""))
+      return PATIENT_TITLE_ERROR;
     next = foldCustomEdits(edited);
   } catch (error) {
     return error instanceof Error ? error.message : "";

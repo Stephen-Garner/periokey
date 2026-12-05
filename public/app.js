@@ -11,6 +11,7 @@ import {
   createLatestRunner,
   createMicSwitch,
   createPageCapture,
+  shouldOpenMic,
 } from "./mic-sync.js";
 
 const SAMPLE_RATE = 24000;
@@ -191,7 +192,7 @@ async function resumeAudio() {
 
 async function openChosenMic(restart = false) {
   if (!state || state.provider === "none") return;
-  if (micStarted && !restart) return;
+  if (!shouldOpenMic(micStarted, Boolean(mics.current()), restart)) return;
   micStarted = true;
   try {
     if (await mics.open(chosenMic)) void listMics();

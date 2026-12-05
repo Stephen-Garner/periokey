@@ -15,6 +15,8 @@ import {
   duplicateProfile,
   exportProfileJson,
   importProfileJson,
+  looksLikePatientWindowTitle,
+  PATIENT_TITLE_ERROR,
   sanitizeProfile,
   slugifyProfileName,
   unverifiedMap,
@@ -286,4 +288,73 @@ test("import refuses a file over the size cap before reading it as JSON", () => 
   const result = importProfileJson(settingsFrom(""), big);
   assert.equal(typeof result, "string");
   assert.match(String(result), /larger than 64 KB/);
+});
+
+const PATIENT_TITLES: [string, string[]][] = [
+  ["New Perio Exam for - Jane Doe (12345)", ["Jane", "Doe", "12345"]],
+  ["Chart for - John Smith", ["John", "Smith"]],
+  ["Perio Exam - Smith, Jane (P-4821)", ["Smith", "Jane", "4821"]],
+  ["Perio Chart for: Maria Lopez", ["Maria", "Lopez"]],
+  ["Perio Exam (#456)", ["456"]],
+  ["Perio Exam (P-123)", ["123"]],
+  ["Perio Exam \u2013 O\u2019Brien, Se\u00e1n", ["Brien", "Se\u00e1n"]],
+];
+
+const GENERIC_TITLES = [
+  "Perio Exam",
+  "Patterson Eaglesoft",
+  "Open Dental",
+  "Dentrix - Perio Chart",
+  "Curve Hero (Perio)",
+  "tab32",
+  "SoftDent (v16)",
+  "Perio Exam - Patterson Eaglesoft",
+];
+
+test("INV-3: patient-specific window titles are recognized; generic dental software titles are not", () => {
+  for (const [title] of PATIENT_TITLES)
+    assert.equal(looksLikePatientWindowTitle(title), true, title);
+  for (const title of GENERIC_TITLES)
+    assert.equal(looksLikePatientWindowTitle(title), false, title);
+});
+
+test("INV-3: import refuses a profile whose window title names a patient, and never quotes it", () => {
+  for (const [title, parts] of PATIENT_TITLES) {
+    const result = importProfileJson(
+      settingsFrom(""),
+      JSON.stringify({ ...office, window_match: title }),
+    );
+    assert.equal(typeof result, "string", title);
+    assert.ok(String(result).includes(PATIENT_TITLE_ERROR), title);
+    for (const part of parts)
+      assert.equal(String(result).includes(part), false, `${title}: ${part}`);
+  }
+  for (const title of GENERIC_TITLES) {
+    const next = ok(
+      importProfileJson(
+        settingsFrom(""),
+        JSON.stringify({ ...office, window_match: title }),
+      ),
+    );
+    assert.equal(next.customProfiles?.office_one?.window_match, title);
+  }
+});
+
+test("INV-3: export refuses a profile whose window title names a patient, and the error never quotes it", () => {
+  for (const [title, parts] of PATIENT_TITLES) {
+    assert.throws(
+      () => exportProfileJson({ ...office, window_match: title }),
+      (error: unknown) =>
+        error instanceof Error &&
+        error.message === PATIENT_TITLE_ERROR &&
+        parts.every((part) => !error.message.includes(part)),
+      title,
+    );
+  }
+  for (const title of GENERIC_TITLES)
+    assert.equal(
+      JSON.parse(exportProfileJson({ ...office, window_match: title }))
+        .window_match,
+      title,
+    );
 });
