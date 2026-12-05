@@ -24,3 +24,22 @@ Handoff:
   - The `Info.plist` reason text says audio goes only to the chosen speech service and is never saved; the head agent should check that matches `docs/spec.md` wording.
   - Real checks still owed on a Mac with Accessibility granted: Chrome on macOS reports the program file name `Google Chrome`, so a macOS profile needs `program_match` `Google Chrome`, not `chrome.exe`.
 - Setup: none beyond `pnpm install` and Rust stable.
+
+## 2026-12-04 builder: Task 1 Round 1 fixes (PR #118)
+
+Merged `origin/main` first (brings `docs/receipts/009-1-066c7dd3.json` and `head-t1-r1-findings.md`). Fix commit: `28d2771`.
+
+- R1.1 done: `type_each` re-checks Stop after the focus and modifier check, right before each key (shared, so Windows gains it too). Test `stop_during_the_focus_check_sends_no_key` gives `STOPPED 0` and zero keys; it failed with the re-check removed.
+- R1.2 done: `mac_key_plan` sends no typed character when `shift` is added to an unshifted key, so macOS turns `shift+1` into `!`. Test `mac_added_shift_on_an_unshifted_character_lets_macos_translate_it` (shift+1, shift+a; shift+z in the modifier test) failed without the fix.
+- R1.3 done: separator lists `WINDOWS_PATHS` (`\` and `/`) and `MAC_PATHS` (`/` only) now pass into `program_is`, `program_file_name`, `target_matches`, and `build_foreground_report`. Test `a_mac_file_name_may_hold_a_backslash` failed when `MAC_PATHS` also split on `\`.
+- R1.4 done: `desktopInjectorFor` comment in `src/desktop/host.ts`.
+- R1.5 done: macOS `focus_check` reads `AXTitle` once.
+- R1.6 done: `post` makes both key events before posting either.
+- Hygiene: the macOS `dead_code` warning is gone (Windows-only `ElevationState` and `UipiStatus` variants are cfg-gated to Windows and tests). `pnpm update minimatch` moved the lockfile to 11.0.10; `pnpm audit` reports no known vulnerabilities.
+
+Runs: `cargo test` in `src-tauri` 57 passed, no compiler warnings; `node --test src/desktop/host.test.ts` 36 passed; `node scripts/merge-pr.mjs --check --fast` all 12 checks passed. The `docs/verify.md` practice-page recipe was not run: nothing in the page changed.
+
+Handoff:
+- Files: `src-tauri/src/keys.rs` (all six code fixes and tests), `src/desktop/host.ts` (comment), `pnpm-lock.yaml` (minimatch), `docs/findings/build-009-macos-desktop.md` (R1.1 to R1.6 answers), plan Decision log.
+- Not checked: `cargo check --target x86_64-pc-windows-msvc` cannot build on this Mac (the `ring` crate needs Windows C headers), so the Windows build of the changed `keys.rs` is unproven here; Task 2 CI on Windows covers it. Nothing typed into real Eaglesoft or a real Mac app.
+- Trap: `cargo clippy` already warned `build_foreground_report` has too many arguments (was 8, now 9); clippy is not a project check.
