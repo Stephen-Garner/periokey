@@ -1,10 +1,8 @@
 {
   "models": {
-    "headAgent": [
-      "antigravity/gemini-4-neon"
-    ],
+    "headAgent": [],
     "builder": "claude/claude-opus-5-5",
-    "reviewer": "codex/gpt-6.2-astra"
+    "reviewer": "antigravity/gemini-4-neon"
   },
   "checks": [
     {
@@ -89,7 +87,7 @@
     "blockLog": false,
     "claimCheck": false,
     "events": true,
-    "testReasons": true,
+    "testReasons": "observe",
     "incomingCommits": true,
     "verifiedStamp": "observe",
     "changeChecklist": "observe",
