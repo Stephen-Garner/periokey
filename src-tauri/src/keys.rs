@@ -2,7 +2,7 @@
 mod win {
     use super::{
         build_foreground_report, elevation_from, named_vk, target_matches, title_fits, type_each,
-        ElevationState, ForegroundReport, STOPPED_UP_TO,
+        ElevationState, ForegroundReport, STOPPED_UP_TO, WINDOWS_PATHS,
     };
     use crate::Key;
     use std::sync::atomic::Ordering;
@@ -126,6 +126,7 @@ mod win {
         let front = unsafe { GetForegroundWindow() };
         if front.is_null() {
             return build_foreground_report(
+                WINDOWS_PATHS,
                 true,
                 false,
                 None,
@@ -133,11 +134,13 @@ mod win {
                 false,
                 self_elevated,
                 ElevationState::Unknown,
+                None,
             );
         }
         let (path, target) = inspect_process(front);
         let title = title_matches(front, window_match);
         build_foreground_report(
+            WINDOWS_PATHS,
             true,
             true,
             path.as_deref(),
@@ -145,13 +148,17 @@ mod win {
             title,
             self_elevated,
             target,
+            None,
         )
     }
 
     fn matches(front: HWND, window_match: &str, program: &str) -> bool {
-        target_matches(program_path(front).as_deref(), program, || {
-            title_matches(front, window_match)
-        })
+        target_matches(
+            WINDOWS_PATHS,
+            program_path(front).as_deref(),
+            program,
+            || title_matches(front, window_match),
+        )
     }
 
     // why: a Perio Exam left open behind another Eaglesoft window must not match, so only the
@@ -474,13 +481,21 @@ fn named_vk(key: &str) -> Option<(u16, bool)> {
     Some(found)
 }
 
+// why: a macOS file name may hold a `\`, so only Windows paths split on it.
+#[cfg(any(target_os = "windows", test))]
+const WINDOWS_PATHS: &[char] = &['\\', '/'];
+#[cfg(any(target_os = "macos", test))]
+const MAC_PATHS: &[char] = &['/'];
+
+fn file_name<'a>(separators: &[char], path: &'a str) -> &'a str {
+    path.rsplit(separators).next().unwrap_or(path)
+}
+
 // why: any program can copy a window title, so the program that owns the window must match
 // too, by its file name. `wanted` may list several names split by commas (chrome.exe,
 // msedge.exe). An empty or comma-only list means the office has not checked it yet: no match.
-fn program_is(path: &str, wanted: &str) -> bool {
-    let Some(name) = path.rsplit(['\\', '/']).next() else {
-        return false;
-    };
+fn program_is(separators: &[char], path: &str, wanted: &str) -> bool {
+    let name = file_name(separators, path);
     wanted
         .split(',')
         .map(str::trim)
@@ -489,19 +504,24 @@ fn program_is(path: &str, wanted: &str) -> bool {
 }
 
 // why: a blank or spaces-only filter would match any title with a space, so it matches nothing.
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
 fn title_fits(title: &str, window_match: &str) -> bool {
     let needle = window_match.trim().to_lowercase();
     !needle.is_empty() && title.to_lowercase().contains(&needle)
 }
 
-#[cfg(any(target_os = "windows", test))]
-fn target_matches(path: Option<&str>, program: &str, title: impl FnOnce() -> bool) -> bool {
-    path.is_some_and(|path| program_is(path, program)) && title()
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+fn target_matches(
+    separators: &[char],
+    path: Option<&str>,
+    program: &str,
+    title: impl FnOnce() -> bool,
+) -> bool {
+    path.is_some_and(|path| program_is(separators, path, program)) && title()
 }
 
-// why: checks Stop before every key, so the reply says how many keys really went out.
-#[cfg(any(target_os = "windows", test))]
+// why: checks Stop before every key and again after the focus check, so the reply says how many keys really went out.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
 fn type_each(
     count: usize,
     stopped: impl Fn() -> bool,
@@ -515,6 +535,10 @@ fn type_each(
         if let Some(reply) = check(sent) {
             return reply;
         }
+        // why: Stop may land while the focus check waits on the front program; no key after it.
+        if stopped() {
+            return format!("STOPPED {sent}");
+        }
         if let Err(reply) = send(sent) {
             return reply;
         }
@@ -524,9 +548,13 @@ fn type_each(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
+// why: only Windows can tell a program's admin state; macOS always reports Unknown.
 pub enum ElevationState {
+    #[cfg(any(target_os = "windows", test))]
     Standard,
+    #[cfg(any(target_os = "windows", test))]
     Elevated,
+    #[cfg(any(target_os = "windows", test))]
     AccessDenied,
     Unknown,
 }
@@ -534,7 +562,9 @@ pub enum ElevationState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UipiStatus {
+    #[cfg(any(target_os = "windows", test))]
     Ok,
+    #[cfg(any(target_os = "windows", test))]
     Blocked,
     Unknown,
 }
@@ -552,6 +582,8 @@ pub struct ForegroundReport {
     pub self_elevated: Option<bool>,
     pub target_elevation: ElevationState,
     pub uipi_status: UipiStatus,
+    // why: macOS types only after the office turns on Accessibility for PerioKey; None off macOS.
+    pub accessibility_granted: Option<bool>,
 }
 
 // why: Windows error 5 (ERROR_ACCESS_DENIED), written as a number so the mapping is tested on every OS.
@@ -570,9 +602,8 @@ fn elevation_from(token: Result<bool, u32>) -> ElevationState {
     }
 }
 
-pub fn program_file_name(path: &str) -> Option<String> {
-    path.rsplit(['\\', '/'])
-        .next()
+pub fn program_file_name(separators: &[char], path: &str) -> Option<String> {
+    Some(file_name(separators, path))
         .filter(|name| !name.is_empty())
         .map(str::to_string)
 }
@@ -581,9 +612,11 @@ pub fn program_file_name(path: &str) -> Option<String> {
 // admin program, and admin programs drop a standard program's keystrokes (UIPI).
 pub fn classify_uipi(self_elevated: Option<bool>, target: ElevationState) -> UipiStatus {
     match (self_elevated, target) {
+        #[cfg(any(target_os = "windows", test))]
         (Some(false), ElevationState::Elevated | ElevationState::AccessDenied) => {
             UipiStatus::Blocked
         }
+        #[cfg(any(target_os = "windows", test))]
         (Some(false), ElevationState::Standard)
         | (Some(true), ElevationState::Standard | ElevationState::Elevated) => UipiStatus::Ok,
         _ => UipiStatus::Unknown,
@@ -591,6 +624,7 @@ pub fn classify_uipi(self_elevated: Option<bool>, target: ElevationState) -> Uip
 }
 
 pub fn build_foreground_report(
+    separators: &[char],
     supported: bool,
     has_window: bool,
     program_path: Option<&str>,
@@ -598,8 +632,14 @@ pub fn build_foreground_report(
     title_matches: bool,
     self_elevated: Option<bool>,
     target: ElevationState,
+    accessibility_granted: Option<bool>,
 ) -> ForegroundReport {
     let self_elevated = if supported { self_elevated } else { None };
+    let accessibility_granted = if supported {
+        accessibility_granted
+    } else {
+        None
+    };
     if !supported || !has_window {
         return ForegroundReport {
             supported,
@@ -610,17 +650,20 @@ pub fn build_foreground_report(
             self_elevated,
             target_elevation: ElevationState::Unknown,
             uipi_status: UipiStatus::Unknown,
+            accessibility_granted,
         };
     }
     ForegroundReport {
         supported,
         has_window,
-        program_name: program_path.and_then(program_file_name),
+        program_name: program_path.and_then(|path| program_file_name(separators, path)),
         title_matches,
-        program_matches: program_path.is_some_and(|path| program_is(path, program_match)),
+        program_matches: program_path
+            .is_some_and(|path| program_is(separators, path, program_match)),
         self_elevated,
         target_elevation: target,
         uipi_status: classify_uipi(self_elevated, target),
+        accessibility_granted,
     }
 }
 
@@ -652,25 +695,41 @@ pub fn test_send_keys(
 #[cfg(target_os = "windows")]
 use win::test_send_keys as test_send_checked;
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+use mac::test_send_keys as test_send_checked;
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn test_send_checked(
     _keys: &[crate::Key],
     _delay_ms: u64,
     _window_match: &str,
     _program_match: &str,
 ) -> String {
-    "ERR live typing needs Windows".into()
+    "ERR live typing needs Windows or macOS".into()
 }
 
 #[cfg(target_os = "windows")]
 pub use win::{detect_foreground, focus_check, hide, send_keys, show_without_focus};
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+pub use mac::{detect_foreground, focus_check, send_keys};
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn detect_foreground(_window_match: &str, _program_match: &str) -> ForegroundReport {
-    build_foreground_report(false, false, None, "", false, None, ElevationState::Unknown)
+    build_foreground_report(
+        &['/'],
+        false,
+        false,
+        None,
+        "",
+        false,
+        None,
+        ElevationState::Unknown,
+        None,
+    )
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn send_keys(
     _keys: &[crate::Key],
     _delay_ms: u64,
@@ -678,10 +737,10 @@ pub fn send_keys(
     _program_match: &str,
     _token: u64,
 ) -> String {
-    "ERR live typing needs Windows".into()
+    "ERR live typing needs Windows or macOS".into()
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn focus_check(_window_match: &str, _program_match: &str) -> &'static str {
     "EMPTY"
 }
@@ -696,44 +755,662 @@ pub fn hide(window: &tauri::WebviewWindow) {
     let _ = window.hide();
 }
 
+// why: CGEventFlags bits from CoreGraphics' CGEventTypes.h, written as numbers so the key
+// plan is built and tested on every OS.
+#[cfg(any(target_os = "macos", test))]
+const MAC_SHIFT: u64 = 0x0002_0000;
+#[cfg(any(target_os = "macos", test))]
+const MAC_CONTROL: u64 = 0x0004_0000;
+#[cfg(any(target_os = "macos", test))]
+const MAC_OPTION: u64 = 0x0008_0000;
+#[cfg(any(target_os = "macos", test))]
+const MAC_COMMAND: u64 = 0x0010_0000;
+
+// why: one key press for macOS, worked out before any key is typed so a bad key in a phrase
+// types nothing at all (INV-1). `unicode` is the character itself, sent along with the key
+// code so a non-US keyboard layout still types the right character.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MacKeyPlan {
+    code: u16,
+    flags: u64,
+    unicode: Option<u16>,
+}
+
+// why: HIToolbox kVK_* key codes, written as numbers so the table runs and is tested on every OS.
+#[cfg(any(target_os = "macos", test))]
+fn mac_named_code(key: &str) -> Option<u16> {
+    let code = match key {
+        "backspace" => 0x33,
+        "delete" => 0x75,
+        "left" => 0x7B,
+        "right" => 0x7C,
+        "down" => 0x7D,
+        "up" => 0x7E,
+        "tab" => 0x30,
+        "enter" => 0x24,
+        "space" => 0x31,
+        "f1" => 0x7A,
+        "f2" => 0x78,
+        "f3" => 0x63,
+        "f4" => 0x76,
+        "f5" => 0x60,
+        "f6" => 0x61,
+        "f7" => 0x62,
+        "f8" => 0x64,
+        "f9" => 0x65,
+        "f10" => 0x6D,
+        "f11" => 0x67,
+        "f12" => 0x6F,
+        _ => return None,
+    };
+    Some(code)
+}
+
+// why: ANSI (US) kVK_* key codes for printable ASCII; the bool says Shift is needed.
+#[cfg(any(target_os = "macos", test))]
+fn mac_char_code(ch: char) -> Option<(u16, bool)> {
+    let lower = ch.to_ascii_lowercase();
+    let letter = match lower {
+        'a' => Some(0x00),
+        's' => Some(0x01),
+        'd' => Some(0x02),
+        'f' => Some(0x03),
+        'h' => Some(0x04),
+        'g' => Some(0x05),
+        'z' => Some(0x06),
+        'x' => Some(0x07),
+        'c' => Some(0x08),
+        'v' => Some(0x09),
+        'b' => Some(0x0B),
+        'q' => Some(0x0C),
+        'w' => Some(0x0D),
+        'e' => Some(0x0E),
+        'r' => Some(0x0F),
+        'y' => Some(0x10),
+        't' => Some(0x11),
+        'o' => Some(0x1F),
+        'u' => Some(0x20),
+        'i' => Some(0x22),
+        'p' => Some(0x23),
+        'l' => Some(0x25),
+        'j' => Some(0x26),
+        'k' => Some(0x28),
+        'n' => Some(0x2D),
+        'm' => Some(0x2E),
+        _ => None,
+    };
+    if let Some(code) = letter {
+        return Some((code, ch.is_ascii_uppercase()));
+    }
+    let found = match ch {
+        '1' => (0x12, false),
+        '2' => (0x13, false),
+        '3' => (0x14, false),
+        '4' => (0x15, false),
+        '5' => (0x17, false),
+        '6' => (0x16, false),
+        '7' => (0x1A, false),
+        '8' => (0x1C, false),
+        '9' => (0x19, false),
+        '0' => (0x1D, false),
+        '!' => (0x12, true),
+        '@' => (0x13, true),
+        '#' => (0x14, true),
+        '$' => (0x15, true),
+        '%' => (0x17, true),
+        '^' => (0x16, true),
+        '&' => (0x1A, true),
+        '*' => (0x1C, true),
+        '(' => (0x19, true),
+        ')' => (0x1D, true),
+        '-' => (0x1B, false),
+        '_' => (0x1B, true),
+        '=' => (0x18, false),
+        '+' => (0x18, true),
+        '[' => (0x21, false),
+        '{' => (0x21, true),
+        ']' => (0x1E, false),
+        '}' => (0x1E, true),
+        '\\' => (0x2A, false),
+        '|' => (0x2A, true),
+        ';' => (0x29, false),
+        ':' => (0x29, true),
+        '\'' => (0x27, false),
+        '"' => (0x27, true),
+        ',' => (0x2B, false),
+        '<' => (0x2B, true),
+        '.' => (0x2F, false),
+        '>' => (0x2F, true),
+        '/' => (0x2C, false),
+        '?' => (0x2C, true),
+        '`' => (0x32, false),
+        '~' => (0x32, true),
+        ' ' => (0x31, false),
+        _ => return None,
+    };
+    Some(found)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn mac_key_plan(key: &crate::Key) -> Result<MacKeyPlan, String> {
+    let mut flags = 0u64;
+    for name in &key.mods {
+        flags |= match name.as_str() {
+            "ctrl" => MAC_CONTROL,
+            "alt" => MAC_OPTION,
+            "shift" => MAC_SHIFT,
+            _ => return Err("unknown modifier".into()),
+        };
+    }
+    if let Some(code) = mac_named_code(&key.key) {
+        return Ok(MacKeyPlan {
+            code,
+            flags,
+            unicode: None,
+        });
+    }
+    let mut chars = key.key.chars();
+    let (Some(ch), None) = (chars.next(), chars.next()) else {
+        return Err("unknown key".into());
+    };
+    let Some((code, shifted)) = mac_char_code(ch) else {
+        return Err("key not on a US keyboard".into());
+    };
+    if shifted {
+        flags |= MAC_SHIFT;
+    }
+    // why: with Ctrl or Option held the program reads the key code as a command; a typed
+    // character would replace it, so the character is only sent for plain typing. An added
+    // Shift on an unshifted character ("shift" + "1") must type "!", so macOS translates it.
+    let added_shift = !shifted && flags & MAC_SHIFT != 0;
+    let plain = flags & (MAC_CONTROL | MAC_OPTION) == 0 && !added_shift;
+    let unicode = plain.then_some(ch as u16);
+    Ok(MacKeyPlan {
+        code,
+        flags,
+        unicode,
+    })
+}
+
+// why: both events are made before either is sent, so a failure never leaves a key held down.
+#[cfg(any(target_os = "macos", test))]
+fn post_pair<E>(
+    mut make: impl FnMut(bool) -> Option<E>,
+    mut send: impl FnMut(E),
+) -> Result<(), String> {
+    let (Some(down), Some(up)) = (make(true), make(false)) else {
+        return Err("ERR macOS refused to make the keystroke".into());
+    };
+    send(down);
+    send(up);
+    Ok(())
+}
+
+// why: the title is read once and that same title is both checked and matched, so a title
+// that changes between two reads can never pass on one read and fail on the other.
+#[cfg(any(target_os = "macos", test))]
+fn focus_state(
+    program_path: impl FnOnce() -> Option<String>,
+    mut read_title: impl FnMut() -> Option<String>,
+    window_match: &str,
+    program_match: &str,
+) -> &'static str {
+    let Some(title) = read_title().filter(|title| !title.is_empty()) else {
+        return "EMPTY";
+    };
+    let path = program_path();
+    if target_matches(MAC_PATHS, path.as_deref(), program_match, || {
+        title_fits(&title, window_match)
+    }) {
+        "MATCH"
+    } else {
+        "MISMATCH"
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::{
+        build_foreground_report, focus_state, mac_key_plan, post_pair, target_matches, title_fits,
+        type_each, ElevationState, ForegroundReport, MacKeyPlan, MAC_COMMAND, MAC_CONTROL,
+        MAC_OPTION, MAC_PATHS, MAC_SHIFT, STOPPED_UP_TO,
+    };
+    use crate::Key;
+    use std::ffi::c_void;
+    use std::sync::atomic::Ordering;
+    use std::{thread, time::Duration};
+
+    type CFTypeRef = *const c_void;
+    type CFIndex = isize;
+    type CFTypeID = usize;
+    type AXError = i32;
+    type Pid = i32;
+
+    #[repr(C)]
+    struct CFRange {
+        location: CFIndex,
+        length: CFIndex,
+    }
+
+    const UTF8: u32 = 0x0800_0100;
+    const AX_SUCCESS: AXError = 0;
+    // why: kCGEventSourceStatePrivate gives PerioKey its own source, so the key events carry
+    // only the flags set here, never a modifier someone else is holding.
+    const SOURCE_PRIVATE: i32 = -1;
+    // why: kCGEventSourceStateHIDSystemState reads the keyboard itself, not other programs' events.
+    const SOURCE_HARDWARE: i32 = 1;
+    const PATH_MAX: usize = 4096;
+    const TITLE_MAX: CFIndex = 1024;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRelease(cf: CFTypeRef);
+        fn CFGetTypeID(cf: CFTypeRef) -> CFTypeID;
+        fn CFStringGetTypeID() -> CFTypeID;
+        fn CFStringCreateWithBytes(
+            alloc: CFTypeRef,
+            bytes: *const u8,
+            len: CFIndex,
+            encoding: u32,
+            external: u8,
+        ) -> CFTypeRef;
+        fn CFStringGetLength(text: CFTypeRef) -> CFIndex;
+        fn CFStringGetCharacters(text: CFTypeRef, range: CFRange, buffer: *mut u16);
+    }
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> u8;
+        fn AXUIElementCreateSystemWide() -> CFTypeRef;
+        fn AXUIElementCopyAttributeValue(
+            element: CFTypeRef,
+            attribute: CFTypeRef,
+            value: *mut CFTypeRef,
+        ) -> AXError;
+        fn AXUIElementGetPid(element: CFTypeRef, pid: *mut Pid) -> AXError;
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceCreate(state: i32) -> CFTypeRef;
+        fn CGEventSourceFlagsState(state: i32) -> u64;
+        fn CGEventCreateKeyboardEvent(source: CFTypeRef, code: u16, down: bool) -> CFTypeRef;
+        fn CGEventSetFlags(event: CFTypeRef, flags: u64);
+        fn CGEventKeyboardSetUnicodeString(event: CFTypeRef, len: usize, text: *const u16);
+        fn CGEventPostToPid(pid: Pid, event: CFTypeRef);
+    }
+
+    extern "C" {
+        fn proc_pidpath(pid: Pid, buffer: *mut c_void, size: u32) -> i32;
+    }
+
+    // why: every Core Foundation object PerioKey creates or copies is released exactly once.
+    struct CfRef(CFTypeRef);
+
+    impl CfRef {
+        fn new(ptr: CFTypeRef) -> Option<Self> {
+            (!ptr.is_null()).then_some(Self(ptr))
+        }
+    }
+
+    impl Drop for CfRef {
+        fn drop(&mut self) {
+            unsafe { CFRelease(self.0) };
+        }
+    }
+
+    fn cf_string(text: &str) -> Option<CfRef> {
+        CfRef::new(unsafe {
+            CFStringCreateWithBytes(
+                std::ptr::null(),
+                text.as_ptr(),
+                text.len() as CFIndex,
+                UTF8,
+                0,
+            )
+        })
+    }
+
+    fn attribute(element: &CfRef, name: &str) -> Option<CfRef> {
+        let name = cf_string(name)?;
+        let mut value: CFTypeRef = std::ptr::null();
+        let error = unsafe { AXUIElementCopyAttributeValue(element.0, name.0, &mut value) };
+        if error != AX_SUCCESS {
+            if !value.is_null() {
+                unsafe { CFRelease(value) };
+            }
+            return None;
+        }
+        CfRef::new(value)
+    }
+
+    // why: the value is checked to be a string before it is read as one.
+    fn text_of(value: &CfRef) -> Option<String> {
+        if unsafe { CFGetTypeID(value.0) != CFStringGetTypeID() } {
+            return None;
+        }
+        let len = unsafe { CFStringGetLength(value.0) }.clamp(0, TITLE_MAX);
+        let mut buf = vec![0u16; len as usize];
+        unsafe {
+            CFStringGetCharacters(
+                value.0,
+                CFRange {
+                    location: 0,
+                    length: len,
+                },
+                buf.as_mut_ptr(),
+            )
+        };
+        Some(String::from_utf16_lossy(&buf))
+    }
+
+    pub fn is_trusted() -> bool {
+        unsafe { AXIsProcessTrusted() != 0 }
+    }
+
+    // why: the frontmost program and its focused window, as Accessibility sees them.
+    struct Front {
+        pid: Pid,
+        window: Option<CfRef>,
+    }
+
+    fn front() -> Option<Front> {
+        let system = CfRef::new(unsafe { AXUIElementCreateSystemWide() })?;
+        let app = attribute(&system, "AXFocusedApplication")?;
+        let mut pid: Pid = 0;
+        if unsafe { AXUIElementGetPid(app.0, &mut pid) } != AX_SUCCESS || pid <= 0 {
+            return None;
+        }
+        let window = attribute(&app, "AXFocusedWindow");
+        Some(Front { pid, window })
+    }
+
+    // why: titles hold patient names; the title is read, compared here, and dropped, never
+    // returned or logged (INV-3).
+    fn title(front: &Front) -> Option<String> {
+        let window = front.window.as_ref()?;
+        text_of(&attribute(window, "AXTitle")?)
+    }
+
+    fn title_matches(front: &Front, window_match: &str) -> bool {
+        title(front).is_some_and(|title| title_fits(&title, window_match))
+    }
+
+    // why: the full path stays here; only its file name leaves, through build_foreground_report.
+    fn program_path(pid: Pid) -> Option<String> {
+        let mut buf = vec![0u8; PATH_MAX];
+        let len = unsafe { proc_pidpath(pid, buf.as_mut_ptr().cast(), PATH_MAX as u32) };
+        if len <= 0 {
+            return None;
+        }
+        buf.truncate(len as usize);
+        String::from_utf8(buf).ok()
+    }
+
+    fn matches(front: &Front, window_match: &str, program_match: &str) -> bool {
+        target_matches(
+            MAC_PATHS,
+            program_path(front.pid).as_deref(),
+            program_match,
+            || title_matches(front, window_match),
+        )
+    }
+
+    pub fn detect_foreground(window_match: &str, program_match: &str) -> ForegroundReport {
+        let report = |has_window, path: Option<&str>, title, granted| {
+            build_foreground_report(
+                MAC_PATHS,
+                true,
+                has_window,
+                path,
+                program_match,
+                title,
+                None,
+                ElevationState::Unknown,
+                Some(granted),
+            )
+        };
+        if !is_trusted() {
+            return report(false, None, false, false);
+        }
+        let Some(front) = front().filter(|front| front.window.is_some()) else {
+            return report(false, None, false, true);
+        };
+        let path = program_path(front.pid);
+        report(
+            true,
+            path.as_deref(),
+            title_matches(&front, window_match),
+            true,
+        )
+    }
+
+    pub fn focus_check(window_match: &str, program_match: &str) -> &'static str {
+        if !is_trusted() {
+            return "EMPTY";
+        }
+        let Some(front) = front() else {
+            return "EMPTY";
+        };
+        focus_state(
+            || program_path(front.pid),
+            || title(&front),
+            window_match,
+            program_match,
+        )
+    }
+
+    // why: the program the phrase started in, if it is still in front and still matches.
+    fn matching_pid(window_match: &str, program_match: &str) -> Option<Pid> {
+        front()
+            .filter(|front| matches(front, window_match, program_match))
+            .map(|front| front.pid)
+    }
+
+    // why: a held Ctrl turns "3" into Ctrl+3, which the dental software reads as a different command.
+    fn modifier_held() -> bool {
+        let held = unsafe { CGEventSourceFlagsState(SOURCE_HARDWARE) };
+        held & (MAC_SHIFT | MAC_CONTROL | MAC_OPTION | MAC_COMMAND) != 0
+    }
+
+    // why: the key goes only to the checked program's process, never to whatever is in front (INV-4).
+    fn post(source: &CfRef, pid: Pid, plan: &MacKeyPlan) -> Result<(), String> {
+        let make = |down| {
+            let event =
+                CfRef::new(unsafe { CGEventCreateKeyboardEvent(source.0, plan.code, down) })?;
+            unsafe { CGEventSetFlags(event.0, plan.flags) };
+            if let Some(ch) = plan.unicode {
+                unsafe { CGEventKeyboardSetUnicodeString(event.0, 1, &ch) };
+            }
+            Some(event)
+        };
+        post_pair(make, |event| unsafe { CGEventPostToPid(pid, event.0) })
+    }
+
+    pub const ACCESSIBILITY_OFF: &str = "ERR Accessibility permission is off. Allow PerioKey in System Settings > Privacy & Security > Accessibility.";
+
+    pub fn send_keys(
+        keys: &[Key],
+        delay_ms: u64,
+        window_match: &str,
+        program_match: &str,
+        token: u64,
+    ) -> String {
+        send_checked(keys, delay_ms, window_match, program_match, || {
+            token <= STOPPED_UP_TO.load(Ordering::SeqCst)
+        })
+    }
+
+    // why: the Settings key tester types through the same focus, program, and modifier checks
+    // as the pill, but never reads the pill's Stop counter, so a test cannot stop a phrase.
+    pub fn test_send_keys(
+        keys: &[Key],
+        delay_ms: u64,
+        window_match: &str,
+        program_match: &str,
+    ) -> String {
+        send_checked(keys, delay_ms, window_match, program_match, || false)
+    }
+
+    fn send_checked(
+        keys: &[Key],
+        delay_ms: u64,
+        window_match: &str,
+        program_match: &str,
+        stopped: impl Fn() -> bool,
+    ) -> String {
+        let plans = match keys.iter().map(mac_key_plan).collect::<Result<Vec<_>, _>>() {
+            Ok(plans) => plans,
+            Err(message) => return format!("ERR {message}"),
+        };
+        if !is_trusted() {
+            return ACCESSIBILITY_OFF.into();
+        }
+        let Some(target) = matching_pid(window_match, program_match) else {
+            return "LOST_FOCUS 0".into();
+        };
+        let Some(source) = CfRef::new(unsafe { CGEventSourceCreate(SOURCE_PRIVATE) }) else {
+            return "ERR macOS refused to make the keystroke".into();
+        };
+        type_each(
+            plans.len(),
+            stopped,
+            |sent| {
+                if matching_pid(window_match, program_match) != Some(target) {
+                    return Some(format!("LOST_FOCUS {sent}"));
+                }
+                if modifier_held() {
+                    return Some(format!(
+                        "ERR Ctrl, Alt, Shift, or Command key held down after {sent} keys"
+                    ));
+                }
+                None
+            },
+            |sent| {
+                post(&source, target, &plans[sent])?;
+                thread::sleep(Duration::from_millis(delay_ms));
+                Ok(())
+            },
+        )
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        // why: no test may type into the machine running it, so these only reach the checks
+        // that refuse before a key is sent.
+        #[test]
+        fn a_bad_key_is_refused_before_any_permission_or_window_check() {
+            let keys = [
+                Key {
+                    key: "3".into(),
+                    mods: vec![],
+                },
+                Key {
+                    key: "é".into(),
+                    mods: vec![],
+                },
+            ];
+            assert_eq!(
+                send_keys(&keys, 0, "Perio Exam", "Eaglesoft", 1),
+                "ERR key not on a US keyboard"
+            );
+        }
+
+        #[test]
+        fn a_blank_window_filter_never_types() {
+            let keys = [Key {
+                key: "3".into(),
+                mods: vec![],
+            }];
+            let reply = test_send_keys(&keys, 0, "", "Google Chrome");
+            assert!(
+                reply == "LOST_FOCUS 0" || reply == ACCESSIBILITY_OFF,
+                "{reply}"
+            );
+        }
+
+        #[test]
+        fn detect_foreground_reports_the_accessibility_state() {
+            let report = detect_foreground("Perio Exam", "Google Chrome");
+            assert!(report.supported);
+            assert_eq!(report.accessibility_granted, Some(is_trusted()));
+            assert!(report.self_elevated.is_none());
+            if !is_trusted() {
+                assert!(!report.has_window && report.program_name.is_none());
+            }
+        }
+
+        #[test]
+        fn a_string_check_reads_only_strings() {
+            let text = cf_string("Perio Exam").unwrap();
+            assert_eq!(text_of(&text).as_deref(), Some("Perio Exam"));
+            let system = CfRef::new(unsafe { AXUIElementCreateSystemWide() }).unwrap();
+            assert_eq!(text_of(&system), None);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     #[test]
     fn program_must_match_by_file_name() {
         let path = r"C:\EagleSoft\Shared Files\Eaglesoft.exe";
-        assert!(program_is(path, "eaglesoft.exe"));
-        assert!(!program_is(path, ""));
-        assert!(!program_is(path, "soft.exe"));
-        assert!(!program_is(r"C:\Tools\notepad.exe", "eaglesoft.exe"));
+        assert!(program_is(WINDOWS_PATHS, path, "eaglesoft.exe"));
+        assert!(!program_is(WINDOWS_PATHS, path, ""));
+        assert!(!program_is(WINDOWS_PATHS, path, "soft.exe"));
+        assert!(!program_is(
+            WINDOWS_PATHS,
+            r"C:\Tools\notepad.exe",
+            "eaglesoft.exe"
+        ));
     }
 
     #[test]
     fn program_may_list_several_file_names_split_by_commas() {
         let chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe";
         let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
-        assert!(program_is(chrome, "chrome.exe, msedge.exe"));
-        assert!(program_is(edge, "chrome.exe, msedge.exe"));
-        assert!(program_is(edge, " , MSEDGE.EXE ,"));
+        assert!(program_is(WINDOWS_PATHS, chrome, "chrome.exe, msedge.exe"));
+        assert!(program_is(WINDOWS_PATHS, edge, "chrome.exe, msedge.exe"));
+        assert!(program_is(WINDOWS_PATHS, edge, " , MSEDGE.EXE ,"));
         assert!(!program_is(
+            WINDOWS_PATHS,
             r"C:\Tools\notepad.exe",
             "chrome.exe, msedge.exe"
         ));
-        assert!(!program_is(chrome, "chrome, msedge.exe"));
-        assert!(!program_is(chrome, "chrome.exe msedge.exe"));
-        assert!(!program_is(chrome, ","));
-        assert!(!program_is(chrome, " , , "));
+        assert!(!program_is(WINDOWS_PATHS, chrome, "chrome, msedge.exe"));
+        assert!(!program_is(WINDOWS_PATHS, chrome, "chrome.exe msedge.exe"));
+        assert!(!program_is(WINDOWS_PATHS, chrome, ","));
+        assert!(!program_is(WINDOWS_PATHS, chrome, " , , "));
     }
 
     #[test]
     fn several_programs_still_need_the_title_to_match() {
         let edge = Some(r"C:\Edge\msedge.exe");
-        assert!(target_matches(edge, "chrome.exe,msedge.exe", || true));
-        assert!(!target_matches(edge, "chrome.exe,msedge.exe", || false));
-        assert!(!target_matches(edge, ",", || true));
-        assert!(!target_matches(None, "chrome.exe,msedge.exe", || true));
+        assert!(target_matches(
+            WINDOWS_PATHS,
+            edge,
+            "chrome.exe,msedge.exe",
+            || true
+        ));
+        assert!(!target_matches(
+            WINDOWS_PATHS,
+            edge,
+            "chrome.exe,msedge.exe",
+            || false
+        ));
+        assert!(!target_matches(WINDOWS_PATHS, edge, ",", || true));
+        assert!(!target_matches(
+            WINDOWS_PATHS,
+            None,
+            "chrome.exe,msedge.exe",
+            || true
+        ));
     }
 
     #[test]
@@ -754,11 +1431,31 @@ mod tests {
     fn a_matching_title_in_another_program_does_not_pass() {
         let notepad = Some(r"C:\Windows\notepad.exe");
         let eaglesoft = Some(r"C:\EagleSoft\Eaglesoft.exe");
-        assert!(!target_matches(notepad, "Eaglesoft.exe", || true));
-        assert!(!target_matches(None, "Eaglesoft.exe", || true));
-        assert!(!target_matches(eaglesoft, "", || true));
-        assert!(!target_matches(eaglesoft, "Eaglesoft.exe", || false));
-        assert!(target_matches(eaglesoft, "Eaglesoft.exe", || true));
+        assert!(!target_matches(
+            WINDOWS_PATHS,
+            notepad,
+            "Eaglesoft.exe",
+            || true
+        ));
+        assert!(!target_matches(
+            WINDOWS_PATHS,
+            None,
+            "Eaglesoft.exe",
+            || true
+        ));
+        assert!(!target_matches(WINDOWS_PATHS, eaglesoft, "", || true));
+        assert!(!target_matches(
+            WINDOWS_PATHS,
+            eaglesoft,
+            "Eaglesoft.exe",
+            || false
+        ));
+        assert!(target_matches(
+            WINDOWS_PATHS,
+            eaglesoft,
+            "Eaglesoft.exe",
+            || true
+        ));
     }
 
     #[test]
@@ -767,14 +1464,19 @@ mod tests {
         let ledger = "Patient Ledger - Eaglesoft";
         for blank in ["", " ", "   ", "\t"] {
             assert!(!title_fits(ledger, blank), "{blank:?} matched");
-            assert!(!target_matches(eaglesoft, "Eaglesoft.exe", || title_fits(
-                ledger, blank
-            )));
+            assert!(!target_matches(
+                WINDOWS_PATHS,
+                eaglesoft,
+                "Eaglesoft.exe",
+                || title_fits(ledger, blank)
+            ));
         }
-        assert!(target_matches(eaglesoft, "Eaglesoft.exe", || title_fits(
-            "Perio Exam - Eaglesoft",
-            " PERIO exam "
-        )));
+        assert!(target_matches(
+            WINDOWS_PATHS,
+            eaglesoft,
+            "Eaglesoft.exe",
+            || title_fits("Perio Exam - Eaglesoft", " PERIO exam ")
+        ));
         assert!(!title_fits(ledger, "perio"));
     }
 
@@ -792,6 +1494,26 @@ mod tests {
         );
         assert_eq!(reply, "STOPPED 2");
         assert_eq!(sent.get(), 2);
+    }
+
+    #[test]
+    fn stop_during_the_focus_check_sends_no_key() {
+        let stop = Cell::new(false);
+        let sent = Cell::new(0);
+        let reply = type_each(
+            3,
+            || stop.get(),
+            |_| {
+                stop.set(true);
+                None
+            },
+            |_| {
+                sent.set(sent.get() + 1);
+                Ok(())
+            },
+        );
+        assert_eq!(reply, "STOPPED 0");
+        assert_eq!(sent.get(), 0);
     }
 
     #[test]
@@ -823,20 +1545,21 @@ mod tests {
     #[test]
     fn program_file_name_keeps_only_the_file_name() {
         assert_eq!(
-            program_file_name(r"C:\Users\Jane Doe\EagleSoft\Eaglesoft.exe").as_deref(),
+            program_file_name(WINDOWS_PATHS, r"C:\Users\Jane Doe\EagleSoft\Eaglesoft.exe")
+                .as_deref(),
             Some("Eaglesoft.exe")
         );
         assert_eq!(
-            program_file_name("/opt/apps/chrome").as_deref(),
+            program_file_name(WINDOWS_PATHS, "/opt/apps/chrome").as_deref(),
             Some("chrome")
         );
         assert_eq!(
-            program_file_name("notepad.exe").as_deref(),
+            program_file_name(WINDOWS_PATHS, "notepad.exe").as_deref(),
             Some("notepad.exe")
         );
-        assert_eq!(program_file_name(""), None);
-        assert_eq!(program_file_name(r"C:\Tools\"), None);
-        assert_eq!(program_file_name("/opt/apps/"), None);
+        assert_eq!(program_file_name(WINDOWS_PATHS, ""), None);
+        assert_eq!(program_file_name(WINDOWS_PATHS, r"C:\Tools\"), None);
+        assert_eq!(program_file_name(WINDOWS_PATHS, "/opt/apps/"), None);
     }
 
     #[test]
@@ -869,6 +1592,7 @@ mod tests {
     fn the_foreground_report_names_only_the_program_file() {
         let path = r"C:\Users\Jane Doe\EagleSoft\Eaglesoft.exe";
         let report = build_foreground_report(
+            WINDOWS_PATHS,
             true,
             true,
             Some(path),
@@ -876,6 +1600,7 @@ mod tests {
             true,
             Some(false),
             ElevationState::Elevated,
+            None,
         );
         assert_eq!(
             report,
@@ -888,6 +1613,7 @@ mod tests {
                 self_elevated: Some(false),
                 target_elevation: ElevationState::Elevated,
                 uipi_status: UipiStatus::Blocked,
+                accessibility_granted: None,
             }
         );
         let json = serde_json::to_string(&report).unwrap();
@@ -895,7 +1621,9 @@ mod tests {
         assert!(json.contains(r#""programName":"Eaglesoft.exe""#));
         assert!(json.contains(r#""uipiStatus":"blocked""#));
         assert!(json.contains(r#""targetElevation":"elevated""#));
+        assert!(json.contains(r#""accessibilityGranted":null"#));
         let other = build_foreground_report(
+            WINDOWS_PATHS,
             true,
             true,
             Some(r"C:\Windows\notepad.exe"),
@@ -903,6 +1631,7 @@ mod tests {
             false,
             Some(false),
             ElevationState::AccessDenied,
+            None,
         );
         assert!(!other.program_matches && !other.title_matches);
         assert_eq!(
@@ -915,6 +1644,7 @@ mod tests {
     fn no_window_or_no_windows_support_reports_nothing_about_a_program() {
         let path = Some(r"C:\EagleSoft\Eaglesoft.exe");
         let no_window = build_foreground_report(
+            WINDOWS_PATHS,
             true,
             false,
             path,
@@ -922,6 +1652,7 @@ mod tests {
             true,
             Some(false),
             ElevationState::Elevated,
+            None,
         );
         assert_eq!(no_window.program_name, None);
         assert!(!no_window.has_window && !no_window.title_matches && !no_window.program_matches);
@@ -929,6 +1660,7 @@ mod tests {
         assert_eq!(no_window.uipi_status, UipiStatus::Unknown);
         assert_eq!(no_window.self_elevated, Some(false));
         let unsupported = build_foreground_report(
+            WINDOWS_PATHS,
             false,
             true,
             path,
@@ -936,14 +1668,16 @@ mod tests {
             true,
             Some(true),
             ElevationState::Standard,
+            Some(true),
         );
         assert!(!unsupported.supported && !unsupported.has_window);
         assert_eq!(unsupported.program_name, None);
         assert_eq!(unsupported.self_elevated, None);
         assert_eq!(unsupported.uipi_status, UipiStatus::Unknown);
+        assert_eq!(unsupported.accessibility_granted, None);
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     #[test]
     fn detect_foreground_off_windows_says_unsupported() {
         let report = detect_foreground("Perio Exam", "Eaglesoft.exe");
@@ -975,13 +1709,345 @@ mod tests {
         assert_eq!(test_keys_refusal(TEST_KEYS_MAX), None);
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     #[test]
     fn a_key_test_off_windows_types_nothing() {
         assert_eq!(
             test_send_keys(&keys(3), 0, "Perio Exam", "Eaglesoft.exe"),
-            "ERR live typing needs Windows"
+            "ERR live typing needs Windows or macOS"
         );
+    }
+
+    fn key(key: &str, mods: &[&str]) -> crate::Key {
+        crate::Key {
+            key: key.into(),
+            mods: mods.iter().map(|m| m.to_string()).collect(),
+        }
+    }
+
+    fn plan(code: u16, flags: u64, unicode: Option<char>) -> Result<MacKeyPlan, String> {
+        Ok(MacKeyPlan {
+            code,
+            flags,
+            unicode: unicode.map(|ch| ch as u16),
+        })
+    }
+
+    #[test]
+    fn mac_named_keys_map_to_hitoolbox_key_codes() {
+        for (name, code) in [
+            ("backspace", 0x33),
+            ("delete", 0x75),
+            ("left", 0x7B),
+            ("right", 0x7C),
+            ("down", 0x7D),
+            ("up", 0x7E),
+            ("tab", 0x30),
+            ("enter", 0x24),
+            ("space", 0x31),
+        ] {
+            assert_eq!(mac_key_plan(&key(name, &[])), plan(code, 0, None), "{name}");
+        }
+        let f_keys: Vec<_> = (1..=12)
+            .map(|n| mac_key_plan(&key(&format!("f{n}"), &[])).map(|p| p.code))
+            .collect();
+        let expected: Vec<Result<u16, String>> = [
+            0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F,
+        ]
+        .into_iter()
+        .map(Ok)
+        .collect();
+        assert_eq!(f_keys, expected);
+        assert!(mac_key_plan(&key("f13", &[])).is_err());
+        assert!(mac_key_plan(&key("F1", &[])).is_err());
+    }
+
+    #[test]
+    fn mac_characters_map_to_ansi_key_codes_with_shift_when_needed() {
+        assert_eq!(mac_key_plan(&key("3", &[])), plan(0x14, 0, Some('3')));
+        assert_eq!(mac_key_plan(&key("0", &[])), plan(0x1D, 0, Some('0')));
+        assert_eq!(mac_key_plan(&key("b", &[])), plan(0x0B, 0, Some('b')));
+        assert_eq!(
+            mac_key_plan(&key("B", &[])),
+            plan(0x0B, MAC_SHIFT, Some('B'))
+        );
+        assert_eq!(
+            mac_key_plan(&key("+", &[])),
+            plan(0x18, MAC_SHIFT, Some('+'))
+        );
+        assert_eq!(mac_key_plan(&key("-", &[])), plan(0x1B, 0, Some('-')));
+        assert_eq!(mac_key_plan(&key("=", &[])), plan(0x18, 0, Some('=')));
+        assert_eq!(
+            mac_key_plan(&key("?", &[])),
+            plan(0x2C, MAC_SHIFT, Some('?'))
+        );
+        assert_eq!(mac_key_plan(&key("\\", &[])), plan(0x2A, 0, Some('\\')));
+        let digits: Vec<_> = "1234567890"
+            .chars()
+            .map(|ch| mac_key_plan(&key(&ch.to_string(), &[])).unwrap().code)
+            .collect();
+        assert_eq!(
+            digits,
+            [0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19, 0x1D]
+        );
+        for ch in ('a'..='z').chain('A'..='Z') {
+            let found = mac_key_plan(&key(&ch.to_string(), &[])).unwrap();
+            assert_eq!(found.flags == MAC_SHIFT, ch.is_ascii_uppercase(), "{ch}");
+            assert_eq!(found.unicode, Some(ch as u16));
+        }
+    }
+
+    #[test]
+    fn mac_modifiers_set_flags_and_ctrl_or_alt_drop_the_typed_character() {
+        assert_eq!(
+            mac_key_plan(&key("z", &["ctrl"])),
+            plan(0x06, MAC_CONTROL, None)
+        );
+        assert_eq!(
+            mac_key_plan(&key("z", &["alt", "shift"])),
+            plan(0x06, MAC_OPTION | MAC_SHIFT, None)
+        );
+        assert_eq!(
+            mac_key_plan(&key("z", &["shift"])),
+            plan(0x06, MAC_SHIFT, None)
+        );
+        assert_eq!(
+            mac_key_plan(&key("left", &["ctrl", "shift"])),
+            plan(0x7B, MAC_CONTROL | MAC_SHIFT, None)
+        );
+        assert_eq!(
+            mac_key_plan(&key("3", &["cmd"])),
+            Err("unknown modifier".into())
+        );
+        assert_eq!(
+            mac_key_plan(&key("3", &["Ctrl"])),
+            Err("unknown modifier".into())
+        );
+    }
+
+    // why: a typed '1' would override macOS's Shift translation, so the program would get '1'
+    // instead of '!' (the "shift_digit" ten-to-fifteen style).
+    #[test]
+    fn mac_added_shift_on_an_unshifted_character_lets_macos_translate_it() {
+        assert_eq!(
+            mac_key_plan(&key("1", &["shift"])),
+            plan(0x12, MAC_SHIFT, None)
+        );
+        assert_eq!(
+            mac_key_plan(&key("a", &["shift"])),
+            plan(0x00, MAC_SHIFT, None)
+        );
+        assert_eq!(
+            mac_key_plan(&key("!", &[])),
+            plan(0x12, MAC_SHIFT, Some('!'))
+        );
+        assert_eq!(
+            mac_key_plan(&key("!", &["shift"])),
+            plan(0x12, MAC_SHIFT, Some('!'))
+        );
+        assert_eq!(
+            mac_key_plan(&key("A", &[])),
+            plan(0x00, MAC_SHIFT, Some('A'))
+        );
+    }
+
+    #[test]
+    fn mac_rejects_empty_long_control_and_non_us_keys() {
+        for bad in ["", "33", "ab", "enter "] {
+            assert_eq!(
+                mac_key_plan(&key(bad, &[])),
+                Err("unknown key".into()),
+                "{bad:?}"
+            );
+        }
+        for bad in ["\n", "\t", "\u{7f}", "\u{0}", "é", "€", "😀"] {
+            assert_eq!(
+                mac_key_plan(&key(bad, &[])),
+                Err("key not on a US keyboard".into()),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn mac_report_keeps_accessibility_but_no_program_without_a_window() {
+        let path = "/Users/Jane Doe/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+        let off = build_foreground_report(
+            MAC_PATHS,
+            true,
+            false,
+            Some(path),
+            "Google Chrome",
+            true,
+            None,
+            ElevationState::Unknown,
+            Some(false),
+        );
+        assert_eq!(
+            off,
+            ForegroundReport {
+                supported: true,
+                has_window: false,
+                program_name: None,
+                title_matches: false,
+                program_matches: false,
+                self_elevated: None,
+                target_elevation: ElevationState::Unknown,
+                uipi_status: UipiStatus::Unknown,
+                accessibility_granted: Some(false),
+            }
+        );
+        let json = serde_json::to_string(&off).unwrap();
+        assert!(json.contains(r#""accessibilityGranted":false"#));
+        let on = build_foreground_report(
+            MAC_PATHS,
+            true,
+            true,
+            Some(path),
+            "Google Chrome",
+            true,
+            None,
+            ElevationState::Unknown,
+            Some(true),
+        );
+        assert_eq!(on.program_name.as_deref(), Some("Google Chrome"));
+        assert!(on.program_matches && on.title_matches);
+        assert_eq!(on.uipi_status, UipiStatus::Unknown);
+        let json = serde_json::to_string(&on).unwrap();
+        assert!(json.contains(r#""accessibilityGranted":true"#));
+        assert!(json.contains(r#""programName":"Google Chrome""#));
+        assert!(!json.contains("Jane") && !json.contains('/') && !json.contains(".app"));
+    }
+
+    #[test]
+    fn a_mac_program_path_matches_by_its_file_name_only() {
+        let chrome = Some("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        assert!(target_matches(MAC_PATHS, chrome, "Google Chrome", || true));
+        assert!(target_matches(
+            MAC_PATHS,
+            chrome,
+            "Safari, google chrome",
+            || true
+        ));
+        assert!(!target_matches(MAC_PATHS, chrome, "Google Chrome", || {
+            false
+        }));
+        assert!(!target_matches(
+            MAC_PATHS,
+            chrome,
+            "Google Chrome.app",
+            || true
+        ));
+        assert!(!target_matches(MAC_PATHS, chrome, "Chrome", || true));
+        assert!(!target_matches(
+            MAC_PATHS,
+            Some("/Applications/Safari.app/Contents/MacOS/Safari"),
+            "Google Chrome",
+            || true
+        ));
+    }
+
+    // why: `\` is a legal macOS file name character, not a folder break.
+    #[test]
+    fn a_mac_file_name_may_hold_a_backslash() {
+        let path = r"/Applications/Other\Chart";
+        assert!(!target_matches(MAC_PATHS, Some(path), "Chart", || true));
+        assert!(target_matches(
+            MAC_PATHS,
+            Some(path),
+            r"Other\Chart",
+            || true
+        ));
+        assert_eq!(
+            program_file_name(MAC_PATHS, path).as_deref(),
+            Some(r"Other\Chart")
+        );
+        assert_eq!(
+            program_file_name(WINDOWS_PATHS, path).as_deref(),
+            Some("Chart")
+        );
+    }
+
+    // why: R1.6. If the key-up event cannot be made, the key-down must not be sent either,
+    // or the key would stay held down in the dental software.
+    #[test]
+    fn a_failed_key_up_sends_no_key_at_all() {
+        let sent = RefCell::new(Vec::new());
+        let made = Cell::new(0);
+        let result = post_pair(
+            |down| {
+                made.set(made.get() + 1);
+                down.then_some("down")
+            },
+            |event| sent.borrow_mut().push(event),
+        );
+        assert_eq!(
+            result,
+            Err("ERR macOS refused to make the keystroke".to_string())
+        );
+        assert_eq!(made.get(), 2);
+        assert!(sent.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_made_key_pair_sends_down_then_up() {
+        let sent = RefCell::new(Vec::new());
+        let result = post_pair(
+            |down| Some(if down { "down" } else { "up" }),
+            |event| sent.borrow_mut().push(event),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(*sent.borrow(), ["down", "up"]);
+    }
+
+    // why: R1.5. The title is read once per focus check, so the title checked for empty is
+    // the same title matched.
+    #[test]
+    fn a_focus_check_reads_the_title_once() {
+        let path = || Some("/Applications/Eaglesoft.app/Contents/MacOS/Eaglesoft".to_string());
+        let cases = [
+            (Some("Perio Exam - Smith"), "MATCH"),
+            (Some("Billing"), "MISMATCH"),
+            (Some(""), "EMPTY"),
+            (None, "EMPTY"),
+        ];
+        for (title, want) in cases {
+            let reads = Cell::new(0);
+            let state = focus_state(
+                path,
+                || {
+                    reads.set(reads.get() + 1);
+                    title.map(str::to_string)
+                },
+                "Perio Exam",
+                "Eaglesoft",
+            );
+            assert_eq!(state, want, "title {title:?}");
+            assert_eq!(reads.get(), 1, "title {title:?}");
+        }
+    }
+
+    // why: a second read that returns another title must not change the answer.
+    #[test]
+    fn a_title_that_changes_after_the_first_read_does_not_match() {
+        let reads = Cell::new(0);
+        let state = focus_state(
+            || Some("/Applications/Eaglesoft.app/Contents/MacOS/Eaglesoft".to_string()),
+            || {
+                reads.set(reads.get() + 1);
+                Some(
+                    if reads.get() == 1 {
+                        "Billing"
+                    } else {
+                        "Perio Exam"
+                    }
+                    .to_string(),
+                )
+            },
+            "Perio Exam",
+            "Eaglesoft",
+        );
+        assert_eq!(state, "MISMATCH");
     }
 
     #[cfg(target_os = "windows")]

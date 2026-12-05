@@ -84,3 +84,53 @@ jobs:
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 7
+
+  macos-desktop:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check:version
+      - name: Lint macOS Info.plist
+        run: plutil -lint src-tauri/Info.plist
+      - run: pnpm test
+      - run: pnpm run build:desktop
+      - name: Check Rust formatting
+        working-directory: src-tauri
+        run: cargo fmt --check
+      - name: Run Rust unit tests on macOS
+        working-directory: src-tauri
+        run: cargo test --locked
+      - name: Build unsigned macOS .dmg installer
+        shell: bash
+        run: >-
+          pnpm exec tauri build --bundles dmg --no-sign --ci
+          --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Verify macOS .dmg installer artifact
+        shell: bash
+        run: |
+          shopt -s nullglob
+          installers=(src-tauri/target/release/bundle/dmg/*.dmg)
+          if [ "${#installers[@]}" -eq 0 ]; then
+            echo "Expected macOS .dmg installer under src-tauri/target/release/bundle/dmg/" >&2
+            exit 1
+          fi
+          ls -lh "${installers[@]}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: periokey-macos-dmg
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,40 @@
+{
+  "task": "009-1",
+  "verdict": "changes needed",
+  "model": "gpt-6.2-astra",
+  "tool": "codex",
+  "at": "2026-12-05T00:17:27.144Z",
+  "session": "/Users/stephengarner/.codex/archived_sessions/rollout-2026-12-04T17-15-26-01a2438e-415d-7093-a87a-362c08f86da5.jsonl",
+  "fingerprints": [
+    {
+      "fingerprint": "ce43e57ceb29ea9c6fed5e91ce8de4182861816a",
+      "commit": "f836513ca832c39bc7411d9988465592cba191b9"
+    },
+    {
+      "fingerprint": "7e9bbd99c14a9abbd5310d922173e4dfa3498fc5",
+      "commit": "28d2771273dc5e463f8c90844cfaa1df052c8375"
+    }
+  ],
+  "protectedTests": [
+    {
+      "file": "src/desktop/host.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/desktop/onboarding.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/version-sync.test.ts",
+      "ruling": "allowed"
+    }
+  ],
+  "weakenings": ["66bc31f6721d", "703ae2a631c5", "b1f3344056b9"],
+  "counts": {
+    "important": 1,
+    "nit": 0,
+    "preExisting": 0
+  },
+  "level": "standard",
+  "slice": 9
+}
