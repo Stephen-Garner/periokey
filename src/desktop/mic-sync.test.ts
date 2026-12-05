@@ -4,6 +4,10 @@ import {
   createLatestRunner,
   createMicSwitch,
   createMicSync,
+  createPageCapture,
+  createStartGate,
+  type PageCaptureState,
+  startThenSend,
   type MicHandle,
 } from "./mic-sync.ts";
 
@@ -523,3 +527,530 @@ test("page: a failed recovery overlapped by a failed device change still stops l
   assert.equal(mics.current(), null);
   assert.equal(requests[0]?.closed(), true);
 });
+
+test("page: close shuts the open mic, and a mic that opens after close is shut at once", async () => {
+  const { mics, requests, notes } = fakePageMics();
+  const first = mics.open("");
+  requests[0]?.give();
+  assert.equal(await first, true);
+  const late = mics.open("usb");
+  mics.close();
+  assert.equal(requests[0]?.closed(), true);
+  assert.equal(mics.current(), null);
+  requests[1]?.give();
+  assert.equal(await late, false);
+  assert.equal(requests[1]?.closed(), true);
+  assert.equal(mics.current(), null);
+  assert.deepEqual(notes, []);
+});
+
+function pendingStart() {
+  const gate = createStartGate();
+  const log: string[] = [];
+  let finishResume: (() => void) | undefined;
+  let finishOpen: (() => void) | undefined;
+  const done = startThenSend({
+    live: gate.begin(),
+    resume: () =>
+      new Promise<void>((resolve) => {
+        finishResume = resolve;
+      }),
+    open: () => {
+      log.push("open");
+      return new Promise<void>((resolve) => {
+        finishOpen = () => {
+          log.push("opened");
+          resolve();
+        };
+      });
+    },
+    close: () => log.push("close"),
+    send: () => log.push("toggle"),
+  });
+  return {
+    gate,
+    log,
+    done,
+    resume: () => finishResume?.(),
+    opened: () => finishOpen?.(),
+  };
+}
+
+test("page: a Start whose tab loses capture while audio resumes opens no mic and sends no toggle", async () => {
+  const start = pendingStart();
+  start.gate.cancel();
+  start.resume();
+  await settle();
+  // why: if a mic open had started, let it finish so a missing check fails here instead of hanging.
+  start.opened();
+  assert.equal(await start.done, false);
+  assert.deepEqual(start.log, []);
+});
+
+test("page: a Start whose tab loses capture while the mic opens closes that mic and sends no toggle", async () => {
+  const start = pendingStart();
+  start.resume();
+  await settle();
+  assert.deepEqual(start.log, ["open"]);
+  start.gate.cancel();
+  start.opened();
+  assert.equal(await start.done, false);
+  assert.deepEqual(start.log, ["open", "opened", "close"]);
+});
+
+test("page: a Start left alone opens the mic, keeps it, then sends the toggle once", async () => {
+  const start = pendingStart();
+  start.resume();
+  await settle();
+  start.opened();
+  assert.equal(await start.done, true);
+  assert.deepEqual(start.log, ["open", "opened", "toggle"]);
+  // why: a cancel after the toggle went out changes nothing already sent.
+  start.gate.cancel();
+  assert.deepEqual(start.log, ["open", "opened", "toggle"]);
+});
+
+// why: a fake page: resume and each mic open wait until the test lets them finish; a close shuts the open mic and any mic still opening, like createMicSwitch.
+function fakePage(initial: PageCaptureState | null) {
+  let state = initial;
+  let micStarted = false;
+  let token = 0;
+  const tracks: { open: boolean }[] = [];
+  const resumes: (() => void)[] = [];
+  const opens: (() => void)[] = [];
+  const sent: string[] = [];
+  const blocked: string[] = [];
+  // why: like createMicSwitch.open, the newest open replaces the working mic once it opens, and a cancelled one stays shut.
+  const openTrack = async (): Promise<void> => {
+    const mine = ++token;
+    await new Promise<void>((resolve) => opens.push(resolve));
+    const track = { open: mine === token };
+    tracks.push(track);
+    if (track.open)
+      for (const other of tracks) if (other !== track) other.open = false;
+  };
+  const capture = createPageCapture({
+    state: () => state,
+    resume: () => new Promise<void>((resolve) => resumes.push(resolve)),
+    open: async (restart) => {
+      if (micStarted && !restart) return;
+      micStarted = true;
+      await openTrack();
+    },
+    micStarted: () => micStarted,
+    close: () => {
+      micStarted = false;
+      token += 1;
+      for (const track of tracks) track.open = false;
+    },
+    recover: openTrack,
+    switchBack: openTrack,
+    onBlocked: () => blocked.push("micBlocked"),
+    onError: () => blocked.push("error"),
+  });
+  return {
+    capture,
+    sent,
+    blocked,
+    tracks,
+    openTracks: () => tracks.filter((track) => track.open).length,
+    opensAsked: () => opens.length,
+    // why: like the page's socket handler, which passes the listening value from before this message.
+    setState(next: PageCaptureState) {
+      const was = state?.listening;
+      state = next;
+      capture.onState(was);
+    },
+    resumeAll() {
+      for (const finish of resumes.splice(0)) finish();
+    },
+    openAll() {
+      for (const finish of opens.splice(0)) finish();
+    },
+    start: () => capture.start(() => sent.push("toggle")),
+  };
+}
+
+const OWNER: PageCaptureState = {
+  listening: true,
+  captureOwner: true,
+  provider: "openai",
+};
+const OTHER_TAB: PageCaptureState = {
+  listening: true,
+  captureOwner: false,
+  provider: "openai",
+};
+
+test("page state: an automatic start whose tab loses capture while audio resumes opens no mic", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.setState(OTHER_TAB);
+  page.resumeAll();
+  await settle();
+  // why: if a mic open had started, let it finish so a missing check fails on the count instead of hanging.
+  page.openAll();
+  await settle();
+  assert.equal(page.opensAsked(), 0);
+  assert.equal(page.openTracks(), 0);
+});
+
+test("page state: an automatic start whose tab loses capture while the mic opens keeps no mic", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  assert.equal(page.opensAsked(), 1);
+  page.setState(OTHER_TAB);
+  page.openAll();
+  await settle();
+  assert.equal(page.openTracks(), 0);
+  assert.deepEqual(page.blocked, []);
+});
+
+test("page state: an automatic start left alone opens one mic and keeps it", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  // why: a repeated listening state while the first start waits opens no second mic.
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await settle();
+  assert.equal(page.tracks.length, 1);
+  assert.equal(page.openTracks(), 1);
+});
+
+test("page state: a stop while an automatic start resumes audio opens no mic", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.setState({ ...OWNER, listening: false });
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await settle();
+  assert.equal(page.opensAsked(), 0);
+});
+
+test("page mic change: a switch whose tab loses capture while audio resumes opens no mic", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await settle();
+  assert.equal(page.openTracks(), 1);
+  const switched = page.capture.switchMic();
+  page.setState(OTHER_TAB);
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await switched;
+  assert.equal(page.tracks.length, 1);
+  assert.equal(page.openTracks(), 0);
+});
+
+test("page mic change: a switch whose tab loses capture while the new mic opens keeps no mic", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await settle();
+  const switched = page.capture.switchMic();
+  page.resumeAll();
+  await settle();
+  assert.equal(page.opensAsked(), 1);
+  page.setState(OTHER_TAB);
+  page.openAll();
+  await switched;
+  assert.equal(page.tracks.length, 2);
+  assert.equal(page.openTracks(), 0);
+  assert.deepEqual(page.blocked, []);
+});
+
+test("page mic change: a switch left alone replaces the mic, and with no mic started does nothing", async () => {
+  const idle = fakePage({ ...OWNER, listening: false });
+  await idle.capture.switchMic();
+  assert.equal(idle.opensAsked(), 0);
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await settle();
+  const switched = page.capture.switchMic();
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await switched;
+  assert.equal(page.tracks.length, 2);
+  assert.equal(page.tracks[1]?.open, true);
+  assert.equal(page.openTracks(), 1);
+});
+
+test("page Start: a button Start whose tab loses capture while audio resumes opens no mic and sends nothing", async () => {
+  const page = fakePage({ ...OWNER, listening: false });
+  const started = page.start();
+  page.setState({ ...OTHER_TAB, listening: false });
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await started;
+  assert.equal(page.opensAsked(), 0);
+  assert.deepEqual(page.sent, []);
+});
+
+const STOPPED: PageCaptureState = { ...OWNER, listening: false };
+
+// why: an owner with one mic already open and listening, as after a normal Start.
+async function listeningPage() {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await settle();
+  assert.equal(page.openTracks(), 1);
+  return page;
+}
+
+test("page state: a Stop while an automatic start's mic opens closes that mic, so no mic stays open (R4.3)", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  assert.equal(page.opensAsked(), 1);
+  page.setState(STOPPED);
+  page.openAll();
+  await settle();
+  assert.equal(page.tracks.length, 1);
+  assert.equal(page.openTracks(), 0);
+  assert.deepEqual(page.blocked, []);
+});
+
+test("page mic change: a Stop while a switch resumes audio opens no new mic (R4.3)", async () => {
+  const page = await listeningPage();
+  const switched = page.capture.switchMic();
+  page.setState(STOPPED);
+  page.resumeAll();
+  await settle();
+  // why: if a mic open had started, let it finish so a missing check fails on the count instead of hanging.
+  page.openAll();
+  await switched;
+  assert.equal(page.opensAsked(), 0);
+  assert.equal(page.tracks.length, 1);
+  assert.deepEqual(page.blocked, []);
+});
+
+test("page mic change: a Stop while a switch's new mic opens closes it, so no mic stays open (R4.3)", async () => {
+  const page = await listeningPage();
+  const switched = page.capture.switchMic();
+  page.resumeAll();
+  await settle();
+  assert.equal(page.opensAsked(), 1);
+  page.setState(STOPPED);
+  page.openAll();
+  await switched;
+  assert.equal(page.tracks.length, 2);
+  assert.equal(page.openTracks(), 0);
+  assert.deepEqual(page.blocked, []);
+});
+
+test("page mic change: a switch after Stop opens no mic and closes the old one, so the next Start opens the chosen mic (R4.3)", async () => {
+  const page = await listeningPage();
+  page.setState(STOPPED);
+  const switched = page.capture.switchMic();
+  page.resumeAll();
+  await settle();
+  // why: if a mic open had started, let it finish so a missing check fails on the count instead of hanging.
+  page.openAll();
+  await switched;
+  assert.equal(page.opensAsked(), 0);
+  assert.equal(page.tracks.length, 1);
+  assert.equal(page.openTracks(), 0);
+  const started = page.start();
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await started;
+  assert.equal(page.tracks.length, 2);
+  assert.equal(page.tracks[1]?.open, true);
+  assert.deepEqual(page.sent, ["toggle"]);
+});
+
+// why: the USB unplug recovery and the switch back to the saved USB mic, run through the page capture gate.
+const REPLACERS = [
+  {
+    name: "unplug recovery",
+    run: (page: Awaited<ReturnType<typeof listeningPage>>) =>
+      page.capture.recover(),
+  },
+  {
+    name: "switch back to the saved USB mic",
+    run: (page: Awaited<ReturnType<typeof listeningPage>>) =>
+      page.capture.deviceChange(["builtin", "usb"]),
+  },
+];
+
+for (const { name, run } of REPLACERS) {
+  test(`page ${name}: a Stop while the new mic opens closes it, so no mic stays open (R1.2)`, async () => {
+    const page = await listeningPage();
+    const replaced = run(page);
+    assert.equal(page.opensAsked(), 1);
+    page.setState(STOPPED);
+    page.openAll();
+    await replaced;
+    assert.equal(page.tracks.length, 2);
+    assert.equal(page.openTracks(), 0);
+    assert.deepEqual(page.blocked, []);
+  });
+
+  test(`page ${name}: losing capture while the new mic opens keeps no mic (R1.2)`, async () => {
+    const page = await listeningPage();
+    const replaced = run(page);
+    page.setState(OTHER_TAB);
+    page.openAll();
+    await replaced;
+    assert.equal(page.tracks.length, 2);
+    assert.equal(page.openTracks(), 0);
+  });
+
+  test(`page ${name}: after Stop or after losing capture no new mic opens (R1.2)`, async () => {
+    for (const next of [STOPPED, OTHER_TAB]) {
+      const page = await listeningPage();
+      page.setState(next);
+      const replaced = run(page);
+      // why: if a mic open had started, opensAsked counts it before the open is let finish.
+      const asked = page.opensAsked();
+      page.openAll();
+      await replaced;
+      assert.equal(asked, 0, next.listening ? "other tab" : "stop");
+      assert.equal(page.tracks.length, 1);
+    }
+  });
+
+  test(`page ${name}: left alone while listening replaces the mic and keeps one open (R1.2)`, async () => {
+    const page = await listeningPage();
+    const replaced = run(page);
+    page.openAll();
+    await replaced;
+    assert.equal(page.tracks.length, 2);
+    assert.equal(page.tracks[1]?.open, true);
+    assert.equal(page.openTracks(), 1);
+  });
+}
+
+test("page unplug recovery: after Stop the ended mic is closed, so the next Start opens a fresh mic (R1.2)", async () => {
+  const page = await listeningPage();
+  page.setState(STOPPED);
+  const recovered = page.capture.recover();
+  // why: if a mic open had started, opensAsked counts it, and letting it finish keeps a missing check from hanging the test.
+  const asked = page.opensAsked();
+  page.openAll();
+  await recovered;
+  assert.equal(asked, 0);
+  assert.equal(page.openTracks(), 0);
+  const started = page.start();
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await started;
+  assert.equal(page.tracks.length, 2);
+  assert.equal(page.tracks[1]?.open, true);
+  assert.deepEqual(page.sent, ["toggle"]);
+});
+
+// why: the real mic switch behind the real page capture gate, wired like public/app.js, so a race between the two is caught.
+async function realListeningPage() {
+  let state: PageCaptureState | null = null;
+  let micStarted = false;
+  const { mics, requests, notes } = fakePageMics();
+  const given = new Set<PageRequest>();
+  const capture = createPageCapture({
+    state: () => state,
+    resume: async () => {},
+    open: async (restart) => {
+      if (micStarted && !restart) return;
+      micStarted = true;
+      await mics.open("usb");
+    },
+    micStarted: () => micStarted,
+    close: () => {
+      micStarted = false;
+      mics.close();
+    },
+    recover: (live) => mics.recover("usb", live),
+    switchBack: (ids) => mics.deviceChange(ids, "usb"),
+    onBlocked: () => notes.push("micBlocked"),
+    onError: () => notes.push("error"),
+  });
+  const setState = (next: PageCaptureState): void => {
+    const was = state?.listening;
+    state = next;
+    capture.onState(was);
+  };
+  const give = (request: PageRequest | undefined): void => {
+    assert.ok(request);
+    given.add(request);
+    request.give();
+  };
+  setState(OWNER);
+  await settle();
+  give(requests[0]);
+  await settle();
+  assert.equal(mics.current()?.deviceId, "usb");
+  return {
+    capture,
+    requests,
+    notes,
+    setState,
+    give,
+    openTracks: () => [...given].filter((request) => !request.closed()).length,
+  };
+}
+
+test("page unplug recovery with the real mic switch: Stop while the USB mic reopens, then it fails, asks for no fallback mic and shows no note (R2.1)", async () => {
+  const page = await realListeningPage();
+  const recovered = page.capture.recover();
+  assert.equal(page.requests.length, 2);
+  page.setState(STOPPED);
+  page.requests[1]?.fail();
+  await settle();
+  // why: if a fallback open had started, let it finish so a missing check fails on the count instead of hanging.
+  page.requests[2]?.fail();
+  await recovered;
+  assert.equal(page.requests.length, 2);
+  assert.deepEqual(page.notes, []);
+  assert.equal(page.openTracks(), 0);
+});
+
+test("page unplug recovery with the real mic switch: losing capture while the USB mic reopens, then it fails, asks for no fallback mic (R2.1)", async () => {
+  const page = await realListeningPage();
+  const recovered = page.capture.recover();
+  page.setState(OTHER_TAB);
+  page.requests[1]?.fail();
+  await settle();
+  page.requests[2]?.fail();
+  await recovered;
+  assert.equal(page.requests.length, 2);
+  assert.deepEqual(page.notes, []);
+  assert.equal(page.openTracks(), 0);
+});
+
+for (const outcome of ["opens", "fails"]) {
+  test(`page unplug recovery with the real mic switch: Stop while the fallback mic is opening, then it ${outcome}, shows no note and keeps no mic (R2.1)`, async () => {
+    const page = await realListeningPage();
+    const recovered = page.capture.recover();
+    page.requests[1]?.fail();
+    await settle();
+    assert.equal(page.requests.length, 3);
+    assert.equal(page.requests[2]?.deviceId, "");
+    page.setState(STOPPED);
+    if (outcome === "opens") page.give(page.requests[2]);
+    else page.requests[2]?.fail();
+    await recovered;
+    assert.deepEqual(page.notes, []);
+    assert.equal(page.openTracks(), 0);
+  });
+}

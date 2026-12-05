@@ -25,25 +25,47 @@ export type Injector = {
   close(): void;
 };
 
+// why: names only the software label, never the window match, which could be a pasted patient title (INV-3).
 export function focusProblem(
   status: FocusStatus,
-  windowMatch: string,
   profileLabel?: string,
 ): string {
   const software = profileLabel?.trim() || "Dental software";
   return status === "empty"
     ? "Paused: no active window detected on this desktop (check you didn't start PerioKey from a sandboxed terminal)."
-    : `Paused: ${software} window is not focused (looking for "${windowMatch}").`;
+    : `Paused: ${software} window is not focused.`;
 }
 
-// why: console lines carry only counts and helper error text, never titles or words.
+export const HELPER_ERROR = "the typing helper reported an error";
+
+// why: helper error text can carry exception details or typed keys, so only these fixed texts pass through; anything else becomes HELPER_ERROR (INV-3).
+const KNOWN_HELPER_ERRORS = new Set([
+  "Windows blocked the keystroke",
+  "macOS refused to make the keystroke",
+  "Accessibility permission is off. Allow PerioKey in System Settings > Privacy & Security > Accessibility.",
+  "live typing needs Windows or macOS",
+  "typing thread stopped",
+  "key not on a US keyboard",
+]);
+const MODIFIER_HELD =
+  /^(?:MODIFIER_HELD (\d+)|ERR Ctrl, Alt, Shift, or (?:Windows|Command) key held down after (\d+) keys)$/;
+
+function safeHelperError(reply: string): string {
+  const held = MODIFIER_HELD.exec(reply);
+  if (held)
+    return `a Ctrl, Alt, Shift, Windows, or Command key was held down after ${held[1] ?? held[2]} keys`;
+  const text = reply.startsWith("ERR ") ? reply.slice(4) : "";
+  return KNOWN_HELPER_ERRORS.has(text) ? text : HELPER_ERROR;
+}
+
+// why: console lines carry only counts and fixed helper error text, never titles or words.
 export function typeReplyLog(reply: string, total: number): string | null {
   if (reply === "OK") return null;
   const lost = /^LOST_FOCUS (\d+)$/.exec(reply);
   if (lost) return `[live] typing stopped: LOST_FOCUS (${lost[1]}/${total})`;
   const stopped = /^STOPPED (\d+)$/.exec(reply);
   if (stopped) return `[live] typing stopped: STOPPED (${stopped[1]}/${total})`;
-  return `[live] typing error: ${reply.replace(/^ERR /, "")}`;
+  return `[live] typing error: ${safeHelperError(reply)}`;
 }
 
 export function typeReplyProblem(reply: string, total: number): string | null {
@@ -54,7 +76,7 @@ export function typeReplyProblem(reply: string, total: number): string | null {
   const stopped = /^STOPPED (\d+)$/.exec(reply);
   if (stopped)
     return `Paused: stopped after ${stopped[1]} of ${total} keys. Check the chart.`;
-  return `Paused: typing failed (${reply.replace(/^ERR /, "")}). Check the chart.`;
+  return `Paused: typing failed (${safeHelperError(reply)}). Check the chart.`;
 }
 
 // why: reads the count back from typeReplyProblem's Stop message, so a stale Stop can be told apart.
