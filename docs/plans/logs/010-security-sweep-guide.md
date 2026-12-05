@@ -89,3 +89,20 @@ Handoff:
 - Traps: Generic now cannot run Live until an office marks it verified; Eaglesoft still cannot run Live until `program_match` is checked on-site (Slice 011), as the plan's Decision log requires. The desktop pill (Task 2 area) never read `targetWindow`, so nothing there changed.
 - Proposed for the head agent: `docs/architecture.md` Server row could mention `createLocalServer` and capture ownership; `docs/invariants.md` can list `src/server.test.ts` under INV-3 and INV-4.
 - Left: nothing in Task 1 scope. Not run: `cargo` checks (no Rust changed) and `pnpm audit` (no dependency changed).
+
+## 2026-12-04 builder: Task 1 Round 1 review fixes
+
+Branch `build/010-core-sweep-fixes` (merged `origin/main` for receipt `010-1-4bc24d8b.json`). Every R1 finding is done; answers in `docs/findings/build-010-core-sweep-fixes.md`. Each fix was undone once and its test failed (CORE-9).
+
+- R1.1 done: Live refuses a `TARGET_WINDOW` that differs from the checked profile window name. Test: `src/engine.test.ts` "INV-6 live: a TARGET_WINDOW override that differs from the checked window name blocks Start".
+- R1.2 done: a refused depth keeps the phrase from the AI. Tests: `src/ai-filter.test.ts` "a phrase holding a depth the fixed rules refused never calls the AI..."; `src/engine.test.ts` "live: a phrase with a refused depth never reaches the AI...".
+- R1.3 done: "Three two three, no, four" is refused whole and goes to the AI when on. Tests: `src/parser.test.ts` reject list; `src/ai-filter.test.ts` routing list; `src/engine.test.ts` "live: a spoken 'no' correction after a depth run...".
+- R1.4 done: server owner set before Start, non-owner `micBlocked` ignored, page closes its mic on `captureOwner: false`. Tests: `src/server.test.ts` "the very first listening state other tabs get..." and "a mic error from a tab that does not hold capture..."; `src/desktop/mic-sync.test.ts` "page: close shuts the open mic...". The `public/app.js` wiring itself has no browser test.
+- R1.5 done: "I need to change my appointment" makes no AI call. Test: `src/ai-filter.test.ts` "ordinary conversation..." list.
+- R1.6 done: failure reported at once, collector latched, provider closes its socket. Tests: `src/stt.test.ts` "OpenAI: a failed item is reported at once..." and "OpenAI: on a failed transcription the provider closes its own socket..."; `src/engine.test.ts` "INV-1 live: a failed transcription pauses Live at once...".
+- R1.7 done: the test emits a real `error` on the server-side socket. Test: `src/server.test.ts` "a socket error or a closed tab never crashes the server".
+- R1.8 done: leading `bleeding` in chatter rejects. Test: `src/parser.test.ts` bleeding test.
+
+Run: `docs/verify.md` practice section on port 4321 (driven over the page's WebSocket): "three two bleeding" gave 3 2 B, "twelve" 1 2, "back" ⌫; "buccal bleeding three two three" and "Three two three, no, four" were refused; no errors.
+
+Handoff: files changed: `src/engine.ts` (override check), `src/ai-filter.ts` (routing), `src/parser.ts` (no-correction, leading bleeding), `src/server.ts` (owner, micBlocked, `sockets`), `src/desktop/mic-sync.ts` (`close()`), `public/app.js` (mic close, micBlocked guard), `src/stt.ts` (failure latch, socket close), their tests, and the weakenings and findings files. Left: review. Traps: two engine tests and the server Live log test now set the profile window name to the patient-style title, since Live trusts only a matching override. `node scripts/findings.mjs` says no answer is owed because the R1 receipt came in through `main`, not this branch.

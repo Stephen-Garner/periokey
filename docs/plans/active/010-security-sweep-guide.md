@@ -64,6 +64,11 @@ Audit the entire PerioKey codebase against all 5 Hard Rules and all product inva
 - Task 1 builder: capture ownership lives in the local server. The tab whose message starts listening owns the mic; when a global hotkey starts listening with no tab, the first tab to send audio becomes owner. Audio from any other tab is dropped. When the owner tab closes while listening, the engine stops with a fixed note (`captureLost` message). Each state message tells each tab whether it owns capture (`captureOwner`).
 - Task 1 builder: `createLocalServer` stays in `src/server.ts`; the file starts the app only when run directly (`node src/server.ts`), so tests can import it.
 - Task 1 builder: a named-tooth edit (`set_tooth`, the finding's "tooth_edit") is limited to 1 to 3 depths in both the AI reply check and the Practice chart, and the AI prompt now says so.
+- Task 1 R1 builder: Live trusts `window_match` only for the profile's own name; a differing `TARGET_WINDOW` blocks Start (R1.1).
+- Task 1 R1 builder: a refused depth (out of range, signed, decimal, strong 0) keeps a phrase from the AI; "oh" is not counted, and a number after "tooth"/"teeth" is a tooth number (R1.2).
+- Task 1 R1 builder: "no"/"not" is a correction only with a depth before and a number after; the parser refuses it and the AI gets it when on (R1.3, replaces the earlier no/not choice).
+- Task 1 R1 builder: edit and correction cues need a strong number or a tooth word (edit cues also take a pointer word) (R1.5).
+- Task 1 R1 builder: the server sets the owner before `toggle`/`hotkeyPress` starts and ignores non-owner `micBlocked`; the page closes its mic via `createMicSwitch().close()` on `captureOwner: false`; `createLocalServer` returns `sockets` for tests (R1.4, R1.7).
 
 ## Review
 
