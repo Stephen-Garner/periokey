@@ -1,6 +1,6 @@
 ---
 id: 9
-status: in_progress
+status: in_review
 depends_on: [4, 6, 8]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -37,31 +37,14 @@ Enable safe, PHI-free Live charting and onboarding on the macOS desktop app usin
 ## Tasks
 
 1. **Native macOS focus/Accessibility/CGEvent backend, desktop integration, `Info.plist`, and version-sync macOS checks (`build/009-macos-desktop`)**:
-   - **`src-tauri/src/keys.rs`**:
-     - Add `pub accessibility_granted: Option<bool>` to `ForegroundReport` and `build_foreground_report` (Windows: `None`; macOS: `Some(trusted)`; other OSes: `None`, `supported: false`). When `supported` is `true` and `has_window` is `false`, keep `accessibility_granted` while setting `program_name: None`, `title_matches: false`, `program_matches: false`, `uipi_status: UipiStatus::Unknown`.
-     - Add pure `mac_key_plan(key: &crate::Key) -> Result<MacKeyPlan, String>` (`#[cfg(any(target_os = "macos", test))]` so `windows-latest` tests it too): map named keys (`backspace`, `delete`, `left`, `right`, `up`, `down`, `tab`, `enter`, `space`, `f1` to `f12`) to HIToolbox `CGKeyCode` constants, map `ctrl`/`alt`/`shift` modifiers (rejecting unknown modifiers), map single printable US ASCII characters (`0`-`9`, `a`-`z`, `A`-`Z`, `+`, `-`, `=`, punctuation, shifted symbols) to ANSI `CGKeyCode` + Shift flag when shifted + optional UTF-16 scalar for `CGEventKeyboardSetUnicodeString` when neither `ctrl` nor `alt` is set, and reject empty, multi-char, control, or non-BMP keys upfront (`INV-1`).
-     - Implement `#[cfg(target_os = "macos")] mod mac` with direct C FFI (`ApplicationServices`, `CoreGraphics`, `CoreFoundation`, `proc_pidpath`, zero new crates):
-       - Wrap all owned CF/AX/CG pointers in an RAII `CfRef` calling `CFRelease` on drop. Check `CFGetTypeID(val) == CFStringGetTypeID()` before reading a `CFStringRef`.
-       - `is_trusted()` calls `AXIsProcessTrusted()` (non-prompting).
-       - Inspect frontmost app via `AXUIElementCreateSystemWide()` -> `"AXFocusedApplication"` -> `AXUIElementGetPid` -> `proc_pidpath` (4096-byte buffer) and focused window via `"AXFocusedWindow"` -> `"AXTitle"`. Compare path (`program_is`) and title (`title_fits`) in-place; never log or return full paths or titles (`INV-3`).
-       - `detect_foreground`: if `!is_trusted()`, return `supported: true, has_window: false, accessibility_granted: Some(false)`. Otherwise return `supported: true, accessibility_granted: Some(true)`, basename-only `program_name`, `title_matches`, `program_matches`, `self_elevated: None`, `target_elevation: Unknown`, `uipi_status: Unknown`.
-       - `focus_check`: return `"EMPTY"` if `!is_trusted()`, no frontmost pid/focused window, or empty focused title; else `"MATCH"` if `target_matches(...)`, else `"MISMATCH"`.
-       - `send_keys` and `test_send_keys`: validate all keys via `mac_key_plan` upfront; if `!is_trusted()`, return `"ERR Accessibility permission is off. Allow PerioKey in System Settings > Privacy & Security > Accessibility."`; require frontmost match (`pid > 0`) else `"LOST_FOCUS 0"`; in `type_each`, before every key check `stopped()`, re-check frontmost `pid == target_pid` and `target_matches(...)` (else `"LOST_FOCUS {sent}"`), check physical Shift/Control/Option/Command via `CGEventSourceFlagsState(0)` (else `"ERR Ctrl, Alt, Shift, or Command key held down after {sent} keys"`), create key-down and key-up events from a private `CGEventSourceCreate(-1)` source, set explicit `CGEventSetFlags` (and Unicode string when planned), post BOTH via `CGEventPostToPid(target_pid, event)` (`INV-4`), and sleep `delay_ms`.
-     - Keep `#[cfg(not(any(target_os = "windows", target_os = "macos")))]` stubs returning `"ERR live typing needs Windows or macOS"`.
-     - Add Rust unit tests covering `mac_key_plan`, `build_foreground_report` with `accessibility_granted`, PHI-free JSON serialization on macOS paths, `target_matches` on `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, and `test_send_keys` bounds/empty filter.
-   - **Desktop TypeScript (`src/desktop/host.ts`, `onboarding.ts`, `settings.ts`, tests)**:
-     - Enable `desktopInjector` in `desktopInjectorFor` on Windows (`/^win|windows/i`) and macOS (`/^mac|macintosh|darwin/i`), returning `null` on Linux/unknown/empty.
-     - Add `accessibilityGranted: boolean | null` to `ForegroundReport` and `parseForegroundReport`, export `ACCESSIBILITY_WARNING` and `canMarkTarget(detected, profile)`, update `describeForeground` (Windows or macOS unsupported note, Accessibility-off warning, omit Windows UIPI notes when `accessibilityGranted === true`), and wire `canMarkTarget` into `createOnboarding` (`detect()`) and `settings.ts` (`renderTester` and `markTarget`).
-     - Update `host.test.ts` and `onboarding.test.ts` (record any modified existing test in `docs/weakenings/build-009-macos-desktop.md`).
-   - **macOS bundle metadata (`src-tauri/Info.plist`, `src-tauri/tauri.conf.json`, `src/version-sync.ts`, `src/version-sync.test.ts`)**:
-     - Add `src-tauri/Info.plist` with `NSMicrophoneUsageDescription`.
-     - Set `bundle.targets` to `["nsis", "dmg", "app"]` and add `bundle.macOS: { "minimumSystemVersion": "11.0" }` in `src-tauri/tauri.conf.json`.
-     - Extend `checkInstallerMetadata` in `src/version-sync.ts` + tests in `src/version-sync.test.ts` to verify `dmg`/`app` targets, `.icns` in `bundle.icon`, `bundle.macOS.minimumSystemVersion`, and `src-tauri/Info.plist` `NSMicrophoneUsageDescription`.
-   - Run `cargo fmt --check`, `cargo test --locked`, `pnpm run check:version`, `pnpm run build:desktop`, `pnpm test`, and `node scripts/merge-pr.mjs --check --fast`. Stamp final commit `Verified: tests, checks`.
+   - `src-tauri/src/keys.rs`: add `accessibility_granted: Option<bool>` to `ForegroundReport`/`build_foreground_report` (Windows `None`, macOS `Some(trusted)`, other `None` with `supported: false`); add cross-OS testable `mac_key_plan` (named keys, `f1`-`f12`, `ctrl`/`alt`/`shift`, US ASCII + shifted symbols, upfront `INV-1` rejection); implement `#[cfg(target_os = "macos")] mod mac` via direct C FFI (`ApplicationServices`, `CoreGraphics`, `CoreFoundation`, `proc_pidpath`, zero new crates) with RAII `CfRef`, non-prompting `AXIsProcessTrusted()`, PHI-free focused-window/executable checks (`INV-3`), and per-key `stopped()`/PID/focus/modifier-guarded `CGEventPostToPid` delivery (`INV-4`); add Rust unit tests.
+   - Desktop TS (`host.ts`, `onboarding.ts`, `settings.ts`, tests): enable `desktopInjectorFor` on Windows and macOS; add `accessibilityGranted`, `ACCESSIBILITY_WARNING`, and `canMarkTarget` (suppressing Windows UIPI notes on macOS and blocking `markTarget` when Accessibility is off).
+   - Bundle metadata (`src-tauri/Info.plist`, `tauri.conf.json`, `version-sync.ts`, tests): add `NSMicrophoneUsageDescription`, `bundle.targets: ["nsis", "dmg", "app"]`, `bundle.macOS.minimumSystemVersion: "11.0"`, and metadata checks.
+   - Run `cargo fmt --check`, `cargo test --locked`, `pnpm run check:version`, `pnpm run build:desktop`, `pnpm test`, and `merge-pr.mjs --check --fast`; stamp `Verified: tests, checks`.
 
 2. **macOS `.dmg` CI and release workflows (`lead/009-macos-ci`, lead-only paths)**:
-   - Update `.github/workflows/ci.yml` (`macos-desktop` job on `macos-latest`: `check:version`, `pnpm test`, `build:desktop`, `cargo fmt --check`, `cargo test --locked`, unsigned `.dmg` build with `--bundles dmg --no-sign --ci --config '{"bundle":{"createUpdaterArtifacts":false}}'`, `.dmg` check, artifact upload) and `.github/workflows/release.yml` (`macos` job on `macos-latest` with `needs: windows`, tag sync check, `pnpm test`, `cargo test --locked`, `TAURI_SIGNING_PRIVATE_KEY` guard, `tauri-apps/tauri-action@v1` with `args: --bundles dmg,app`).
-   - Add weakening reasons in `docs/weakenings/lead-009-macos-ci.md`, verify GitHub Actions passes on `ubuntu-latest`, `windows-latest`, and `macos-latest`, and get blind review + weakening rulings + official receipt from `codex/gpt-6.2-astra` (`Task: 009-2`; Gemini 4 Neon skipped per CORE-5).
+   - Update `.github/workflows/ci.yml` (`macos-desktop` on `macos-latest`: checks, tests, `cargo fmt --check`, `cargo test --locked`, unsigned `--bundles dmg` build + upload) and `.github/workflows/release.yml` (`macos` on `macos-latest`, `needs: windows`, tag check, tests, signing guard, `tauri-action@v1 --bundles dmg,app`).
+   - Add `docs/weakenings/lead-009-macos-ci.md`, confirm green GitHub Actions across Ubuntu, Windows, and macOS, and get Codex Astra blind review (`Task: 009-2`; Gemini 4 Neon skipped per CORE-5).
 
 ## Decision log
 
