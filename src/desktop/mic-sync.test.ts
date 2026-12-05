@@ -578,6 +578,9 @@ test("page: a Start whose tab loses capture while audio resumes opens no mic and
   const start = pendingStart();
   start.gate.cancel();
   start.resume();
+  await settle();
+  // why: if a mic open had started, let it finish so a missing check fails here instead of hanging.
+  start.opened();
   assert.equal(await start.done, false);
   assert.deepEqual(start.log, []);
 });
