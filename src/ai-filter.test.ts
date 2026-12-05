@@ -23,24 +23,196 @@ test("pure chatter with no numbers or chart words skips the AI too", () => {
   assert.equal(routes("open a little wider please"), false);
 });
 
-test("a lone sound-alike, chatter with numbers, corrections, and rejects go to the AI", () => {
+test("a lone sound-alike, spoken corrections, and tooth edits go to the AI", () => {
   for (const text of [
     "to",
     "for",
-    "my son is two and my daughter is four and six",
     "actually scratch the last three, make it 3 3 2",
     "wait that was wrong",
     "go back",
-    "twenty",
     "3 2 3 instead",
+    "three two three, actually make that four",
+    "buccal three two three",
     "tooth 16 should be 3 3 2",
     "let's pick up from tooth 5",
     "oh undo that and put four",
     "actually make that 4",
     "redo that tooth as 3 3 2",
     "redo previous tooth as 3 3 2",
+    "Three two three, no, four",
+    "change tooth 3 to four",
+    "tooth sixteen should be three three two",
   ])
     assert.equal(routes(text), true, text);
+});
+
+test("ordinary conversation, clean fixed-rule runs, and plain rejected numbers never call the AI", () => {
+  for (const text of [
+    "see you in six months",
+    "see you in three months",
+    "the last appointment was on Monday",
+    "my son is two and my daughter is four and six",
+    "open wider three two three",
+    "twenty",
+    "302",
+    "sixteen",
+    "what's wrong",
+    "wait, what time is it",
+    "sorry about that",
+    "put your head back",
+    "I need to change my appointment",
+    "I need to fix my car for work",
+  ])
+    assert.equal(routes(text), false, text);
+});
+
+test("a phrase holding a depth the fixed rules refused never calls the AI, even with a tooth word or correction cue", () => {
+  for (const text of [
+    "buccal three two three sixteen",
+    "buccal three two three zero",
+    "buccal three two three -2",
+    "buccal three two three 3.5",
+    "actually make that sixteen",
+    "lingual 3 2 302",
+    "buccal three two three oh",
+    "buccal three two three, um, o",
+    "tooth -2 buccal three two three",
+    "tooth 0 buccal three two three",
+    "tooth 3.5 buccal three two three",
+    "tooth forty buccal three two three",
+    "tooth 33 buccal three two three",
+    "tooth thirty-three buccal three two three",
+    "tooth thirty three buccal three two three",
+    "teeth 99 buccal three two three",
+  ])
+    assert.equal(routes(text), false, text);
+  // why: the tooth exception and a leading "oh" still reach the AI.
+  for (const text of [
+    "tooth 16 buccal three two three",
+    "tooth thirty two buccal three two three",
+    "tooth thirty-two buccal three two three",
+    "tooth 32 buccal three two three",
+    "tooth 1 buccal three two three",
+    "oh undo that and put four",
+  ])
+    assert.equal(routes(text), true, text);
+});
+
+test("sound-alikes around no or not in ordinary talk never call the AI; a clear spoken 'no' edit still does", () => {
+  for (const text of [
+    "I have to leave, not stay for lunch",
+    "try to not open too wide",
+    "remember to not rinse for an hour",
+    "My front teeth do not touch my back teeth",
+    "my tooth is not sore",
+  ])
+    assert.equal(routes(text), false, text);
+  for (const text of [
+    "Three two three, no, four",
+    "three, no, four",
+    "buccal no four",
+  ])
+    assert.equal(routes(text), true, text);
+});
+
+test("a spoken signed or decimal tooth number never calls the AI (R4.1)", () => {
+  for (const text of [
+    "tooth three point five buccal three two three",
+    "tooth 3 point 5 buccal three two three",
+    "tooth minus two buccal three two three",
+    "tooth negative three buccal three two three",
+  ])
+    assert.equal(routes(text), false, text);
+});
+
+test("talk about teeth with only sound-alike numbers never calls the AI; real tooth edits still do (R4.2)", () => {
+  for (const text of [
+    "My teeth are not too sensitive",
+    "my teeth hurt too",
+    "I want my teeth to look white",
+  ])
+    assert.equal(routes(text), false, text);
+  for (const text of [
+    "tooth 16 buccal three two three",
+    "tooth three buccal four three four",
+  ])
+    assert.equal(routes(text), true, text);
+});
+
+test("a spoken signed or decimal tooth number with a sound-alike never calls the AI (R1.1)", () => {
+  for (const text of [
+    "tooth minus too buccal three two three",
+    "tooth three point too buccal three two three",
+  ])
+    assert.equal(routes(text), false, text);
+});
+
+test("patient talk with 'teeth' and an unrelated number never calls the AI; a number that names the tooth still does (R1.3)", () => {
+  for (const text of [
+    "My teeth hurt for three days",
+    "my tooth has hurt since 2 weeks ago",
+  ])
+    assert.equal(routes(text), false, text);
+  for (const text of [
+    "tooth 16 buccal three two three",
+    "tooth three buccal four three four",
+    "tooth 14 three two three",
+    "tooth number 14 three two three",
+  ])
+    assert.equal(routes(text), true, text);
+});
+
+test("'tooth number' names the tooth the same way in the parser and the AI filter (R2.2)", () => {
+  for (const text of [
+    "tooth number sixteen buccal three two three",
+    "tooth 16 buccal three two three",
+    "tooth three buccal four three four",
+    "tooth 14 three two three",
+  ])
+    assert.equal(routes(text), true, text);
+  for (const text of [
+    "tooth number minus two buccal three two three",
+    "tooth number minus too buccal three two three",
+    "tooth number three point five buccal three two three",
+    "tooth number 33 buccal three two three",
+    "My teeth hurt for three days",
+    "My teeth are not too sensitive",
+  ])
+    assert.equal(routes(text), false, text);
+});
+
+test("a filter input longer than the cap is dropped without calling OpenAI", async () => {
+  let calls = 0;
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => {
+    calls += 1;
+    throw new Error("must not be called");
+  };
+  try {
+    assert.deepEqual(
+      await filterWithNano(
+        "k",
+        "m",
+        "3 ".repeat(1001),
+        [],
+        "http://127.0.0.1:9/x",
+      ),
+      { status: "ignore", reason: "too long" },
+    );
+    assert.deepEqual(
+      await filterWithNano(
+        "k",
+        "m",
+        "actually make that 4",
+        ["x".repeat(700), "y".repeat(700), "z".repeat(700)],
+        "http://127.0.0.1:9/x",
+      ),
+      { status: "ignore", reason: "too long" },
+    );
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 type Reply = {
@@ -211,6 +383,9 @@ test("any bad reply is ignored whole, so nothing half-typed reaches the chart", 
   );
 });
 
+const many = (n: number, action: object): object[] =>
+  Array.from({ length: n }, () => action);
+
 const reply = (actions: unknown[]): string =>
   JSON.stringify({ intent: "actions", actions });
 
@@ -251,6 +426,13 @@ test("a bad tooth, surface, or depth list throws out the whole reply", () => {
       surface: "buccal",
       depths: [1, 2, 3, 1, 2, 3, 1],
     },
+    { type: "set_tooth", tooth: 4, surface: "buccal", depths: [1, 2, 3, 1] },
+    {
+      type: "set_tooth",
+      tooth: 4,
+      surface: "lingual",
+      depths: [1, 2, 3, 1, 2, 3],
+    },
     { type: "set_tooth", tooth: 4, surface: "buccal" },
     { type: "goto_tooth", tooth: 40, surface: "buccal" },
     { type: "goto_tooth", tooth: 4, surface: "top" },
@@ -285,5 +467,39 @@ test("a whole-tooth redo comes back as prev_tooth, then the new depths", () => {
         { type: "depth", value: 2 },
       ],
     },
+  );
+});
+
+test("a reply over any per-type or total action limit, or with bleeding twice in a row, is ignored whole", () => {
+  const bad = [
+    many(13, { type: "skip" }),
+    many(7, { type: "prev_tooth" }),
+    [{ type: "depth", value: 3 }, ...many(49, { type: "bleeding" })],
+    [
+      ...many(12, { type: "back" }),
+      ...many(48, { type: "depth", value: 3 }),
+      ...many(5, { type: "skip" }),
+    ],
+    [{ type: "depth", value: 3 }, { type: "bleeding" }, { type: "bleeding" }],
+  ];
+  for (const actions of bad)
+    assert.deepEqual(readNanoReply(reply(actions)), {
+      status: "ignore",
+      reason: "invalid actions",
+    });
+  const ok = [
+    ...many(12, { type: "skip" }),
+    ...many(6, { type: "prev_tooth" }),
+  ];
+  assert.equal(readNanoReply(reply(ok)).status, "accept");
+  assert.equal(
+    readNanoReply(
+      reply([
+        ...many(12, { type: "back" }),
+        ...many(48, { type: "depth", value: 3 }),
+        ...many(4, { type: "skip" }),
+      ]),
+    ).status,
+    "accept",
   );
 });

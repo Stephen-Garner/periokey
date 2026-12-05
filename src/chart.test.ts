@@ -210,3 +210,19 @@ test("after back, the shown prompt asks only for the sites left, and saying it k
   assert.equal(s.accuracy, 100);
   assert.deepEqual(s.mismatches, []);
 });
+
+test("a named-tooth edit writes only its own side, and an edit with too many or bad depths changes nothing", () => {
+  const chart = emptyChart();
+  applyToChart(chart, [
+    { type: "set_tooth", tooth: 2, surface: "buccal", depths: [4, 5, 6] },
+  ]);
+  assert.deepEqual(chart.values.slice(6, 12), ["4", "5", "6", "", "", ""]);
+  for (const depths of [[1, 2, 3, 4], [1, 2, 3, 1, 2, 3], [], [3, 16], [2.5]]) {
+    const before = [...chart.values];
+    const note = applyToChart(chart, [
+      { type: "set_tooth", tooth: 2, surface: "buccal", depths },
+    ]);
+    assert.match(note, /1 to 3 whole depths/, JSON.stringify(depths));
+    assert.deepEqual(chart.values, before, JSON.stringify(depths));
+  }
+});

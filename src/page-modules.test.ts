@@ -37,6 +37,7 @@ test("the page modules import no code and run on their own", async () => {
   const micSync = await load("/mic-sync.js");
   assert.equal(typeof micSync.createMicSwitch, "function");
   assert.equal(typeof micSync.createLatestRunner, "function");
+  assert.equal(typeof micSync.createPageCapture, "function");
 });
 
 test("only the shared modules are served, never other source files", () => {

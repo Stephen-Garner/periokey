@@ -18,11 +18,12 @@ export type ParseResult =
 export const MIN_DEPTH = 1;
 export const MAX_DEPTH = 15;
 export const MAX_DEPTHS_PER_PHRASE = 48;
+export const MAX_TOOTH = 32;
 // why: inside chatter, only a run this long counts, so "I have two kids" never types.
 export const MIN_RUN_IN_CHATTER = 3;
 
 type Token =
-  | { kind: "number"; value: number; strong: boolean }
+  | { kind: "number"; value: number; strong: boolean; tooth?: true }
   | {
       kind: "command";
       command: "bleeding" | "back" | "skip" | "pause";
@@ -30,7 +31,7 @@ type Token =
     }
   | { kind: "out_of_range"; word: string }
   | { kind: "filler" }
-  | { kind: "unknown" };
+  | { kind: "unknown"; word: string };
 
 const NUMBER_WORDS: Record<string, number> = {
   zero: 0,
@@ -131,6 +132,41 @@ const FILLERS = new Set([
   "on",
 ]);
 
+// why: plain objects inherit names like "constructor", so only a table's own words count.
+function lookup<T>(table: Record<string, T>, word: string): T | undefined {
+  return Object.hasOwn(table, word) ? table[word] : undefined;
+}
+
+// why: "-2" and "3.5" are not depths; caught before punctuation is stripped so they never read as 2 or 3 5.
+const SIGNED_OR_DECIMAL = /((?<![a-z0-9])[-+\u2212]\d+(?:\.\d+)?|\d*\.\d+)/;
+
+// why: inside chatter these words mean the speaker is changing what they just said.
+const CORRECTION_WORDS = new Set([
+  "actually",
+  "sorry",
+  "meant",
+  "mean",
+  "instead",
+  "scratch",
+  "redo",
+  "oops",
+  "wait",
+  "correction",
+]);
+const CORRECTION_VERBS = new Set(["make", "change"]);
+const NEGATIONS = new Set(["no", "not"]);
+
+// why: "three two three, no, four" changes the depths just said, so typing any part of it would chart the wrong number.
+export function negatedDepths(tokens: Token[]): boolean {
+  return tokens.some(
+    (token, i) =>
+      token.kind === "unknown" &&
+      NEGATIONS.has(token.word) &&
+      tokens.slice(0, i).some(isDepth) &&
+      tokens.slice(i + 1).some((later) => later.kind === "number"),
+  );
+}
+
 // why: fast speech glues "2 3" into "23"; real 10 to 15 readings come out alone.
 function splitGluedDigits(digits: string): number[] | null {
   if (digits.length === 1) return [Number(digits)];
@@ -147,36 +183,171 @@ function tokenizeWord(word: string): Token[] {
     if (values === null) return [{ kind: "out_of_range", word }];
     return values.map((value) => ({ kind: "number", value, strong: true }));
   }
-  if (word in NUMBER_WORDS)
-    return [{ kind: "number", value: NUMBER_WORDS[word] ?? 0, strong: true }];
-  if (word in HOMOPHONES)
-    return [{ kind: "number", value: HOMOPHONES[word] ?? 0, strong: false }];
+  const number = lookup(NUMBER_WORDS, word);
+  if (number !== undefined)
+    return [{ kind: "number", value: number, strong: true }];
+  const homophone = lookup(HOMOPHONES, word);
+  if (homophone !== undefined)
+    return [{ kind: "number", value: homophone, strong: false }];
   if (OUT_OF_RANGE_WORDS.has(word)) return [{ kind: "out_of_range", word }];
-  const command = COMMANDS[word];
+  const command = lookup(COMMANDS, word);
   if (command) return [{ kind: "command", ...command }];
   if (FILLERS.has(word)) return [{ kind: "filler" }];
-  return [{ kind: "unknown" }];
+  return [{ kind: "unknown", word }];
+}
+
+type Word = { text: string; signedOrDecimal: boolean };
+
+const TOOTH_NAMES = new Set(["tooth", "teeth"]);
+const TEENS: Record<string, number> = {
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+};
+
+// why: the whole number said at words[i] ("33", "thirty three", "forty"), read before any digit or tens split; null when no number starts there.
+function wholeNumberAt(
+  words: Word[],
+  i: number,
+): { value: number; text: string; length: number } | null {
+  const word = words[i];
+  if (!word || word.signedOrDecimal) return null;
+  if (/^\d+$/.test(word.text))
+    return { value: Number(word.text), text: word.text, length: 1 };
+  const tens = lookup(TENS, word.text);
+  if (tens !== undefined) {
+    const next = words[i + 1];
+    const ones =
+      next && !next.signedOrDecimal
+        ? lookup(NUMBER_WORDS, next.text)
+        : undefined;
+    if (ones !== undefined && ones >= 1 && ones <= 9)
+      return {
+        value: tens * 10 + ones,
+        text: `${word.text} ${next?.text}`,
+        length: 2,
+      };
+    return { value: tens * 10, text: word.text, length: 1 };
+  }
+  const value = lookup(NUMBER_WORDS, word.text) ?? lookup(TEENS, word.text);
+  return value === undefined ? null : { value, text: word.text, length: 1 };
+}
+
+// why: "tooth number sixteen" and "teeth um three" name a tooth like "tooth sixteen"; the AI filter reads the same tooth flag, so the two can never disagree.
+function afterToothPrefix(words: Word[], i: number): boolean {
+  let j = i - 1;
+  let sawNumberWord = false;
+  for (; j >= 0; j--) {
+    const word = words[j];
+    if (!word || word.signedOrDecimal) return false;
+    if (FILLERS.has(word.text)) continue;
+    if (word.text === "number" && !sawNumberWord) {
+      sawNumberWord = true;
+      continue;
+    }
+    return TOOTH_NAMES.has(word.text);
+  }
+  return false;
+}
+
+const SPOKEN_SIGNS = new Set(["minus", "negative"]);
+
+// why: speech-to-text writes "two" as "too" or "to", so inside a signed or decimal tooth number a sound-alike counts as a number too.
+function numberOrSoundAlikeAt(
+  words: Word[],
+  i: number,
+): { text: string; length: number } | null {
+  const whole = wholeNumberAt(words, i);
+  if (whole) return whole;
+  const word = words[i];
+  if (!word || word.signedOrDecimal) return null;
+  return lookup(HOMOPHONES, word.text) === undefined
+    ? null
+    : { text: word.text, length: 1 };
+}
+
+// why: "minus two" or "three point five" after "tooth" names no tooth; the whole span is read as one bad number. null when words[i] starts no such number.
+function spokenSignedOrDecimalAt(
+  words: Word[],
+  i: number,
+): { text: string; length: number } | null {
+  const word = words[i];
+  if (!word || word.signedOrDecimal) return null;
+  if (SPOKEN_SIGNS.has(word.text)) {
+    const number = numberOrSoundAlikeAt(words, i + 1);
+    return number
+      ? { text: `${word.text} ${number.text}`, length: 1 + number.length }
+      : null;
+  }
+  const whole = numberOrSoundAlikeAt(words, i);
+  if (!whole || words[i + whole.length]?.text !== "point") return null;
+  const fraction = numberOrSoundAlikeAt(words, i + whole.length + 1);
+  if (!fraction) return null;
+  return {
+    text: `${whole.text} point ${fraction.text}`,
+    length: whole.length + 1 + fraction.length,
+  };
+}
+
+function splitWords(text: string): Word[] {
+  const words: Word[] = [];
+  text
+    .toLowerCase()
+    .split(SIGNED_OR_DECIMAL)
+    .forEach((part, index) => {
+      // why: split with a capture group puts each signed or decimal number at an odd index.
+      if (index % 2 === 1) {
+        words.push({ text: part, signedOrDecimal: true });
+        return;
+      }
+      for (const word of part
+        .replace(/[-_]/g, " ")
+        .replace(/[^a-z0-9\s]/g, " ")
+        .split(/\s+/))
+        if (word.length > 0) words.push({ text: word, signedOrDecimal: false });
+    });
+  return words;
 }
 
 export function tokenize(text: string): Token[] {
-  const words = text
-    .toLowerCase()
-    .replace(/[-_]/g, " ")
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter((word) => word.length > 0);
+  const words = splitWords(text);
   const tokens: Token[] = [];
   for (let i = 0; i < words.length; i++) {
-    const word = words[i] ?? "";
-    const tens = Object.hasOwn(TENS, word) ? TENS[word] : undefined;
-    const ones = NUMBER_WORDS[words[i + 1] ?? ""];
+    const current = words[i];
+    if (current?.signedOrDecimal) {
+      tokens.push({ kind: "out_of_range", word: current.text });
+      continue;
+    }
+    const afterTooth = afterToothPrefix(words, i);
+    const signedOrDecimal = afterTooth
+      ? spokenSignedOrDecimalAt(words, i)
+      : null;
+    if (signedOrDecimal) {
+      tokens.push({ kind: "out_of_range", word: signedOrDecimal.text });
+      i += signedOrDecimal.length - 1;
+      continue;
+    }
+    // why: "tooth 33" or "tooth thirty-three" names no tooth; read whole, it is never split into the depths 3 and 3.
+    const whole = afterTooth ? wholeNumberAt(words, i) : null;
+    if (whole) {
+      tokens.push(
+        whole.value >= 1 && whole.value <= MAX_TOOTH
+          ? { kind: "number", value: whole.value, strong: true, tooth: true }
+          : { kind: "out_of_range", word: whole.text },
+      );
+      i += whole.length - 1;
+      continue;
+    }
+    const word = current?.text ?? "";
+    const next = words[i + 1];
+    const tens = lookup(TENS, word);
+    const ones =
+      next && !next.signedOrDecimal
+        ? lookup(NUMBER_WORDS, next.text)
+        : undefined;
     // why: "three two three" said fast often comes back as "three twenty-three".
-    if (
-      tens !== undefined &&
-      typeof ones === "number" &&
-      ones >= 1 &&
-      ones <= 9
-    ) {
+    if (tens !== undefined && ones !== undefined && ones >= 1 && ones <= 9) {
       tokens.push(
         { kind: "number", value: tens, strong: true },
         { kind: "number", value: ones, strong: true },
@@ -221,6 +392,49 @@ function extractRuns(tokens: Token[]): Action[] {
   return actions;
 }
 
+// why: a depth run inside chatter types only when nothing else in the phrase could change its meaning (INV-1).
+function chatterHazard(tokens: Token[]): string | null {
+  if (negatedDepths(tokens)) return "a correction must be said again plainly";
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    const next = tokens[i + 1];
+    const previous = tokens[i - 1];
+    if (token?.kind === "out_of_range")
+      return `"${token.word}" is not a depth from 1 to 15`;
+    if (
+      token?.kind === "number" &&
+      (token.value < MIN_DEPTH || token.value > MAX_DEPTH)
+    )
+      return `${token.value} is not a depth from 1 to 15`;
+    if (token?.kind === "command" && token.command !== "bleeding")
+      return "back, skip, and pause must be said alone";
+    // why: matches the plain path, so "buccal bleeding three two three" never drops the bleeding mark silently.
+    if (
+      token?.kind === "command" &&
+      token.command === "bleeding" &&
+      !(previous && isDepth(previous))
+    )
+      return "bleeding must follow a depth";
+    if (
+      token?.kind === "command" &&
+      next?.kind === "command" &&
+      next.command === "bleeding"
+    )
+      return "bleeding said twice in a row";
+    if (token?.kind === "unknown") {
+      if (CORRECTION_WORDS.has(token.word))
+        return "a correction must be said again plainly";
+      if (
+        CORRECTION_VERBS.has(token.word) &&
+        next?.kind === "unknown" &&
+        (next.word === "that" || next.word === "it")
+      )
+        return "a correction must be said again plainly";
+    }
+  }
+  return null;
+}
+
 function tooManyDepths(actions: Action[]): ParseResult | null {
   const depthCount = actions.filter((action) => action.type === "depth").length;
   if (depthCount <= MAX_DEPTHS_PER_PHRASE) return null;
@@ -237,6 +451,8 @@ export function parsePhrase(text: string): ParseResult {
   if (tokens.some((token) => token.kind === "unknown")) {
     const actions = extractRuns(tokens);
     if (actions.length === 0) return { status: "ignore" };
+    const hazard = chatterHazard(tokens);
+    if (hazard) return { status: "reject", reason: hazard };
     return tooManyDepths(actions) ?? { status: "accept", actions };
   }
 

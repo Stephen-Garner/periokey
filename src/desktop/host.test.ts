@@ -2,7 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pickProvider } from "../config.ts";
 import { fileURLToPath } from "node:url";
-import { unverifiedKeysForActions } from "../keymap.ts";
+import {
+  unverifiedKeysForActions,
+  VERIFIABLE_KEYS,
+  type Profile,
+} from "../keymap.ts";
 import { loadProfiles } from "../load-profiles.ts";
 import { createEngine, type EngineMessage } from "../engine.ts";
 import {
@@ -84,11 +88,27 @@ test("an edit that changes a checked key makes it unchecked unless the edit says
   }).get("eaglesoft");
   assert.equal(same?.verified?.window_match, true);
 
-  const generic = profilesWith({ generic: { skip: "tab" } }).get("generic");
+  const generic = profilesWith(
+    { office_generic: { skip: "tab" } },
+    checkedGeneric(),
+  ).get("office_generic");
   assert.equal(generic?.verified?.skip, false);
   assert.equal(generic?.verified?.undo, true);
   assert.equal(generic?.verified?.bleeding, true);
 });
+
+// why: shipped Generic has no checked keys, so these tests use an office copy with every key checked.
+function checkedGeneric(): Record<string, Profile> {
+  const generic = profilesWith({}).get("generic");
+  assert.ok(generic);
+  return {
+    office_generic: {
+      ...generic,
+      name: "office_generic",
+      verified: Object.fromEntries(VERIFIABLE_KEYS.map((key) => [key, true])),
+    },
+  };
+}
 
 test("a new 10 to 15 key list makes the 10 to 15 setting unchecked even when the style stays the same", () => {
   const keys = {
@@ -158,19 +178,26 @@ test("a check compares its companion strictly: null is not missing, key order do
 
 test("stepping back before bleeding changes what bleeding types, so bleeding needs a new check", () => {
   const bleed = [{ type: "bleeding" as const }];
-  const shipped = profilesWith({}).get("generic");
+  const shipped = profilesWith({}, checkedGeneric()).get("office_generic");
   assert.ok(shipped);
   assert.equal(shipped.verified?.bleeding, true);
   assert.deepEqual(unverifiedKeysForActions(bleed, shipped), []);
-  const stepped = profilesWith({
-    generic: { bleeding_steps_back_first: true },
-  }).get("generic");
+  const stepped = profilesWith(
+    { office_generic: { bleeding_steps_back_first: true } },
+    checkedGeneric(),
+  ).get("office_generic");
   assert.ok(stepped);
   assert.equal(stepped.verified?.bleeding, false);
   assert.deepEqual(unverifiedKeysForActions(bleed, stepped), ["bleeding"]);
-  const rechecked = profilesWith({
-    generic: { bleeding_steps_back_first: true, verified: { bleeding: true } },
-  }).get("generic");
+  const rechecked = profilesWith(
+    {
+      office_generic: {
+        bleeding_steps_back_first: true,
+        verified: { bleeding: true },
+      },
+    },
+    checkedGeneric(),
+  ).get("office_generic");
   assert.equal(rechecked?.verified?.bleeding, true);
 });
 

@@ -2,7 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { INVALID_PROVIDER_NOTE, readConfig } from "./config.ts";
-import { createEngine, type EngineMessage } from "./engine.ts";
+import {
+  CAPTURE_LOST_NOTE,
+  createEngine,
+  type EngineMessage,
+} from "./engine.ts";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import {
@@ -14,16 +18,28 @@ import type { Injector } from "./focus.ts";
 import type { Keystroke, Profile } from "./keymap.ts";
 import { loadProfiles } from "./load-profiles.ts";
 import type { Action, ParseResult } from "./parser.ts";
-import type { OpenAiConnect } from "./stt.ts";
+import {
+  TRANSCRIPTION_FAILED_MESSAGE,
+  type OpenAiConnect,
+  type SttConnect,
+} from "./stt.ts";
 
 const shipped = loadProfiles(
   fileURLToPath(new URL("../profiles", import.meta.url)),
 );
-// why: Live mode refuses to start without a program file name, so most tests name one.
+// why: Live mode refuses to start without a program file name and a checked window and program, so most tests set both.
 const profiles = new Map(
   [...shipped].map(([name, profile]) => [
     name,
-    { ...profile, program_match: "Eaglesoft.exe" },
+    {
+      ...profile,
+      program_match: "Eaglesoft.exe",
+      verified: {
+        ...profile.verified,
+        window_match: true,
+        program_match: true,
+      },
+    },
   ]),
 );
 
@@ -132,6 +148,318 @@ test("live: an AI correction types Backspace then the new depth into the dental 
     ]);
   } finally {
     engine.close();
+  }
+});
+
+test("live: a phrase with a refused depth never reaches the AI and types nothing, even with a tooth word", async () => {
+  const speech = fakeSpeech();
+  const typed: Keystroke[][] = [];
+  const asked: string[] = [];
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, AI_FILTER: "on" }),
+    profiles,
+    emit() {},
+    makeInjector: () => fakeInjector(typed),
+    openAiConnect: speech.connect,
+    filter: async (_key, _model, text): Promise<ParseResult> => {
+      asked.push(text);
+      return { status: "accept", actions: [{ type: "depth", value: 3 }] };
+    },
+  });
+  try {
+    engine.toggle();
+    await until(() => engine.isListening());
+    speech.say("buccal three two three sixteen");
+    speech.say("four");
+    await until(() => typed.length === 1);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(typed, [[{ key: "4", mods: [] }]]);
+  } finally {
+    engine.close();
+  }
+});
+
+test("live: a trailing 'oh', a bad tooth number, or talk around 'not' never reaches the AI and types nothing", async () => {
+  const speech = fakeSpeech();
+  const typed: Keystroke[][] = [];
+  const asked: string[] = [];
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, AI_FILTER: "on" }),
+    profiles,
+    emit() {},
+    makeInjector: () => fakeInjector(typed),
+    openAiConnect: speech.connect,
+    filter: async (_key, _model, text): Promise<ParseResult> => {
+      asked.push(text);
+      return { status: "accept", actions: [{ type: "depth", value: 3 }] };
+    },
+  });
+  try {
+    engine.toggle();
+    await until(() => engine.isListening());
+    speech.say("buccal three two three oh");
+    speech.say("tooth -2 buccal three two three");
+    speech.say("I have to leave, not stay for lunch");
+    speech.say("try to not open too wide");
+    speech.say("four");
+    await until(() => typed.length === 1);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(typed, [[{ key: "4", mods: [] }]]);
+    // why: a real tooth number still goes to the AI, so the block above is not just the AI being off.
+    speech.say("tooth 16 buccal three two three");
+    await until(() => typed.length === 2);
+    assert.deepEqual(asked, ["tooth 16 buccal three two three"]);
+  } finally {
+    engine.close();
+  }
+});
+
+test("live: a tooth number above 32 never reaches the AI and types nothing, with the AI on or off", async () => {
+  for (const aiFilter of ["off", "on"]) {
+    const speech = fakeSpeech();
+    const typed: Keystroke[][] = [];
+    const asked: string[] = [];
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, AI_FILTER: aiFilter }),
+      profiles,
+      emit() {},
+      makeInjector: () => fakeInjector(typed),
+      openAiConnect: speech.connect,
+      filter: async (_key, _model, text): Promise<ParseResult> => {
+        asked.push(text);
+        return { status: "accept", actions: [{ type: "depth", value: 3 }] };
+      },
+    });
+    try {
+      engine.toggle();
+      await until(() => engine.isListening());
+      speech.say("tooth 33 buccal three two three");
+      speech.say("tooth thirty-three buccal three two three");
+      speech.say("four");
+      await until(() => typed.length === 1);
+      assert.deepEqual(asked, [], aiFilter);
+      assert.deepEqual(typed, [[{ key: "4", mods: [] }]], aiFilter);
+    } finally {
+      engine.close();
+    }
+  }
+});
+
+test("live: a spoken signed or decimal tooth number, or teeth talk with only sound-alikes, never reaches the AI and types nothing, with the AI on or off (R4.1, R4.2)", async () => {
+  for (const aiFilter of ["off", "on"]) {
+    const speech = fakeSpeech();
+    const typed: Keystroke[][] = [];
+    const asked: string[] = [];
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, AI_FILTER: aiFilter }),
+      profiles,
+      emit() {},
+      makeInjector: () => fakeInjector(typed),
+      openAiConnect: speech.connect,
+      filter: async (_key, _model, text): Promise<ParseResult> => {
+        asked.push(text);
+        return { status: "accept", actions: [{ type: "depth", value: 3 }] };
+      },
+    });
+    try {
+      engine.toggle();
+      await until(() => engine.isListening());
+      speech.say("tooth three point five buccal three two three");
+      speech.say("tooth minus two buccal three two three");
+      speech.say("My teeth are not too sensitive");
+      speech.say("four");
+      await until(() => typed.length === 1);
+      assert.deepEqual(asked, [], aiFilter);
+      assert.deepEqual(typed, [[{ key: "4", mods: [] }]], aiFilter);
+      // why: real tooth edits still work, so the block above is not just everything being refused.
+      speech.say("tooth three buccal four three four");
+      await until(() => typed.length === 2);
+      if (aiFilter === "off")
+        assert.deepEqual(typed[1], [
+          { key: "4", mods: [] },
+          { key: "3", mods: [] },
+          { key: "4", mods: [] },
+        ]);
+      else {
+        speech.say("tooth 16 buccal three two three");
+        await until(() => typed.length === 3);
+        assert.deepEqual(asked, [
+          "tooth three buccal four three four",
+          "tooth 16 buccal three two three",
+        ]);
+      }
+    } finally {
+      engine.close();
+    }
+  }
+});
+
+test("live: a signed or decimal tooth number with a sound-alike, or patient talk about teeth with an unrelated number, never reaches the AI and types nothing, with the AI on or off (R1.1, R1.3)", async () => {
+  for (const aiFilter of ["off", "on"]) {
+    const speech = fakeSpeech();
+    const typed: Keystroke[][] = [];
+    const asked: string[] = [];
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, AI_FILTER: aiFilter }),
+      profiles,
+      emit() {},
+      makeInjector: () => fakeInjector(typed),
+      openAiConnect: speech.connect,
+      filter: async (_key, _model, text): Promise<ParseResult> => {
+        asked.push(text);
+        return { status: "accept", actions: [{ type: "depth", value: 3 }] };
+      },
+    });
+    try {
+      engine.toggle();
+      await until(() => engine.isListening());
+      speech.say("tooth minus too buccal three two three");
+      speech.say("tooth three point too buccal three two three");
+      speech.say("My teeth hurt for three days");
+      speech.say("four");
+      await until(() => typed.length === 1);
+      assert.deepEqual(asked, [], aiFilter);
+      assert.deepEqual(typed, [[{ key: "4", mods: [] }]], aiFilter);
+      if (aiFilter === "on") {
+        // why: real tooth edits still go to the AI, so the block above is not just the AI being off.
+        for (const text of [
+          "tooth 16 buccal three two three",
+          "tooth three buccal four three four",
+          "tooth 14 three two three",
+        ])
+          speech.say(text);
+        await until(() => typed.length === 4);
+        assert.deepEqual(asked, [
+          "tooth 16 buccal three two three",
+          "tooth three buccal four three four",
+          "tooth 14 three two three",
+        ]);
+      }
+    } finally {
+      engine.close();
+    }
+  }
+});
+
+test("live: 'tooth number' with a bad number never reaches the AI and types nothing, while 'tooth number sixteen' goes to the AI, with the AI on or off (R2.2)", async () => {
+  for (const aiFilter of ["off", "on"]) {
+    const speech = fakeSpeech();
+    const typed: Keystroke[][] = [];
+    const asked: string[] = [];
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, AI_FILTER: aiFilter }),
+      profiles,
+      emit() {},
+      makeInjector: () => fakeInjector(typed),
+      openAiConnect: speech.connect,
+      filter: async (_key, _model, text): Promise<ParseResult> => {
+        asked.push(text);
+        return { status: "accept", actions: [{ type: "depth", value: 3 }] };
+      },
+    });
+    try {
+      engine.toggle();
+      await until(() => engine.isListening());
+      speech.say("tooth number minus two buccal three two three");
+      speech.say("tooth number 33 buccal three two three");
+      if (aiFilter === "off")
+        speech.say("tooth number sixteen buccal three two three");
+      speech.say("four");
+      await until(() => typed.length === 1);
+      assert.deepEqual(asked, [], aiFilter);
+      assert.deepEqual(typed, [[{ key: "4", mods: [] }]], aiFilter);
+      if (aiFilter === "on") {
+        speech.say("tooth number sixteen buccal three two three");
+        await until(() => typed.length === 2);
+        assert.deepEqual(asked, [
+          "tooth number sixteen buccal three two three",
+        ]);
+      }
+    } finally {
+      engine.close();
+    }
+  }
+});
+
+test("live: talk about teeth around 'not' never reaches the AI, while a spoken 'no' edit still does", async () => {
+  const speech = fakeSpeech();
+  const typed: Keystroke[][] = [];
+  const asked: string[] = [];
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, AI_FILTER: "on" }),
+    profiles,
+    emit() {},
+    makeInjector: () => fakeInjector(typed),
+    openAiConnect: speech.connect,
+    filter: async (_key, _model, text): Promise<ParseResult> => {
+      asked.push(text);
+      return { status: "accept", actions: [{ type: "depth", value: 4 }] };
+    },
+  });
+  try {
+    engine.toggle();
+    await until(() => engine.isListening());
+    speech.say("My front teeth do not touch my back teeth");
+    speech.say("five");
+    await until(() => typed.length === 1);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(typed, [[{ key: "5", mods: [] }]]);
+    speech.say("three, no, four");
+    await until(() => typed.length === 2);
+    speech.say("Three two three, no, four");
+    await until(() => typed.length === 3);
+    assert.deepEqual(asked, ["three, no, four", "Three two three, no, four"]);
+  } finally {
+    engine.close();
+  }
+});
+
+test("live: a spoken 'no' correction after a depth run types nothing with AI off, and goes whole to the AI with AI on", async () => {
+  for (const aiFilter of ["off", "on"]) {
+    const speech = fakeSpeech();
+    const typed: Keystroke[][] = [];
+    const asked: string[] = [];
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, AI_FILTER: aiFilter }),
+      profiles,
+      emit() {},
+      makeInjector: () => fakeInjector(typed),
+      openAiConnect: speech.connect,
+      filter: async (_key, _model, text): Promise<ParseResult> => {
+        asked.push(text);
+        return {
+          status: "accept",
+          actions: [
+            { type: "depth", value: 3 },
+            { type: "depth", value: 2 },
+            { type: "depth", value: 4 },
+          ],
+        };
+      },
+    });
+    try {
+      engine.toggle();
+      await until(() => engine.isListening());
+      speech.say("Three two three, no, four");
+      speech.say("five");
+      await until(() => typed.some((keys) => keys[0]?.key === "5"));
+      if (aiFilter === "off") {
+        assert.deepEqual(asked, []);
+        assert.deepEqual(typed, [[{ key: "5", mods: [] }]]);
+      } else {
+        assert.deepEqual(asked, ["Three two three, no, four"]);
+        assert.deepEqual(typed, [
+          [
+            { key: "3", mods: [] },
+            { key: "2", mods: [] },
+            { key: "4", mods: [] },
+          ],
+          [{ key: "5", mods: [] }],
+        ]);
+      }
+    } finally {
+      engine.close();
+    }
   }
 });
 
@@ -519,6 +847,11 @@ for (const [chosen, otherKey, name] of [
       emit: (message) => sent.push(message),
       makeInjector: () => null,
       openAiConnect: (url) => {
+        connections.push(url);
+        throw new Error("no socket in tests");
+      },
+      // why: Deepgram connects through its own connect function, not the global WebSocket, so the spy goes here.
+      deepgramConnect: (url) => {
         connections.push(url);
         throw new Error("no socket in tests");
       },
@@ -1537,10 +1870,7 @@ test("live: the focus pause names the profile's software, not Eaglesoft", async 
     },
   );
   assert.equal(run.typed.length, 0);
-  assert.equal(
-    run.note,
-    'Paused: Office PMS window is not focused (looking for "Perio Exam").',
-  );
+  assert.equal(run.note, "Paused: Office PMS window is not focused.");
 });
 
 for (const programMatch of [",", " , , ", "   "]) {
@@ -1914,7 +2244,7 @@ test("speech that never comes back stops listening with one fixed message after 
     await until(() => !engine.isListening());
     assert.equal(
       lastState(sent)?.note,
-      "Speech connection dropped and did not come back. Check the internet, then press Start.",
+      "Speech connection dropped and did not come back. Check the internet connection and the API key, then press Start.",
     );
     await wait(10);
     assert.equal(speech.sockets.length, 3);
@@ -2107,4 +2437,475 @@ test("after close, a late pedal press or release does nothing", () => {
   engine.pressHotkey();
   engine.handle({ type: "hotkeyPress" });
   assert.equal(engine.isListening(), false);
+});
+
+// --- Slice 010 sweep fixes ---
+
+function rawSpeech(): {
+  connect: OpenAiConnect;
+  send(message: object): void;
+  appends: number;
+  closes: number;
+} {
+  const listeners = new Map<string, Listener[]>();
+  const fire = (type: string, data?: string): void => {
+    for (const listener of listeners.get(type) ?? []) listener({ data });
+  };
+  const speech = {
+    appends: 0,
+    closes: 0,
+    connect: (() => {
+      setTimeout(() => fire("open"), 0);
+      return {
+        readyState: 1,
+        send(data: unknown) {
+          if (String(data).includes("input_audio_buffer.append"))
+            speech.appends += 1;
+        },
+        close() {
+          speech.closes += 1;
+        },
+        addEventListener(type: string, listener: Listener) {
+          listeners.set(type, [...(listeners.get(type) ?? []), listener]);
+        },
+      };
+    }) as OpenAiConnect,
+    send: (message: object) => fire("message", JSON.stringify(message)),
+  };
+  return speech;
+}
+
+// INV-7 for Deepgram, matching the OpenAI checks above.
+for (const [label, ack, expected] of [
+  ["no BAA confirmed", "", 0],
+  ["a BAA confirmed only for OpenAI", "openai", 0],
+  ["a BAA confirmed for Deepgram", "deepgram", 1],
+] as const) {
+  test(`INV-7 live Deepgram: ${label} opens ${expected} speech connections`, async () => {
+    const connections: string[] = [];
+    const deepgramConnect: SttConnect = (url) => {
+      connections.push(url);
+      return {
+        readyState: 0,
+        send() {},
+        close() {},
+        addEventListener() {},
+      };
+    };
+    const engine = createEngine({
+      config: readConfig({
+        DEEPGRAM_API_KEY: "d",
+        STT_PROVIDER: "deepgram",
+        PERIOKEY_MODE: "live",
+        PERIOKEY_BAA_ACK: ack,
+        TARGET_WINDOW: "Perio Exam",
+      }),
+      profiles,
+      emit() {},
+      makeInjector: () => fakeInjector([]),
+      deepgramConnect,
+    });
+    try {
+      engine.toggle();
+      await wait(20);
+      assert.equal(connections.length, expected);
+      assert.equal(engine.isListening(), expected === 1);
+    } finally {
+      engine.close();
+    }
+  });
+}
+
+test("INV-6 live: Start is refused until the profile's window name and program file name are both marked verified", async () => {
+  for (const verified of [
+    { window_match: false, program_match: false },
+    { window_match: true, program_match: false },
+    { window_match: false, program_match: true },
+  ]) {
+    const sent: EngineMessage[] = [];
+    const connections: string[] = [];
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, PMS_PROFILE: "eaglesoft" }),
+      profiles: eaglesoftWith({ verified }),
+      emit: (message) => sent.push(message),
+      makeInjector: () => fakeInjector([]),
+      openAiConnect: (url) => {
+        connections.push(url);
+        throw new Error("no socket in tests");
+      },
+    });
+    try {
+      engine.toggle();
+      await wait(10);
+      assert.equal(engine.isListening(), false, JSON.stringify(verified));
+      assert.deepEqual(connections, []);
+      assert.match(String(lastState(sent)?.note), /mark them verified/);
+    } finally {
+      engine.close();
+    }
+  }
+});
+
+test("INV-6 live: a TARGET_WINDOW override that differs from the checked window name blocks Start", async () => {
+  const sent: EngineMessage[] = [];
+  const connections: string[] = [];
+  const focusTargets: string[] = [];
+  const engine = createEngine({
+    config: readConfig({
+      ...LIVE,
+      PMS_PROFILE: "eaglesoft",
+      TARGET_WINDOW: "Billing",
+    }),
+    profiles: eaglesoftWith({ window_match: "Perio Exam" }),
+    emit: (message) => sent.push(message),
+    makeInjector: () => {
+      const injector = fakeInjector([]);
+      injector.focusCheck = async (target) => {
+        focusTargets.push(target);
+        return "match";
+      };
+      return injector;
+    },
+    openAiConnect: (url) => {
+      connections.push(url);
+      throw new Error("no socket in tests");
+    },
+  });
+  try {
+    engine.toggle();
+    await wait(10);
+    assert.equal(engine.isListening(), false);
+    assert.deepEqual(connections, []);
+    assert.deepEqual(focusTargets, []);
+    assert.match(String(lastState(sent)?.note), /mark them verified/);
+  } finally {
+    engine.close();
+  }
+});
+
+test("INV-6 live: the shipped Generic profile cannot start Live before an office checks it", () => {
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, PMS_PROFILE: "generic" }),
+    profiles: new Map(
+      [...shipped].map(([n, p]) => [n, { ...p, program_match: "notepad.exe" }]),
+    ),
+    emit: (message) => sent.push(message),
+    makeInjector: () => fakeInjector([]),
+  });
+  try {
+    engine.toggle();
+    assert.equal(engine.isListening(), false);
+    assert.match(String(lastState(sent)?.note), /mark them verified/);
+  } finally {
+    engine.close();
+  }
+});
+
+test("INV-4 live: a whitespace-only window match counts as no target, so Live refuses", () => {
+  for (const windowMatch of [" ", "\t", "  \t "]) {
+    const sent: EngineMessage[] = [];
+    const engine = createEngine({
+      config: readConfig({
+        ...LIVE,
+        TARGET_WINDOW: "",
+        PMS_PROFILE: "eaglesoft",
+      }),
+      profiles: eaglesoftWith({ window_match: windowMatch }),
+      emit: (message) => sent.push(message),
+      makeInjector: () => fakeInjector([]),
+      noTargetNote: "no target",
+    });
+    try {
+      engine.toggle();
+      assert.equal(engine.isListening(), false, JSON.stringify(windowMatch));
+      assert.equal(lastState(sent)?.note, "no target");
+      assert.equal(lastState(sent)?.targetSet, false);
+    } finally {
+      engine.close();
+    }
+  }
+});
+
+test("INV-3 live: a patient title in the window match never reaches state or focus messages", async () => {
+  const title = "Perio Exam - DOE, JANE 1957";
+  const speech = fakeSpeech();
+  const sent: EngineMessage[] = [];
+  let focus: "match" | "mismatch" = "match";
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, TARGET_WINDOW: title }),
+    // why: Live only trusts a TARGET_WINDOW the profile's checked window name matches.
+    profiles: eaglesoftWith({ window_match: title }),
+    emit: (message) => sent.push(message),
+    makeInjector: () => {
+      const injector = fakeInjector([]);
+      injector.focusCheck = async () => focus;
+      return injector;
+    },
+    openAiConnect: speech.connect,
+  });
+  try {
+    engine.toggle();
+    await until(
+      () => engine.isListening() && lastState(sent)?.connecting === false,
+    );
+    assert.equal(lastState(sent)?.targetSet, true);
+    focus = "mismatch";
+    speech.say("three two three");
+    await until(() => !engine.isListening());
+    assert.match(String(lastState(sent)?.note), /not focused/);
+    const wire = JSON.stringify(sent);
+    for (const part of ["DOE", "JANE", "1957", "Perio Exam -"])
+      assert.ok(!wire.includes(part), part);
+  } finally {
+    engine.close();
+  }
+});
+
+test("Stop clears a stale Repeat at once, so Paused is shown, not Repeat", async () => {
+  const speech = fakeSpeech();
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig({ OPENAI_API_KEY: "k", AI_FILTER: "off" }),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => null,
+    openAiConnect: speech.connect,
+  });
+  try {
+    engine.toggle();
+    await until(() => engine.isListening());
+    speech.say("302");
+    await until(() => lastState(sent)?.status === "Repeat");
+    engine.toggle();
+    assert.equal(lastState(sent)?.status, "Paused");
+    engine.toggle();
+    assert.notEqual(lastState(sent)?.status, "Repeat");
+    await wait(1600);
+    assert.notEqual(lastState(sent)?.status, "Repeat");
+  } finally {
+    engine.close();
+  }
+});
+
+test("INV-4 live: once a phrase passes its focus check, the next poll that sees another window pauses", async () => {
+  const speech = fakeSpeech();
+  const typed: Keystroke[][] = [];
+  const sent: EngineMessage[] = [];
+  let phraseSaid = false;
+  let typedCheck = false;
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, PMS_PROFILE: "eaglesoft" }),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => {
+      const injector = fakeInjector(typed);
+      // why: polls before the phrase see nothing; only the phrase's own check matches, then the window changes.
+      injector.focusCheck = async () => {
+        if (phraseSaid && !typedCheck) {
+          typedCheck = true;
+          return "match";
+        }
+        return phraseSaid ? "mismatch" : "empty";
+      };
+      return injector;
+    },
+    openAiConnect: speech.connect,
+  });
+  try {
+    engine.toggle();
+    await until(
+      () => engine.isListening() && lastState(sent)?.connecting === false,
+    );
+    phraseSaid = true;
+    speech.say("three two three");
+    await until(() => typed.length === 1);
+    for (let i = 0; i < 150 && engine.isListening(); i += 1) await wait(10);
+    assert.equal(engine.isListening(), false);
+    assert.match(String(lastState(sent)?.note), /not focused/);
+    speech.say("four four four");
+    await wait(20);
+    assert.equal(typed.length, 1);
+  } finally {
+    engine.close();
+  }
+});
+
+test("INV-1 live: a failed transcription pauses Live and later phrases never type", async () => {
+  const speech = rawSpeech();
+  const typed: Keystroke[][] = [];
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, PMS_PROFILE: "eaglesoft" }),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => fakeInjector(typed),
+    openAiConnect: speech.connect,
+  });
+  try {
+    engine.toggle();
+    await until(
+      () => engine.isListening() && lastState(sent)?.connecting === false,
+    );
+    for (const item_id of ["a", "b", "c"])
+      speech.send({ type: "input_audio_buffer.committed", item_id });
+    const done = (item_id: string, transcript: string) =>
+      speech.send({
+        type: "conversation.item.input_audio_transcription.completed",
+        item_id,
+        transcript,
+      });
+    done("a", "three two three");
+    await until(() => typed.length === 1);
+    done("c", "four four four");
+    speech.send({
+      type: "conversation.item.input_audio_transcription.failed",
+      item_id: "b",
+    });
+    await until(() => !engine.isListening());
+    await wait(20);
+    assert.deepEqual(typed, [
+      [
+        { key: "3", mods: [] },
+        { key: "2", mods: [] },
+        { key: "3", mods: [] },
+      ],
+    ]);
+    assert.equal(lastState(sent)?.note, TRANSCRIPTION_FAILED_MESSAGE);
+  } finally {
+    engine.close();
+  }
+});
+
+test("INV-1 live: a failed transcription pauses Live at once, even while an earlier phrase is still pending, and stops forwarding audio", async () => {
+  const speech = rawSpeech();
+  const typed: Keystroke[][] = [];
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, PMS_PROFILE: "eaglesoft" }),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => fakeInjector(typed),
+    openAiConnect: speech.connect,
+  });
+  try {
+    engine.toggle();
+    await until(
+      () => engine.isListening() && lastState(sent)?.connecting === false,
+    );
+    engine.sendAudio(Buffer.alloc(8));
+    assert.equal(speech.appends, 1);
+    for (const item_id of ["a", "b"])
+      speech.send({ type: "input_audio_buffer.committed", item_id });
+    speech.send({
+      type: "conversation.item.input_audio_transcription.failed",
+      item_id: "b",
+    });
+    assert.equal(engine.isListening(), false);
+    assert.equal(lastState(sent)?.note, TRANSCRIPTION_FAILED_MESSAGE);
+    assert.ok(speech.closes >= 1);
+    engine.sendAudio(Buffer.alloc(8));
+    assert.equal(speech.appends, 1);
+    speech.send({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "a",
+      transcript: "three two three",
+    });
+    await wait(20);
+    assert.deepEqual(typed, []);
+  } finally {
+    engine.close();
+  }
+});
+
+test("a lost capture tab pauses listening with a fixed note", async () => {
+  const speech = fakeSpeech();
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig({ OPENAI_API_KEY: "k" }),
+    profiles,
+    emit: (message) => sent.push(message),
+    makeInjector: () => null,
+    openAiConnect: speech.connect,
+  });
+  try {
+    engine.toggle();
+    engine.handle({ type: "captureLost" });
+    assert.equal(engine.isListening(), false);
+    assert.equal(lastState(sent)?.note, CAPTURE_LOST_NOTE);
+  } finally {
+    engine.close();
+  }
+});
+
+// INV-3: Live mode logs no transcripts, readings, keys, or titles, even for rejected or AI-filtered phrases.
+test("INV-3 live: rejected, AI-filtered, typed, and focus-lost phrases log nothing private to the console", async () => {
+  const title = "Perio Exam - DOE, JANE 1957";
+  const speech = fakeSpeech();
+  const typed: Keystroke[][] = [];
+  const sent: EngineMessage[] = [];
+  let focus: "match" | "mismatch" = "match";
+  const logged: string[] = [];
+  const originals = {
+    log: console.log,
+    warn: console.warn,
+    error: console.error,
+  };
+  for (const name of ["log", "warn", "error"] as const)
+    console[name] = (...args: unknown[]) =>
+      logged.push(args.map(String).join(" "));
+  const engine = createEngine({
+    config: readConfig({
+      ...LIVE,
+      OPENAI_API_KEY: "key-marker-KEYMARK",
+      TARGET_WINDOW: title,
+      AI_FILTER: "on",
+    }),
+    // why: Live only trusts a TARGET_WINDOW the profile's checked window name matches.
+    profiles: eaglesoftWith({ window_match: title }),
+    emit: (message) => sent.push(message),
+    makeInjector: () => {
+      const injector = fakeInjector(typed);
+      injector.focusCheck = async () => focus;
+      return injector;
+    },
+    openAiConnect: speech.connect,
+    filter: async () => ({
+      status: "accept",
+      actions: [{ type: "back" }, { type: "depth", value: 4 }],
+    }),
+  });
+  try {
+    engine.toggle();
+    await until(
+      () => engine.isListening() && lastState(sent)?.connecting === false,
+    );
+    for (const text of [
+      "Jane sixteen",
+      "302",
+      "actually make that four",
+      "three two three",
+    ])
+      speech.say(text);
+    await until(() => typed.length === 1);
+    focus = "mismatch";
+    speech.say("four four four");
+    await until(() => !engine.isListening());
+  } finally {
+    engine.close();
+    Object.assign(console, originals);
+  }
+  const text = logged.join("\n") + JSON.stringify(sent);
+  for (const secret of [
+    "Jane",
+    "DOE",
+    "1957",
+    "KEYMARK",
+    "sixteen",
+    "302",
+    "make that",
+    "three two",
+    "four four",
+  ])
+    assert.ok(!text.includes(secret), secret);
 });
