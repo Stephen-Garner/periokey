@@ -1,6 +1,6 @@
 ---
 id: 12
-status: in_progress
+status: in_review
 depends_on: [2, 3, 4, 5, 6, 7, 8, 9, 11]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -58,3 +58,7 @@ Fix all Area B security and spec-compliance sweep findings across Windows/macOS 
 
 Task 1 (`012-1`, PR #150):
 Round 1 (2026-12-04): reviewed a85955c, changes needed, 4 important (Astra receipt 012-1-8a363cda.json, LEVEL: deep, SECURITY: open, src/injector.test.ts weakening allowed) and 0 important, 2 nit (Neon High approve, LEVEL: deep, SECURITY: clear, src/injector.test.ts weakening allowed).
+Round 2 (2026-12-04): reviewed b518820, approve, 0 important, 0 nit (Neon High only per Stephen's Neon-only review policy, LEVEL: deep, SECURITY: clear, src/injector.test.ts weakening allowed, R1.1-R1.5 fixed; all 3 GitHub CI jobs including Windows Rust + -SelfTest green; ready to merge once Stephen merges PR #153).
+
+Task 2 (`012-2`, PR #156):
+Round 1 (2026-12-04): reviewed 9583b44, approve, 0 important, 1 nit (Neon High only, LEVEL: standard, SECURITY: clear, all 7 weakenings allowed; all 3 GitHub CI jobs green; ready to merge after PR #153 and PR #150).
