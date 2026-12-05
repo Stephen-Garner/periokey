@@ -47,7 +47,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": ["nsis", "dmg", "app"],
     "createUpdaterArtifacts": true,
     "publisher": "PerioKey",
     "shortDescription": "Speak perio chart numbers into the dental software.",
@@ -61,6 +61,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"

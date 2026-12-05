@@ -51,7 +51,9 @@ interface Conf {
   bundle: {
     publisher?: string;
     createUpdaterArtifacts: boolean;
+    targets: string[];
     icon: string[];
+    macOS?: { minimumSystemVersion?: unknown };
     windows: {
       nsis: {
         installMode: string;
@@ -87,6 +89,10 @@ function makeRepo(t: { after: (fn: () => void) => void }): string {
   for (const icon of readConf(dir).bundle.icon) {
     writeFileSync(join(dir, "src-tauri", icon), "icon");
   }
+  copyFileSync(
+    join(repoRoot, "src-tauri", "Info.plist"),
+    join(dir, "src-tauri", "Info.plist"),
+  );
   return dir;
 }
 
@@ -556,4 +562,73 @@ test("the CLI runs when started through a symlinked folder", (t) => {
   );
   assert.equal(result.status, 1);
   assert.match(result.stderr, /tag v9\.9\.9 does not match/);
+});
+
+test("a bundle without the macOS dmg and app targets is rejected", (t) => {
+  for (const target of ["dmg", "app", "nsis"]) {
+    expectInstallerError(
+      t,
+      (conf) => {
+        conf.bundle.targets = conf.bundle.targets.filter((x) => x !== target);
+      },
+      new RegExp(`bundle\\.targets does not include ${target}$`),
+    );
+  }
+});
+
+test("a bundle with no .icns icon is rejected", (t) => {
+  expectInstallerError(
+    t,
+    (conf) => {
+      conf.bundle.icon = conf.bundle.icon.filter(
+        (icon) => !icon.endsWith(".icns"),
+      );
+    },
+    /bundle\.icon has no \.icns icon for macOS/,
+  );
+});
+
+test("a missing or malformed macOS minimum version is rejected", (t) => {
+  for (const value of [undefined, "", "eleven", "11", 11, "11.0 "]) {
+    expectInstallerError(
+      t,
+      (conf) => {
+        conf.bundle.macOS = { minimumSystemVersion: value };
+      },
+      /bundle\.macOS\.minimumSystemVersion is missing/,
+    );
+  }
+  expectInstallerError(
+    t,
+    (conf) => {
+      delete conf.bundle.macOS;
+    },
+    /bundle\.macOS\.minimumSystemVersion is missing/,
+  );
+  const dir = makeRepo(t);
+  editConf(dir, (conf) => {
+    conf.bundle.macOS = { minimumSystemVersion: "12.3.1" };
+  });
+  assert.deepEqual(checkInstallerMetadata(dir), []);
+});
+
+test("an Info.plist that is missing or gives no microphone reason is rejected", (t) => {
+  const missing = makeRepo(t);
+  rmSync(join(missing, "src-tauri", "Info.plist"));
+  assert.deepEqual(checkInstallerMetadata(missing), [
+    "src-tauri/Info.plist does not exist",
+  ]);
+  const plist = readFileSync(join(repoRoot, "src-tauri", "Info.plist"), "utf8");
+  const broken = [
+    plist.replace("NSMicrophoneUsageDescription", "NSCameraUsageDescription"),
+    plist.replace(/<string>[^<]*<\/string>/, "<string>  </string>"),
+    plist.replace(/<string>[^<]*<\/string>/, "<string/>"),
+  ];
+  for (const text of broken) {
+    const dir = makeRepo(t);
+    writeFileSync(join(dir, "src-tauri", "Info.plist"), text);
+    assert.deepEqual(checkInstallerMetadata(dir), [
+      "src-tauri/Info.plist has no NSMicrophoneUsageDescription",
+    ]);
+  }
 });

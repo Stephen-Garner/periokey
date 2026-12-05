@@ -50,7 +50,7 @@ import {
   keyTestSignature,
   testerPreview,
   testerProfile,
-  targetSignature,
+  canMarkTarget,
   withVerifiedFlag,
   type KeyTestStep,
 } from "./onboarding.ts";
@@ -614,15 +614,7 @@ function renderTester(): void {
   const cancel = makeButton("cancel", () => onboarding.cancelTest());
   cancel.hidden = !onboarding.testing;
   el("tester").append(cancel);
-  const target = onboarding.detected;
-  el("markTarget").hidden = !(
-    target &&
-    typeof profile !== "string" &&
-    target.report.titleMatches &&
-    target.report.programMatches &&
-    target.report.uipiStatus !== "blocked" &&
-    target.target === targetSignature(profile)
-  );
+  el("markTarget").hidden = !canMarkTarget(onboarding.detected, profile);
 }
 
 // why: a check, like Save, writes from the file as it is now and keeps hidden fields; the pill hears of it at once.
@@ -788,10 +780,8 @@ el("detectCancel").addEventListener("click", () => onboarding.cancelDetect());
 el("useProgram").addEventListener("click", () => onboarding.useProgram());
 el("markTarget").addEventListener("click", () => {
   void oneWrite(() =>
-    saveCheck(
-      ["window_match", "program_match"],
-      true,
-      (profile) => onboarding.detected?.target === targetSignature(profile),
+    saveCheck(["window_match", "program_match"], true, (profile) =>
+      canMarkTarget(onboarding.detected, profile),
     ),
   ).then(() => onboarding.targetMarked(el("saved").textContent ?? ""));
 });

@@ -247,6 +247,20 @@ function checkIcon(tauriDir: string, label: string, icon: unknown): string[] {
   return [];
 }
 
+const MAC_VERSION = /^\d+\.\d+(?:\.\d+)?$/;
+const MIC_USAGE =
+  /<key>NSMicrophoneUsageDescription<\/key>\s*<string>\s*[^<\s][^<]*<\/string>/;
+
+// why: macOS stops the app the first time it opens the microphone if Info.plist gives no reason for it.
+function checkInfoPlist(tauriDir: string): string[] {
+  const path = join(tauriDir, "Info.plist");
+  if (!existsSync(path)) return ["src-tauri/Info.plist does not exist"];
+  if (!MIC_USAGE.test(readFileSync(path, "utf8"))) {
+    return ["src-tauri/Info.plist has no NSMicrophoneUsageDescription"];
+  }
+  return [];
+}
+
 export function checkInstallerMetadata(rootDir: string): string[] {
   const tauriDir = join(resolve(rootDir), "src-tauri");
   const conf = readJson(join(tauriDir, "tauri.conf.json"));
@@ -261,8 +275,10 @@ export function checkInstallerMetadata(rootDir: string): string[] {
 
   const bundle = isObject(conf.bundle) ? conf.bundle : {};
   if (bundle.active !== true) errors.push("bundle.active is not true");
-  if (!Array.isArray(bundle.targets) || !bundle.targets.includes("nsis")) {
-    errors.push("bundle.targets does not include nsis");
+  for (const target of ["nsis", "dmg", "app"]) {
+    if (!Array.isArray(bundle.targets) || !bundle.targets.includes(target)) {
+      errors.push(`bundle.targets does not include ${target}`);
+    }
   }
   if (bundle.createUpdaterArtifacts !== true) {
     errors.push("bundle.createUpdaterArtifacts is not true");
@@ -282,7 +298,23 @@ export function checkInstallerMetadata(rootDir: string): string[] {
     for (const icon of bundle.icon) {
       errors.push(...checkIcon(tauriDir, "bundle.icon", icon));
     }
+    if (
+      !bundle.icon.some(
+        (icon) => typeof icon === "string" && icon.endsWith(".icns"),
+      )
+    ) {
+      errors.push("bundle.icon has no .icns icon for macOS");
+    }
   }
+
+  const macOS = isObject(bundle.macOS) ? bundle.macOS : {};
+  if (
+    typeof macOS.minimumSystemVersion !== "string" ||
+    !MAC_VERSION.test(macOS.minimumSystemVersion)
+  ) {
+    errors.push("bundle.macOS.minimumSystemVersion is missing");
+  }
+  errors.push(...checkInfoPlist(tauriDir));
 
   const windows = isObject(bundle.windows) ? bundle.windows : {};
   const nsis = isObject(windows.nsis) ? windows.nsis : {};

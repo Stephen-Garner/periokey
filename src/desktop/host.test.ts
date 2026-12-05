@@ -539,9 +539,13 @@ test("desktop: a blocked mic shows the Settings hint; the web page keeps its tab
   );
 });
 
-// why: only the Windows helper types keys; on macOS Live must refuse before any speech connection opens.
-test("desktop: Live on macOS with a saved program name and key makes no speech connection", async () => {
-  for (const platform of ["MacIntel", "darwin"]) {
+// why: only the Windows and macOS helpers type keys; on Linux Live must refuse before any speech connection opens.
+test("desktop: Live on Linux with a saved program name and key makes no speech connection", async () => {
+  for (const platform of [
+    "Linux x86_64",
+    "Mozilla/5.0 (X11; Linux x86_64)",
+    "",
+  ]) {
     const sent: EngineMessage[] = [];
     const connections: string[] = [];
     const fake = fakeInvoke({});
@@ -583,6 +587,25 @@ test("desktop: on Windows the Live typing helper is made", () => {
     assert.equal(
       desktopInjectorFor(platform, fakeInvoke({}).invoke)()?.name,
       "desktop",
+    );
+});
+
+test("desktop: on macOS the Live typing helper is made, and not on Linux or an unknown OS", () => {
+  for (const platform of [
+    "MacIntel",
+    "darwin",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+  ])
+    assert.equal(
+      desktopInjectorFor(platform, fakeInvoke({}).invoke)()?.name,
+      "desktop",
+      platform,
+    );
+  for (const platform of ["Linux x86_64", "FreeBSD amd64", "", "iPhone"])
+    assert.equal(
+      desktopInjectorFor(platform, fakeInvoke({}).invoke)(),
+      null,
+      platform,
     );
 });
 
