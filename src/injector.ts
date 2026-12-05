@@ -50,12 +50,12 @@ export function validKeystroke(stroke: Keystroke): boolean {
   if (!mods.every((mod) => MODIFIERS.has(mod))) return false;
   if (new Set(mods).size !== mods.length) return false;
   if (Object.hasOwn(SENDKEYS_NAMED, stroke.key)) return true;
-  return stroke.key.length === 1 && !/\p{Cc}/u.test(stroke.key);
+  return stroke.key.length === 1 && !/\p{Cc}|\p{Cs}/u.test(stroke.key);
 }
 
-// why: base64 already keeps these off the command line, but a control character in a match is never a real title or program name.
+// why: a control character in a match is never a real title or program name, and a lone UTF-16 surrogate (\p{Cs}) reaches the helper as a replacement character, not the text asked for.
 function validTarget(text: string): boolean {
-  return !/\p{Cc}/u.test(text);
+  return !/\p{Cc}|\p{Cs}/u.test(text);
 }
 
 export function toSendKeys(stroke: Keystroke): string {

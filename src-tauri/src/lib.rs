@@ -92,9 +92,13 @@ async fn test_send_keys(
     if !may_test_send_keys(window.label()) {
         return "ERR key tests run only from Settings".into();
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        keys::test_send_keys(&keys, delay_ms, &window_match, &program_match)
-    })
+    keys::queue_test_send(
+        keys,
+        delay_ms,
+        window_match,
+        program_match,
+        tauri::async_runtime::spawn_blocking,
+    )
     .await
     .unwrap_or_else(|_| "ERR typing thread stopped".into())
 }

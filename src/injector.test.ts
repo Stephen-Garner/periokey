@@ -23,8 +23,8 @@ import {
   typeReplyLog,
   routeHelperLine,
   windowsInjectorFromProcess,
-  createOsInjector,
   validKeystroke,
+  createOsInjector,
   type HelperProcess,
 } from "./injector.ts";
 
@@ -456,7 +456,7 @@ test("the real Windows helper checks the window title and the program before the
   );
   assert.match(
     run,
-    /if \(stopped\(\)\) return "STOPPED " \+ sent;\s*if \(!beforeEach\(\)\) return "LOST_FOCUS " \+ sent;\s*if \(modifierHeld\(\)\) return "MODIFIER_HELD " \+ sent;\s*if \(stopped\(\)\) return "STOPPED " \+ sent;\s*send\(keys\[i\]\);/,
+    /if \(sent > 0\) pause\(\);\s*if \(stopped\(\)\) return "STOPPED " \+ sent;\s*if \(!beforeEach\(\)\) return "LOST_FOCUS " \+ sent;\s*if \(modifierHeld\(\)\) return "MODIFIER_HELD " \+ sent;\s*if \(stopped\(\)\) return "STOPPED " \+ sent;\s*send\(keys\[i\]\);/,
   );
   const f = block(helperText, /elseif \(\$line -eq "F"/, /\n {4}\}/);
   assert.match(f, /\$program = .*FromBase64String\(\$fparts\[2\]\)/);
@@ -466,6 +466,16 @@ test("the real Windows helper checks the window title and the program before the
   assert.match(
     k,
     /\[PkWin\]::RunKeys\(\$parts, 4,\s*\[Func\[bool\]\]\{ Watch-Hotkey; \$stdin\.StoppedSinceLine\(\) \},\s*\[Func\[bool\]\]\{ \$script:exam = \[PkWin\]::MatchedTarget\(\$window, \$match, \$program\); \$script:exam -ne \[IntPtr\]::Zero \},\s*\[Func\[bool\]\]\{ \$front = \[PkWin\]::GetForegroundWindow\(\); \(\$front -eq \$window\) -and \(\[PkWin\]::MatchedTarget\(\$front, \$match, \$program\) -eq \$script:exam\) \},\s*\[Func\[bool\]\]\{ \[PkWin\]::ModifierHeld\(\) \},\s*\[Action\[string\]\]\{ param\(\$key\) \[System\.Windows\.Forms\.SendKeys\]::SendWait\(\$key\)/,
+  );
+  // why: one long sleep between keys misses a quick hotkey tap, so the wait is sliced and watches Stop.
+  assert.match(
+    k,
+    /SendWait\(\$key\) \},\s*\[Action\]\{ \[PkWin\]::WaitBetweenKeys\(\$delay, 10,\s*\[Func\[bool\]\]\{ Watch-Hotkey; \$stdin\.StoppedSinceLine\(\) \},/,
+  );
+  assert.doesNotMatch(k, /Start-Sleep -Milliseconds \$delay/);
+  assert.match(
+    cs("WaitBetweenKeys"),
+    /for \(int waited = 0; waited < ms; waited \+= slice\) \{\s*if \(stopped\(\)\) return;\s*sleep\(Math\.Min\(slice, ms - waited\)\);/,
   );
   assert.match(k, /\} catch \{\s*\$reply = "ERR send_failed"\s*\}/);
   assert.doesNotMatch(helperText, /GetBaseException|Exception\.Message/);
@@ -599,6 +609,41 @@ test("a window or program match with a control character sends nothing to the he
     await settle();
     assert.deepEqual(written, []);
   }
+});
+
+// why: a lone UTF-16 surrogate reaches the helper as a replacement character, which it would type.
+test("a lone UTF-16 surrogate in a key or a match rejects the whole phrase and sends nothing", async () => {
+  for (const [keys, windowMatch, programMatch] of [
+    [
+      [
+        { key: "3", mods: [] },
+        { key: "\uD800", mods: [] },
+      ],
+      "Perio Exam",
+      "Eaglesoft.exe",
+    ],
+    [
+      [
+        { key: "3", mods: [] },
+        { key: "\uDC00", mods: ["shift"] },
+      ],
+      "Perio Exam",
+      "Eaglesoft.exe",
+    ],
+    [[{ key: "3", mods: [] }], "Perio \uD83D Exam", "Eaglesoft.exe"],
+    [[{ key: "3", mods: [] }], "Perio Exam", "Eaglesoft\uDE00.exe"],
+  ] as [Keystroke[], string, string][]) {
+    const { helper, written } = fakeHelper();
+    const injector = windowsInjectorFromProcess(helper);
+    await assert.rejects(
+      injector.type(keys, 10, windowMatch, programMatch),
+      /typing failed \(a key in the phrase is not allowed\)/,
+    );
+    await settle();
+    assert.deepEqual(written, [], JSON.stringify([keys, windowMatch]));
+  }
+  assert.equal(validKeystroke({ key: "\uD800", mods: [] }), false);
+  assert.equal(validKeystroke({ key: "é", mods: [] }), true);
 });
 
 test("Stop sends S to the helper mid-phrase, the phrase reports its count, and the next phrase types", async () => {

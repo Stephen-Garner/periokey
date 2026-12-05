@@ -343,7 +343,9 @@ mod win {
                 if count as usize != inputs.len() {
                     return Err("ERR Windows blocked the keystroke".into());
                 }
-                thread::sleep(pause);
+                if !pause.is_zero() {
+                    thread::sleep(pause);
+                }
                 Ok(())
             },
             delay_ms,
@@ -864,19 +866,54 @@ fn test_keys_refusal(count: usize) -> Option<String> {
     }
 }
 
-pub fn test_send_keys(
+// why: a key test waits for a worker thread before it types. Its run number is taken before
+// it waits, so a Cancel pressed while it waits still stops it before the first key.
+fn queue_run<R>(
+    runs: &'static RunStops,
+    spawn: impl FnOnce(Box<dyn FnOnce() -> String + Send>) -> R,
+    send: impl FnOnce(&dyn Fn() -> bool) -> String + Send + 'static,
+) -> R {
+    let run = runs.begin();
+    spawn(Box::new(move || send(&|| runs.stopped(run))))
+}
+
+// why: `spawn` puts the typing on a worker thread; the run number is already taken when it does.
+pub fn queue_test_send<R>(
+    keys: Vec<crate::Key>,
+    delay_ms: u64,
+    window_match: String,
+    program_match: String,
+    spawn: impl FnOnce(Box<dyn FnOnce() -> String + Send>) -> R,
+) -> R {
+    queue_run(&TEST_RUNS, spawn, move |stopped| {
+        if let Some(refusal) = test_keys_refusal(keys.len()) {
+            return refusal;
+        }
+        send_checked(&keys, delay_ms, &window_match, &program_match, stopped)
+    })
+}
+
+#[cfg(test)]
+fn test_send_keys(
     keys: &[crate::Key],
     delay_ms: u64,
     window_match: &str,
     program_match: &str,
 ) -> String {
-    if let Some(refusal) = test_keys_refusal(keys.len()) {
-        return refusal;
-    }
-    let run = TEST_RUNS.begin();
-    send_checked(keys, delay_ms, window_match, program_match, || {
-        TEST_RUNS.stopped(run)
-    })
+    let keys = keys
+        .iter()
+        .map(|k| crate::Key {
+            key: k.key.clone(),
+            mods: k.mods.clone(),
+        })
+        .collect();
+    queue_test_send(
+        keys,
+        delay_ms,
+        window_match.into(),
+        program_match.into(),
+        |job| job(),
+    )
 }
 
 #[cfg(target_os = "windows")]
@@ -1472,7 +1509,9 @@ mod mac {
             },
             |(pid, _, source), plan, pause| {
                 post(source, *pid, plan)?;
-                thread::sleep(pause);
+                if !pause.is_zero() {
+                    thread::sleep(pause);
+                }
                 Ok(())
             },
             delay_ms,
@@ -2438,6 +2477,44 @@ mod tests {
         assert!(runs.stopped(first));
         let second = runs.begin();
         assert!(!runs.stopped(second));
+    }
+
+    // why: Cancel pressed while a key test still waits for its worker thread must stop it
+    // before the first key, so the run number is taken before the wait.
+    #[test]
+    fn a_key_test_cancelled_while_it_waits_for_its_worker_types_nothing() {
+        static LOCK: AtomicBool = AtomicBool::new(false);
+        static RUNS: RunStops = RunStops::new();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let sent = std::sync::Arc::new(AtomicU64::new(0));
+        let counted = sent.clone();
+        let worker = queue_run(
+            &RUNS,
+            |job| {
+                std::thread::spawn(move || {
+                    held.recv().unwrap();
+                    job()
+                })
+            },
+            move |stopped| {
+                send_plan(
+                    three(),
+                    &LOCK,
+                    stopped,
+                    || Ok(()),
+                    |_, _| None,
+                    |_, _, _| {
+                        counted.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    },
+                    0,
+                )
+            },
+        );
+        RUNS.stop();
+        release.send(()).unwrap();
+        assert_eq!(worker.join().unwrap(), "STOPPED 0");
+        assert_eq!(sent.load(Ordering::SeqCst), 0);
     }
 
     #[test]

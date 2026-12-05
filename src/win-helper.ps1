@@ -139,7 +139,8 @@ public static class PkWin {
   }
   // Every key is checked before key 0, so one bad key types nothing. Then Stop, the target, held
   // modifiers, and Stop again (it can land during the checks) are checked before every key.
-  public static string RunKeys(string[] keys, int start, Func<bool> stopped, Func<bool> beforeFirst, Func<bool> beforeEach, Func<bool> modifierHeld, Action<string> send) {
+  // pause runs only between keys, never after the last one, and before that key's checks.
+  public static string RunKeys(string[] keys, int start, Func<bool> stopped, Func<bool> beforeFirst, Func<bool> beforeEach, Func<bool> modifierHeld, Action<string> send, Action pause) {
     for (int i = start; i < keys.Length; i++) {
       if (!ValidKey(keys[i])) return "ERR invalid_key";
     }
@@ -147,6 +148,7 @@ public static class PkWin {
     if (!beforeFirst()) return "LOST_FOCUS 0";
     int sent = 0;
     for (int i = start; i < keys.Length; i++) {
+      if (sent > 0) pause();
       if (stopped()) return "STOPPED " + sent;
       if (!beforeEach()) return "LOST_FOCUS " + sent;
       if (modifierHeld()) return "MODIFIER_HELD " + sent;
@@ -155,6 +157,15 @@ public static class PkWin {
       sent++;
     }
     return "OK";
+  }
+  // The wait between keys is cut into short slices, and Stop (which also watches the hotkey) is
+  // read in each, so a quick hotkey press and release during the wait is still seen, and a Stop
+  // ends the wait at once.
+  public static void WaitBetweenKeys(int ms, int slice, Func<bool> stopped, Action<int> sleep) {
+    for (int waited = 0; waited < ms; waited += slice) {
+      if (stopped()) return;
+      sleep(Math.Min(slice, ms - waited));
+    }
   }
   public static string Focus(string needle, string programMatch) {
     var h = GetForegroundWindow();
@@ -279,7 +290,8 @@ if ($SelfTest) {
     if ($null -ne $case.stopAfter) { $script:stopAfter = $case.stopAfter }
     if ($null -ne $case.heldAfter) { $script:heldAfter = $case.heldAfter }
     $keys = $line
-    if ($null -ne $case.keys) { $keys = [string[]]$case.keys }
+    # A Hashtable has its own Keys property, so $case.keys is never $null; ask for the entry.
+    if ($case.ContainsKey("keys")) { $keys = [string[]]$case.keys }
     $send = [Action[string]]{
       param($key)
       $script:sent += $key
@@ -287,10 +299,44 @@ if ($SelfTest) {
       if ($script:change -eq "front") { $script:front = 2 }
       if ($script:change -eq "exam") { $script:exam = 11 }
     }
-    Expect "$($case.name) reply" ([PkWin]::RunKeys($keys, 4, $stopped, $first, $each, $held, $send)) $case.reply
+    Expect "$($case.name) reply" ([PkWin]::RunKeys($keys, 4, $stopped, $first, $each, $held, $send, [Action]{ })) $case.reply
     Expect "$($case.name) keys sent" $script:sent.Count $case.sent
+    $want = @()
+    if ($case.sent -gt 0) { $want = $keys[4..(3 + $case.sent)] }
+    Expect "$($case.name) keys" ($script:sent -join ",") ($want -join ",")
     if ($case.noCheck) { Expect "$($case.name) skipped the focus check" $script:checked $false }
   }
+  # A hotkey pressed and released inside one wait between keys is still seen. PerioKey answers
+  # H with S, so here the press, once seen, stops the phrase. One long sleep would miss it.
+  $script:title = "Chart - Perio Exam"
+  $script:path = $eagle
+  $script:front = 1
+  $script:exam = 10
+  $script:change = $null
+  $script:clock = 0
+  $script:pressSeen = $false
+  $script:sent = @()
+  $script:sleeps = @()
+  $tapStop = [Func[bool]]{
+    if ($script:clock -ge 30 -and $script:clock -lt 50) { $script:pressSeen = $true }
+    $script:pressSeen
+  }
+  $fakeSleep = [Action[int]]{ param($ms) $script:sleeps += $ms; $script:clock += $ms }
+  $tapWait = [Action]{ [PkWin]::WaitBetweenKeys(100, 10, $tapStop, $fakeSleep) }
+  $tapSend = [Action[string]]{ param($key) $script:sent += $key }
+  $noHeld = [Func[bool]]{ $false }
+  Expect "hotkey tapped during a wait reply" ([PkWin]::RunKeys($line, 4, $tapStop, $first, $each, $noHeld, $tapSend, $tapWait)) "STOPPED 1"
+  Expect "hotkey tapped during a wait keys" ($script:sent -join ",") "3"
+  Expect "hotkey tapped during a wait ends the wait" $script:clock 30
+  # With no Stop, the waits come only between keys, in slices, and never after the last key.
+  $script:clock = 0
+  $script:sleeps = @()
+  $script:sent = @()
+  $never = [Func[bool]]{ $false }
+  $wait = [Action]{ [PkWin]::WaitBetweenKeys(25, 10, $never, $fakeSleep) }
+  Expect "waits between keys reply" ([PkWin]::RunKeys($line, 4, $never, $first, $each, $noHeld, $tapSend, $wait)) "OK"
+  Expect "waits between keys keys" ($script:sent -join ",") "3,4,5"
+  Expect "waits between keys slices" ($script:sleeps -join ",") "10,10,5,10,10,5"
   foreach ($good in @("3", "b", " ", "/", "{TAB}", "{ENTER}", "{F1}", "{F12}", "^2", "%=", "+1", "^+{F10}", "+{+}",
       "{+}", "{^}", "{%}", "{~}", "{(}", "{)}", "{{}", "{}}", "{[}", "{]}")) {
     Expect "valid key $good" ([PkWin]::ValidKey($good)) $true
@@ -400,7 +446,10 @@ while ($true) {
           [Func[bool]]{ $script:exam = [PkWin]::MatchedTarget($window, $match, $program); $script:exam -ne [IntPtr]::Zero },
           [Func[bool]]{ $front = [PkWin]::GetForegroundWindow(); ($front -eq $window) -and ([PkWin]::MatchedTarget($front, $match, $program) -eq $script:exam) },
           [Func[bool]]{ [PkWin]::ModifierHeld() },
-          [Action[string]]{ param($key) [System.Windows.Forms.SendKeys]::SendWait($key); Start-Sleep -Milliseconds $delay })
+          [Action[string]]{ param($key) [System.Windows.Forms.SendKeys]::SendWait($key) },
+          [Action]{ [PkWin]::WaitBetweenKeys($delay, 10,
+            [Func[bool]]{ Watch-Hotkey; $stdin.StoppedSinceLine() },
+            [Action[int]]{ param($ms) Start-Sleep -Milliseconds $ms }) })
       } catch {
         $reply = "ERR send_failed"
       }
