@@ -269,3 +269,25 @@ test("a tooth number is read whole, so a bad one rejects the phrase instead of t
   assert.deepEqual(accepted("33 2"), depths(3, 3, 2));
   assert.deepEqual(accepted("thirty three two"), depths(3, 3, 2));
 });
+
+test("a spoken signed or decimal tooth number rejects the phrase instead of typing the depths after it", () => {
+  for (const text of [
+    "tooth three point five buccal three two three",
+    "tooth zero point five buccal three two three",
+    "tooth 3 point 5 buccal three two three",
+    "tooth minus two buccal three two three",
+    "tooth negative three buccal three two three",
+    "teeth minus 2 buccal three two three",
+  ])
+    assertStatus(text, "reject");
+  // why: "point" and "minus" with no number after them are ordinary words, so the run still types.
+  assert.deepEqual(accepted("good point three two three"), depths(3, 2, 3));
+  assert.deepEqual(
+    accepted("tooth minus buccal three two three"),
+    depths(3, 2, 3),
+  );
+  assert.deepEqual(
+    accepted("tooth three buccal four three four"),
+    depths(4, 3, 4),
+  );
+});

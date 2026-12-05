@@ -300,10 +300,11 @@ export function createPageCapture(deps: {
   onBlocked(): void;
   onError(error: unknown): void;
 }): PageCapture {
-  // why: a listening change cancels only Starts; losing capture cancels Starts and mic changes.
+  // why: a listening change (Stop included) cancels Starts and mic changes; losing capture cancels both too.
   const starts = createStartGate();
   const owned = createStartGate();
   const owns = (): boolean => deps.state()?.captureOwner !== false;
+  const listening = (): boolean => deps.state()?.listening === true;
 
   function run(
     live: () => boolean,
@@ -314,9 +315,9 @@ export function createPageCapture(deps: {
       live,
       resume: deps.resume,
       open: () => deps.open(restart),
-      // why: a tab that lost capture shuts the mic it just opened; the owner keeps it, as after a plain Stop.
+      // why: a cancelled open that lands after Stop or after losing capture shuts its mic; a Start cancelled by listening turning on keeps it.
       close: () => {
-        if (!owns()) deps.close();
+        if (!owns() || !listening()) deps.close();
       },
       send,
     });
@@ -348,8 +349,14 @@ export function createPageCapture(deps: {
 
   async function switchMic(): Promise<void> {
     if (!deps.micStarted()) return;
+    // why: after Stop no mic opens; the old one closes, so the next Start opens the newly chosen mic.
+    if (!listening()) {
+      deps.close();
+      return;
+    }
+    const notStopped = starts.begin();
     const own = owned.begin();
-    const live = (): boolean => own() && owns();
+    const live = (): boolean => notStopped() && own() && owns() && listening();
     try {
       await run(live, true, () => {});
     } catch (error) {

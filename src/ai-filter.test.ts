@@ -115,6 +115,30 @@ test("sound-alikes around no or not in ordinary talk never call the AI; a clear 
     assert.equal(routes(text), true, text);
 });
 
+test("a spoken signed or decimal tooth number never calls the AI (R4.1)", () => {
+  for (const text of [
+    "tooth three point five buccal three two three",
+    "tooth 3 point 5 buccal three two three",
+    "tooth minus two buccal three two three",
+    "tooth negative three buccal three two three",
+  ])
+    assert.equal(routes(text), false, text);
+});
+
+test("talk about teeth with only sound-alike numbers never calls the AI; real tooth edits still do (R4.2)", () => {
+  for (const text of [
+    "My teeth are not too sensitive",
+    "my teeth hurt too",
+    "I want my teeth to look white",
+  ])
+    assert.equal(routes(text), false, text);
+  for (const text of [
+    "tooth 16 buccal three two three",
+    "tooth three buccal four three four",
+  ])
+    assert.equal(routes(text), true, text);
+});
+
 test("a filter input longer than the cap is dropped without calling OpenAI", async () => {
   let calls = 0;
   const original = globalThis.fetch;

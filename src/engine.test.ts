@@ -245,6 +245,55 @@ test("live: a tooth number above 32 never reaches the AI and types nothing, with
   }
 });
 
+test("live: a spoken signed or decimal tooth number, or teeth talk with only sound-alikes, never reaches the AI and types nothing, with the AI on or off (R4.1, R4.2)", async () => {
+  for (const aiFilter of ["off", "on"]) {
+    const speech = fakeSpeech();
+    const typed: Keystroke[][] = [];
+    const asked: string[] = [];
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, AI_FILTER: aiFilter }),
+      profiles,
+      emit() {},
+      makeInjector: () => fakeInjector(typed),
+      openAiConnect: speech.connect,
+      filter: async (_key, _model, text): Promise<ParseResult> => {
+        asked.push(text);
+        return { status: "accept", actions: [{ type: "depth", value: 3 }] };
+      },
+    });
+    try {
+      engine.toggle();
+      await until(() => engine.isListening());
+      speech.say("tooth three point five buccal three two three");
+      speech.say("tooth minus two buccal three two three");
+      speech.say("My teeth are not too sensitive");
+      speech.say("four");
+      await until(() => typed.length === 1);
+      assert.deepEqual(asked, [], aiFilter);
+      assert.deepEqual(typed, [[{ key: "4", mods: [] }]], aiFilter);
+      // why: real tooth edits still work, so the block above is not just everything being refused.
+      speech.say("tooth three buccal four three four");
+      await until(() => typed.length === 2);
+      if (aiFilter === "off")
+        assert.deepEqual(typed[1], [
+          { key: "4", mods: [] },
+          { key: "3", mods: [] },
+          { key: "4", mods: [] },
+        ]);
+      else {
+        speech.say("tooth 16 buccal three two three");
+        await until(() => typed.length === 3);
+        assert.deepEqual(asked, [
+          "tooth three buccal four three four",
+          "tooth 16 buccal three two three",
+        ]);
+      }
+    } finally {
+      engine.close();
+    }
+  }
+});
+
 test("live: talk about teeth around 'not' never reaches the AI, while a spoken 'no' edit still does", async () => {
   const speech = fakeSpeech();
   const typed: Keystroke[][] = [];

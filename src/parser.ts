@@ -234,6 +234,31 @@ function wholeNumberAt(
   return value === undefined ? null : { value, text: word.text, length: 1 };
 }
 
+const SPOKEN_SIGNS = new Set(["minus", "negative"]);
+
+// why: "minus two" or "three point five" after "tooth" names no tooth; the whole span is read as one bad number. null when words[i] starts no such number.
+function spokenSignedOrDecimalAt(
+  words: Word[],
+  i: number,
+): { text: string; length: number } | null {
+  const word = words[i];
+  if (!word || word.signedOrDecimal) return null;
+  if (SPOKEN_SIGNS.has(word.text)) {
+    const number = wholeNumberAt(words, i + 1);
+    return number
+      ? { text: `${word.text} ${number.text}`, length: 1 + number.length }
+      : null;
+  }
+  const whole = wholeNumberAt(words, i);
+  if (!whole || words[i + whole.length]?.text !== "point") return null;
+  const fraction = wholeNumberAt(words, i + whole.length + 1);
+  if (!fraction) return null;
+  return {
+    text: `${whole.text} point ${fraction.text}`,
+    length: whole.length + 1 + fraction.length,
+  };
+}
+
 function splitWords(text: string): Word[] {
   const words: Word[] = [];
   text
@@ -263,10 +288,17 @@ export function tokenize(text: string): Token[] {
       tokens.push({ kind: "out_of_range", word: current.text });
       continue;
     }
-    // why: "tooth 33" or "tooth thirty-three" names no tooth; read whole, it is never split into the depths 3 and 3.
-    const whole = TOOTH_NAMES.has(words[i - 1]?.text ?? "")
-      ? wholeNumberAt(words, i)
+    const afterTooth = TOOTH_NAMES.has(words[i - 1]?.text ?? "");
+    const signedOrDecimal = afterTooth
+      ? spokenSignedOrDecimalAt(words, i)
       : null;
+    if (signedOrDecimal) {
+      tokens.push({ kind: "out_of_range", word: signedOrDecimal.text });
+      i += signedOrDecimal.length - 1;
+      continue;
+    }
+    // why: "tooth 33" or "tooth thirty-three" names no tooth; read whole, it is never split into the depths 3 and 3.
+    const whole = afterTooth ? wholeNumberAt(words, i) : null;
     if (whole) {
       tokens.push(
         whole.value >= 1 && whole.value <= MAX_TOOTH

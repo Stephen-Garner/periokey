@@ -794,3 +794,81 @@ test("page Start: a button Start whose tab loses capture while audio resumes ope
   assert.equal(page.opensAsked(), 0);
   assert.deepEqual(page.sent, []);
 });
+
+const STOPPED: PageCaptureState = { ...OWNER, listening: false };
+
+// why: an owner with one mic already open and listening, as after a normal Start.
+async function listeningPage() {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await settle();
+  assert.equal(page.openTracks(), 1);
+  return page;
+}
+
+test("page state: a Stop while an automatic start's mic opens closes that mic, so no mic stays open (R4.3)", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  assert.equal(page.opensAsked(), 1);
+  page.setState(STOPPED);
+  page.openAll();
+  await settle();
+  assert.equal(page.tracks.length, 1);
+  assert.equal(page.openTracks(), 0);
+  assert.deepEqual(page.blocked, []);
+});
+
+test("page mic change: a Stop while a switch resumes audio opens no new mic (R4.3)", async () => {
+  const page = await listeningPage();
+  const switched = page.capture.switchMic();
+  page.setState(STOPPED);
+  page.resumeAll();
+  await settle();
+  // why: if a mic open had started, let it finish so a missing check fails on the count instead of hanging.
+  page.openAll();
+  await switched;
+  assert.equal(page.opensAsked(), 0);
+  assert.equal(page.tracks.length, 1);
+  assert.deepEqual(page.blocked, []);
+});
+
+test("page mic change: a Stop while a switch's new mic opens closes it, so no mic stays open (R4.3)", async () => {
+  const page = await listeningPage();
+  const switched = page.capture.switchMic();
+  page.resumeAll();
+  await settle();
+  assert.equal(page.opensAsked(), 1);
+  page.setState(STOPPED);
+  page.openAll();
+  await switched;
+  assert.equal(page.tracks.length, 2);
+  assert.equal(page.openTracks(), 0);
+  assert.deepEqual(page.blocked, []);
+});
+
+test("page mic change: a switch after Stop opens no mic and closes the old one, so the next Start opens the chosen mic (R4.3)", async () => {
+  const page = await listeningPage();
+  page.setState(STOPPED);
+  const switched = page.capture.switchMic();
+  page.resumeAll();
+  await settle();
+  // why: if a mic open had started, let it finish so a missing check fails on the count instead of hanging.
+  page.openAll();
+  await switched;
+  assert.equal(page.opensAsked(), 0);
+  assert.equal(page.tracks.length, 1);
+  assert.equal(page.openTracks(), 0);
+  const started = page.start();
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await started;
+  assert.equal(page.tracks.length, 2);
+  assert.equal(page.tracks[1]?.open, true);
+  assert.deepEqual(page.sent, ["toggle"]);
+});

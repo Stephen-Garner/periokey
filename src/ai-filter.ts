@@ -104,9 +104,6 @@ export function needsAiFilter(text: string, parseResult: ParseResult): boolean {
       ),
   );
   if (badDepth) return false;
-  const hasNumber = tokens.some(
-    (token) => token.kind === "number" || token.kind === "out_of_range",
-  );
   // why: sound-alikes ("to", "for") fill ordinary talk, so "I need to change my appointment" never counts as a number.
   const hasStrongNumber = tokens.some(
     (token) =>
@@ -120,7 +117,7 @@ export function needsAiFilter(text: string, parseResult: ParseResult): boolean {
   if (has(EDIT_CUES) && (hasStrongNumber || hasTooth || has(POINTER_WORDS)))
     return true;
   if (has(CORRECTION_CUES) && (hasStrongNumber || hasTooth)) return true;
-  if (hasTooth && hasNumber) return true;
+  if (hasTooth && hasStrongNumber) return true;
   if (parseResult.status !== "accept") return false;
   // why: decision 002, a clean phrase the fixed rules accept ("three", "10") never calls the AI; a lone sound-alike ("to", "for") may be chatter, so the AI still checks it.
   const depths = parseResult.actions.filter((a) => a.type === "depth").length;
