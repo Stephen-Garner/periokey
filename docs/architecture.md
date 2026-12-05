@@ -45,6 +45,11 @@ In practice mode nothing is typed into other apps; the page shows the keys and f
 - API keys: `.env` (local server) or the OS credential store (Windows Credential Manager / macOS Keychain in the desktop app), never in `settings.json`, never in git, and never sent to the web page or desktop Settings window.
 - Profiles: shipped profiles live in `profiles/*.json` (in git); desktop custom profiles live in `settings.json` under `customProfiles`, allowlist-sanitized on load, save, import, and export so no API keys or secrets can ever be stored or exported.
 
+## OS typing boundaries
+
+- **Windows (`SendInput` and `win-helper.ps1`):** Windows requires `SendInput` (or SendKeys over `SendInput` in the PowerShell helper) to deliver plain and modified keystrokes reliably into Win32, MDI, .NET, and browser dental software such as Patterson Eaglesoft (`PostMessage` does not update modifier keyboard state and is ignored by many controls). Because `SendInput` delivers to the active foreground thread, an OS-level focus switch in the split second between PerioKey's final check and Windows dispatching one key cannot be prevented in user-mode Win32. PerioKey mitigates this boundary by verifying the foreground window, exact matched exam/focused ancestor `HWND`, executable file name (`program_match`), physical modifier key state, and Stop signal immediately before every key, and documents this boundary plainly in `docs/office-setup.md`.
+- **macOS (`CGEventPostToPid`):** The Tauri desktop backend verifies Accessibility permission (`AXIsProcessTrusted`), frontmost PID, focused `AXFocusedWindow` (`CFEqual`) and title match, hardware modifier flags (`CGEventSourceFlagsState(1)`), and Stop immediately before every key, then posts each key event directly to the matched process ID via `CGEventPostToPid`. Because browser-based PMS tabs share one browser process and window, offices should keep only one patient's chart open. Standalone Node Live typing on macOS stays disabled (`createOsInjector("darwin")` returns `null`).
+
 ## Rules the code must follow
 
 See `docs/spec.md` section 5.
