@@ -1,6 +1,6 @@
 ---
 id: 10
-status: in_review
+status: in_progress
 depends_on: [2, 3, 4, 5, 6, 7, 8, 9]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -61,3 +61,4 @@ Audit the entire PerioKey codebase against all 5 Hard Rules and all product inva
 
 Task 1 (`010-1`, PR #130):
 Round 1 (2026-12-04): reviewed 59adccf, changes needed, 7 important (Astra receipt 010-1-4bc24d8b.json) and 2 important, 1 nit (Neon High).
+Round 2 (2026-12-04): reviewed 288df9f, changes needed, 3 important (Astra receipt 010-1-99d93eb4.json, all 10 weakenings allowed) and 0 important, 2 nit (Neon High approve).
