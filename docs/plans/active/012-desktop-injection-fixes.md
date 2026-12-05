@@ -1,6 +1,6 @@
 ---
 id: 12
-status: in_review
+status: in_progress
 depends_on: [2, 3, 4, 5, 6, 7, 8, 9, 11]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -45,3 +45,6 @@ Fix all Area B security and spec-compliance sweep findings across Windows/macOS 
 - Surface failed legacy key migration on `load_settings` via optional root JSON fields `plaintextKeyRemaining: true` and fixed non-PHI `migrationError` (never written back to disk by `save_settings` and never quoting keys or file contents), preserving backwards compatibility with `load_settings` returning a JSON string.
 
 ## Review
+
+Task 1 (`012-1`, PR #150):
+Round 1 (2026-12-04): reviewed a85955c, changes needed, 4 important (Astra receipt 012-1-8a363cda.json, LEVEL: deep, SECURITY: open, src/injector.test.ts weakening allowed) and 0 important, 2 nit (Neon High approve, LEVEL: deep, SECURITY: clear, src/injector.test.ts weakening allowed).
