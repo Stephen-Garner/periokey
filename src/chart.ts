@@ -55,6 +55,12 @@ export const emptyChart = (teeth = TEETH): Chart => ({
 export const teethIn = (chart: Chart): number =>
   chart.values.length / SITES_PER_TOOTH;
 
+const isSideEdit = (depths: number[]): boolean =>
+  Array.isArray(depths) &&
+  depths.length >= 1 &&
+  depths.length <= GROUP &&
+  depths.every((d) => Number.isInteger(d) && d >= 1 && d <= 15);
+
 export function applyToChart(chart: Chart, actions: Action[]): string {
   const end = chart.path.length;
   const teeth = teethIn(chart);
@@ -88,10 +94,12 @@ export function applyToChart(chart: Chart, actions: Action[]): string {
       chart.cursor = chart.path.indexOf(
         siteOf(action.tooth, action.surface === "lingual"),
       );
+    } else if (!isSideEdit(action.depths)) {
+      // why: checked before any write, so a buccal edit never spills into lingual and extra depths are never dropped silently.
+      note = `A tooth edit needs 1 to ${GROUP} whole depths from 1 to 15.`;
     } else {
       const base = siteOf(action.tooth, action.surface === "lingual");
-      const toothEnd = action.tooth * SITES_PER_TOOTH;
-      action.depths.slice(0, toothEnd - base).forEach((depth, i) => {
+      action.depths.forEach((depth, i) => {
         chart.values[base + i] = String(depth);
         chart.bleed.delete(base + i);
       });

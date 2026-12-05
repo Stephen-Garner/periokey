@@ -7,7 +7,11 @@ import {
   teethIn,
 } from "./chart.js";
 import { matchesBrowserHotkey } from "./hotkey.js";
-import { createLatestRunner, createMicSwitch } from "./mic-sync.js";
+import {
+  createLatestRunner,
+  createMicSwitch,
+  createPageCapture,
+} from "./mic-sync.js";
 
 const SAMPLE_RATE = 24000;
 const FRAMES_PER_SEND = 2400;
@@ -111,7 +115,12 @@ async function captureNodeFor(ctx) {
   const batch = Math.round((FRAMES_PER_SEND * ctx.sampleRate) / SAMPLE_RATE);
   node.port.addEventListener("message", ({ data }) => {
     showLevel(data);
-    if (!state?.listening || socket.readyState !== WebSocket.OPEN) {
+    // why: only the tab that pressed Start sends audio; the server also drops audio from any other tab.
+    if (
+      !state?.listening ||
+      state.captureOwner === false ||
+      socket.readyState !== WebSocket.OPEN
+    ) {
       pending = [];
       pendingLength = 0;
       return;
@@ -168,15 +177,20 @@ const mics = createMicSwitch({
     showNote("The chosen microphone is unplugged. Using the system default."),
   onBlocked: () => {
     micStarted = false;
-    sendJson({ type: "micBlocked" });
+    // why: a tab that does not hold capture must never pause the tab that does.
+    if (state?.captureOwner !== false) sendJson({ type: "micBlocked" });
   },
 });
 
-async function startMic(restart = false) {
+async function resumeAudio() {
   if (!state || state.provider === "none") return;
   const ctx = audioContext();
   await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 300))]);
   if (ctx.state !== "running") throw new Error("audio is blocked");
+}
+
+async function openChosenMic(restart = false) {
+  if (!state || state.provider === "none") return;
   if (micStarted && !restart) return;
   micStarted = true;
   try {
@@ -229,15 +243,34 @@ function sendJson(message) {
     socket.send(JSON.stringify(message));
 }
 
+// why: every mic open (Start, the automatic start on a listening state, a mic change) is cancelled when another tab takes capture, so this tab opens and keeps no mic.
+const capture = createPageCapture({
+  state: () => state,
+  resume: resumeAudio,
+  open: (restart) => openChosenMic(restart),
+  micStarted: () => micStarted,
+  close: () => {
+    micStarted = false;
+    mics.close();
+  },
+  onBlocked: () => sendJson({ type: "micBlocked" }),
+  onError: (error) => showNote(`Microphone error: ${error.message}`),
+});
+
+// why: Start opens the mic first, then sends; a Start cancelled while waiting sends nothing and keeps no mic.
+function startThen(message) {
+  return capture.start(() => {
+    // why: in hold mode a release while the mic was opening already ended this press.
+    const released =
+      message.type === "hotkeyPress" &&
+      state.hotkeyMode === "hold" &&
+      heldKey === null;
+    if (!released) sendJson(message);
+  });
+}
+
 async function toggle() {
-  if (!state?.listening) {
-    try {
-      await startMic();
-    } catch (error) {
-      showNote(`Microphone error: ${error.message}`);
-      return;
-    }
-  }
+  if (!state?.listening) return startThen({ type: "toggle" });
   sendJson({ type: "toggle" });
 }
 
@@ -380,7 +413,7 @@ function renderState() {
   el("target").textContent =
     state.mode === "practice"
       ? "Practice chart below (nothing is typed)"
-      : `Types into: ${state.targetWindow || "(not set)"}`;
+      : `Types into: ${state.targetSet ? (state.profiles.find((p) => p.name === state.profile)?.label ?? "the dental software") : "(not set)"}`;
   const select = el("profile");
   if (select.options.length !== state.profiles.length) {
     select.replaceChildren(
@@ -411,10 +444,10 @@ function renderState() {
 socket.addEventListener("message", ({ data }) => {
   const message = JSON.parse(data);
   if (message.type === "state") {
+    const wasListening = state?.listening;
     state = message;
     renderState();
-    if (state.listening && state.provider !== "none")
-      startMic().catch(() => sendJson({ type: "micBlocked" }));
+    capture.onState(wasListening);
   } else if (message.type === "earcon") {
     earcon(message.kind);
   } else if (message.type === "entry") {
@@ -443,10 +476,7 @@ el("micDevice").addEventListener("change", (event) => {
   try {
     localStorage.setItem("micDevice", chosenMic);
   } catch {}
-  if (micStarted)
-    startMic(true).catch((error) =>
-      showNote(`Microphone error: ${error.message}`),
-    );
+  void capture.switchMic();
 });
 navigator.mediaDevices.addEventListener(
   "devicechange",
@@ -481,7 +511,6 @@ el("drillToggle").addEventListener("click", () => {
 el("clear").addEventListener("click", () => {
   resetChart(drill !== null);
   renderChart();
-  renderLog();
   log = [];
   renderLog();
   sendJson({ type: "clear" });
@@ -494,16 +523,7 @@ el("copyLog").addEventListener("click", () => {
 });
 // why: a foot pedal held down repeats keydown; only the first press counts, and hold mode stops on release.
 async function pressHotkey() {
-  if (!state.listening) {
-    try {
-      await startMic();
-    } catch (error) {
-      showNote(`Microphone error: ${error.message}`);
-      return;
-    }
-  }
-  // why: in hold mode a release while the mic was opening already ended this press.
-  if (state.hotkeyMode === "hold" && heldKey === null) return;
+  if (!state.listening) return startThen({ type: "hotkeyPress" });
   sendJson({ type: "hotkeyPress" });
 }
 

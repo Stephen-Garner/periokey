@@ -161,6 +161,7 @@ export type MicSwitch<M extends PageMic> = {
   recover(chosen: string): Promise<void>;
   deviceChange(availableIds: string[], chosen: string): Promise<void>;
   current(): M | null;
+  close(): void;
 };
 
 // why: the page's mic switch; the working mic stays on until its replacement opens, and only the newest open keeps its mic.
@@ -232,5 +233,142 @@ export function createMicSwitch<M extends PageMic>(deps: {
     await open(chosen).catch(() => {});
   }
 
-  return { open, recover, deviceChange, current: () => mic };
+  // why: this tab no longer holds capture; the open mic and any mic still opening are both closed.
+  function close(): void {
+    token += 1;
+    mic?.close();
+    mic = null;
+  }
+
+  return { open, recover, deviceChange, current: () => mic, close };
+}
+
+// why: a Start still opening the mic is cancelled when another tab takes capture or listening changes, so it never sends a stale toggle.
+export type StartGate = { begin(): () => boolean; cancel(): void };
+
+export function createStartGate(): StartGate {
+  let generation = 0;
+  return {
+    begin() {
+      const mine = generation;
+      return () => mine === generation;
+    },
+    cancel() {
+      generation += 1;
+    },
+  };
+}
+
+// why: checked after every wait, so a cancelled Start opens no mic, keeps none it opened, and sends nothing.
+export async function startThenSend(deps: {
+  live(): boolean;
+  resume(): Promise<void>;
+  open(): Promise<void>;
+  close(): void;
+  send(): void;
+}): Promise<boolean> {
+  await deps.resume();
+  if (!deps.live()) return false;
+  await deps.open();
+  if (!deps.live()) {
+    deps.close();
+    return false;
+  }
+  deps.send();
+  return true;
+}
+
+export type PageCaptureState = {
+  listening: boolean;
+  captureOwner?: boolean;
+  provider?: string;
+};
+
+export type PageCapture = {
+  onState(wasListening: boolean | undefined): void;
+  start(send: () => void): Promise<void>;
+  switchMic(): Promise<void>;
+};
+
+// why: every mic open on the page (button or hotkey Start, the automatic start on a listening state, a mic change) goes through one gate, so a tab that loses capture opens no mic and keeps none.
+export function createPageCapture(deps: {
+  state(): PageCaptureState | null;
+  resume(): Promise<void>;
+  open(restart: boolean): Promise<void>;
+  micStarted(): boolean;
+  close(): void;
+  onBlocked(): void;
+  onError(error: unknown): void;
+}): PageCapture {
+  // why: a listening change cancels only Starts; losing capture cancels Starts and mic changes.
+  const starts = createStartGate();
+  const owned = createStartGate();
+  const owns = (): boolean => deps.state()?.captureOwner !== false;
+
+  function run(
+    live: () => boolean,
+    restart: boolean,
+    send: () => void,
+  ): Promise<boolean> {
+    return startThenSend({
+      live,
+      resume: deps.resume,
+      open: () => deps.open(restart),
+      // why: a tab that lost capture shuts the mic it just opened; the owner keeps it, as after a plain Stop.
+      close: () => {
+        if (!owns()) deps.close();
+      },
+      send,
+    });
+  }
+
+  function startLive(): () => boolean {
+    const notStopped = starts.begin();
+    const own = owned.begin();
+    return () => notStopped() && own() && owns();
+  }
+
+  async function start(send: () => void): Promise<void> {
+    const live = startLive();
+    try {
+      await run(live, false, send);
+    } catch (error) {
+      if (live()) deps.onError(error);
+    }
+  }
+
+  async function autoStart(): Promise<void> {
+    const live = startLive();
+    try {
+      await run(live, false, () => {});
+    } catch {
+      if (live()) deps.onBlocked();
+    }
+  }
+
+  async function switchMic(): Promise<void> {
+    if (!deps.micStarted()) return;
+    const own = owned.begin();
+    const live = (): boolean => own() && owns();
+    try {
+      await run(live, true, () => {});
+    } catch (error) {
+      if (live()) deps.onError(error);
+    }
+  }
+
+  function onState(wasListening: boolean | undefined): void {
+    const state = deps.state();
+    if (!state) return;
+    if (state.captureOwner === false) {
+      starts.cancel();
+      owned.cancel();
+      // why: another tab holds capture, so this tab's mic closes, including one still opening.
+      if (deps.micStarted()) deps.close();
+    } else if (state.listening !== wasListening) starts.cancel();
+    if (state.listening && state.captureOwner && state.provider !== "none")
+      void autoStart();
+  }
+
+  return { onState, start, switchMic };
 }

@@ -79,9 +79,13 @@ test("the Windows helper's typing reply becomes a clear pause message", () => {
     typeReplyProblem("LOST_FOCUS 2", 3) ?? "",
     /lost focus after 2 of 3 keys/,
   );
-  assert.match(
-    typeReplyProblem("ERR Access is denied.", 3) ?? "",
-    /typing failed \(Access is denied\.\)/,
+  assert.equal(
+    typeReplyProblem("ERR Access is denied.", 3),
+    "Paused: typing failed (the typing helper reported an error). Check the chart.",
+  );
+  assert.equal(
+    typeReplyProblem("ERR Windows blocked the keystroke", 3),
+    "Paused: typing failed (Windows blocked the keystroke). Check the chart.",
   );
 });
 
@@ -134,28 +138,28 @@ test("the Windows focus check sends the window match as base64 and reads back a 
 });
 
 test("a failed focus check says whether no window or the wrong window is in front", () => {
-  assert.match(focusProblem("empty", "Perio Exam"), /no active window/);
-  assert.match(
-    focusProblem("mismatch", "Perio Exam"),
-    /not focused \(looking for "Perio Exam"\)/,
+  assert.match(focusProblem("empty"), /no active window/);
+  assert.equal(
+    focusProblem("mismatch"),
+    "Paused: Dental software window is not focused.",
   );
 });
 
 test("the not-focused note names the profile's software, or says dental software when it has no label", () => {
   assert.equal(
-    focusProblem("mismatch", "Perio Exam", "Patterson Eaglesoft"),
-    'Paused: Patterson Eaglesoft window is not focused (looking for "Perio Exam").',
+    focusProblem("mismatch", "Patterson Eaglesoft"),
+    "Paused: Patterson Eaglesoft window is not focused.",
   );
   assert.equal(
-    focusProblem("mismatch", "Chart", "Dentrix"),
-    'Paused: Dentrix window is not focused (looking for "Chart").',
+    focusProblem("mismatch", "Dentrix"),
+    "Paused: Dentrix window is not focused.",
   );
   for (const label of [undefined, "", "   "])
     assert.equal(
-      focusProblem("mismatch", "Chart", label),
-      'Paused: Dental software window is not focused (looking for "Chart").',
+      focusProblem("mismatch", label),
+      "Paused: Dental software window is not focused.",
     );
-  assert.doesNotMatch(focusProblem("mismatch", "Chart"), /Eaglesoft/);
+  assert.doesNotMatch(focusProblem("mismatch"), /Eaglesoft/);
 });
 
 test("F1 to F12 become SendKeys {F1}..{F12} and macOS key codes, with modifiers", () => {
@@ -228,7 +232,32 @@ test("typing problems become short console lines with counts only", () => {
   );
   assert.equal(
     typeReplyLog("ERR Access is denied.", 3),
-    "[live] typing error: Access is denied.",
+    "[live] typing error: the typing helper reported an error",
+  );
+});
+
+test("private text in a helper error reaches neither the console line nor the thrown message", () => {
+  const marker = "PRIVATE-Doe-Jane-1957";
+  for (const reply of [
+    `ERR ${marker}`,
+    `ERR Exception calling SendWait with "1" argument(s): ${marker}`,
+    marker,
+    `LOST_FOCUS ${marker}`,
+    `MODIFIER_HELD 2 ${marker}`,
+  ]) {
+    assert.doesNotMatch(typeReplyLog(reply, 3) ?? "", /PRIVATE/, reply);
+    assert.doesNotMatch(typeReplyProblem(reply, 3) ?? "", /PRIVATE/, reply);
+  }
+  assert.match(
+    typeReplyProblem(
+      "ERR Ctrl, Alt, Shift, or Windows key held down after 2 keys",
+      5,
+    ) ?? "",
+    /held down after 2 keys/,
+  );
+  assert.match(
+    typeReplyLog("MODIFIER_HELD 1", 5) ?? "",
+    /held down after 1 keys/,
   );
 });
 

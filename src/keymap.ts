@@ -223,6 +223,11 @@ export function validateProfile(raw: unknown): Profile {
     problems.push("label must be non-empty text");
   if (typeof p.window_match !== "string")
     problems.push("window_match must be text");
+  else if (hasControlChar(p.window_match))
+    problems.push("window_match must not hold control characters");
+  // why: a blank-looking match would match any window, so it must be truly empty or real text (INV-4).
+  else if (p.window_match.length > 0 && p.window_match.trim().length === 0)
+    problems.push("window_match must be empty or hold visible text");
   problems.push(...programMatchProblems(p.program_match));
   if (
     !(TEN_TO_FIFTEEN_STYLES as readonly unknown[]).includes(p.ten_to_fifteen)
@@ -291,6 +296,7 @@ function specKey(spec: string): Keystroke[] | null {
 }
 
 function encodeDepth(value: number, profile: Profile): Keystroke[] | null {
+  if (!Number.isInteger(value) || value < 1 || value > 15) return null;
   if (value < 10) return [key(String(value))];
   const digit = String(value - 10);
   switch (profile.ten_to_fifteen) {
@@ -353,8 +359,8 @@ export function encodeActions(
       const stroke = spec === undefined ? null : specKey(spec);
       if (stroke === null) return null;
       keys.push(...stroke);
-    } else if (action.type === "set_tooth" || action.type === "goto_tooth") {
-      // why: no profile has a checked tooth-jump key yet, so refuse the whole phrase.
+    } else if (action.type !== "pause") {
+      // why: no profile has a checked tooth-jump key yet, and an unknown action has no key, so refuse the whole phrase.
       return null;
     }
   }
@@ -392,7 +398,9 @@ export function unverifiedKeysForActions(
   for (const action of actions) {
     if (action.type === "depth") {
       if (action.value >= 10) used.add("ten_to_fifteen");
-      if (profile.after_each_depth !== "none") used.add("after_each_depth");
+      // why: only Eaglesoft's on-site check showed digits 1 to 9 need no key after them; every other profile must check it.
+      if (profile.after_each_depth !== "none" || profile.name !== "eaglesoft")
+        used.add("after_each_depth");
     } else if (action.type === "bleeding") used.add("bleeding");
     else if (action.type === "back") used.add("undo");
     else if (action.type === "skip") used.add("skip");
