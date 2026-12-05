@@ -528,7 +528,7 @@ test("program_match refuses control characters anywhere, even at entry edges", (
     );
 });
 
-test("shipped profiles mark Eaglesoft keys unverified except window_match", () => {
+test("shipped profiles mark Eaglesoft keys unverified except window_match, and Generic keys all unverified", () => {
   const eaglesoft = profile("eaglesoft");
   for (const field of VERIFIABLE_KEYS)
     assert.equal(
@@ -538,11 +538,7 @@ test("shipped profiles mark Eaglesoft keys unverified except window_match", () =
     );
   const generic = profile("generic");
   for (const field of VERIFIABLE_KEYS)
-    assert.equal(
-      generic.verified?.[field],
-      field !== "window_match" && field !== "program_match",
-      `generic ${field}`,
-    );
+    assert.equal(generic.verified?.[field], false, `generic ${field}`);
 });
 
 test("isKeyVerified fails closed: only an explicit true counts", () => {
@@ -628,6 +624,72 @@ test("unverifiedKeysForActions names each unverified key a phrase would use, onc
       ],
       profile("generic"),
     ),
+    [
+      "after_each_depth",
+      "ten_to_fifteen",
+      "bleeding",
+      "undo",
+      "skip",
+      "prev_tooth",
+    ],
+  );
+});
+
+test("depths need a checked after-each-depth key on every profile except Eaglesoft with none", () => {
+  const eaglesoft = profile("eaglesoft");
+  const checkedAll = Object.fromEntries(VERIFIABLE_KEYS.map((k) => [k, true]));
+  // why: a non-Eaglesoft profile whose after-each-depth "none" was never checked on-site must not type depths.
+  for (const name of ["generic", "dentrix", "open_dental"]) {
+    const p = profile(name);
+    assert.ok(
+      unverifiedKeysForActions([d(3)], {
+        ...p,
+        after_each_depth: "none",
+        verified: { ...checkedAll, after_each_depth: false },
+      }).includes("after_each_depth"),
+      name,
+    );
+  }
+  assert.deepEqual(unverifiedKeysForActions([d(3)], eaglesoft), []);
+  assert.deepEqual(
+    unverifiedKeysForActions([d(3)], {
+      ...profile("generic"),
+      verified: checkedAll,
+    }),
     [],
   );
+});
+
+test("whitespace-only or control-character window_match is refused", () => {
+  const base = profile("generic");
+  for (const bad of [
+    " ",
+    "\t",
+    "  \n ",
+    "Perio\u0000Exam",
+    "Perio\u007fExam",
+    "Perio\nExam",
+  ])
+    assert.throws(
+      () => validateProfile({ ...base, window_match: bad }),
+      /window_match/,
+      JSON.stringify(bad),
+    );
+  assert.doesNotThrow(() => validateProfile({ ...base, window_match: "" }));
+  assert.doesNotThrow(() =>
+    validateProfile({ ...base, window_match: "Perio Exam" }),
+  );
+});
+
+test("encodeActions refuses non-integer or out-of-range depths and unknown action types", () => {
+  const generic = profile("generic");
+  for (const value of [0, -2, 16, 3.5, Number.NaN, Infinity])
+    assert.equal(encodeActions([d(value)], generic), null, String(value));
+  assert.equal(
+    encodeActions([d(3), { type: "launch" } as unknown as Action], generic),
+    null,
+  );
+  assert.deepEqual(encodeActions([d(3), { type: "pause" }], generic), [
+    { key: "3", mods: [] },
+  ]);
 });

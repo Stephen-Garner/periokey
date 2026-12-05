@@ -18,6 +18,7 @@ import {
   toBase64,
   withReconnect,
   RECONNECT_FAILED_MESSAGE,
+  TRANSCRIPTION_FAILED_MESSAGE,
   DEEPGRAM_KEY_REFUSED,
   OPENAI_KEY_REFUSED,
   type SttHandlers,
@@ -114,24 +115,23 @@ function completed(id: string, transcript: string) {
   };
 }
 
-test("OpenAI phrases come out in committed order, and a failed item never stalls the queue", () => {
+test("OpenAI phrases come out in committed order, and a failed item stops the queue there with a failed marker", () => {
   const collector = createOpenAiCollector();
   assert.deepEqual(collector.handle(committed("a")), []);
   assert.deepEqual(collector.handle(committed("b")), []);
   assert.deepEqual(collector.handle(committed("c")), []);
-  assert.deepEqual(collector.handle(completed("b", "two")), []);
   assert.deepEqual(
-    collector
-      .handle({
-        type: "conversation.item.input_audio_transcription.failed",
-        item_id: "a",
-      })
-      .map((p) => p.text),
-    ["two"],
+    collector.handle(completed("a", "one")).map((p) => p.text),
+    ["one"],
   );
+  assert.deepEqual(collector.handle(completed("c", "three")), []);
+  const out = collector.handle({
+    type: "conversation.item.input_audio_transcription.failed",
+    item_id: "b",
+  });
   assert.deepEqual(
-    collector.handle(completed("c", " three ")).map((p) => p.text),
-    ["three"],
+    out.map((p) => [p.text, p.failed === true]),
+    [["", true]],
   );
   assert.deepEqual(collector.handle({ type: "session.updated" }), []);
 });
@@ -752,4 +752,162 @@ test("a refused key reports itself as fatal, so withReconnect does not retry it"
       http.close();
     }
   }
+});
+
+test("OpenAI: a failed transcription ends the session with a fixed note, and later phrases never come out", async () => {
+  await withServer(async (url, server, seen) => {
+    const phrases: string[] = [];
+    let fatal: boolean | undefined;
+    const session = openAiProvider("oa", "gpt-4o-transcribe", url).start({
+      ...handlersFor(seen),
+      onPhrase: (text) => phrases.push(text),
+      onError: (message, isFatal) => {
+        seen.errors.push(message);
+        fatal = isFatal;
+      },
+    });
+    await until(() => seen.ready === 1);
+    for (const client of server.clients) {
+      for (const id of ["a", "b", "c"])
+        client.send(JSON.stringify(committed(id)));
+      client.send(JSON.stringify(completed("a", "three two three")));
+      client.send(JSON.stringify(completed("c", "four four four")));
+      client.send(
+        JSON.stringify({
+          type: "conversation.item.input_audio_transcription.failed",
+          item_id: "b",
+        }),
+      );
+    }
+    await until(() => seen.errors.length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepEqual(phrases, ["three two three"]);
+    assert.deepEqual(seen.errors, [TRANSCRIPTION_FAILED_MESSAGE]);
+    assert.equal(fatal, true);
+    session.close();
+  });
+});
+
+type ManualSocket = {
+  readyState: number;
+  sent: unknown[];
+  fire(type: string, data?: string): void;
+};
+
+function manualConnect(): {
+  connect: (url: string, key: string) => never;
+  sockets: ManualSocket[];
+} {
+  const sockets: ManualSocket[] = [];
+  return {
+    sockets,
+    connect: () => {
+      const listeners = new Map<
+        string,
+        ((event: { data?: unknown }) => void)[]
+      >();
+      const socket = {
+        readyState: 1,
+        sent: [] as unknown[],
+        send(data: unknown) {
+          socket.sent.push(data);
+        },
+        close() {},
+        addEventListener(
+          type: string,
+          listener: (event: { data?: unknown }) => void,
+        ) {
+          listeners.set(type, [...(listeners.get(type) ?? []), listener]);
+        },
+        fire(type: string, data?: string) {
+          for (const listener of listeners.get(type) ?? []) listener({ data });
+        },
+      };
+      sockets.push(socket);
+      return socket as never;
+    },
+  };
+}
+
+test("open and message events that arrive after close are ignored by both providers", () => {
+  for (const name of ["deepgram", "openai"] as const) {
+    const fake = manualConnect();
+    const events: string[] = [];
+    const provider =
+      name === "deepgram"
+        ? deepgramProvider("dg", "ws://x", {
+            connect: fake.connect,
+            keepAliveMs: 1,
+          })
+        : openAiProvider("oa", "m", "ws://x", 300, fake.connect);
+    const session = provider.start({
+      onReady: () => events.push("ready"),
+      onPhrase: (text) => events.push(`phrase ${text}`),
+      onError: (message) => events.push(`error ${message}`),
+    });
+    session.close();
+    const socket = fake.sockets[0];
+    assert.ok(socket);
+    const sentAtClose = socket.sent.length;
+    socket.fire("open");
+    socket.fire(
+      "message",
+      JSON.stringify(result("three two three", true, true)),
+    );
+    socket.fire("message", JSON.stringify(committed("a")));
+    socket.fire("message", JSON.stringify(completed("a", "three two three")));
+    socket.fire("message", JSON.stringify({ type: "error" }));
+    assert.deepEqual(events, [], name);
+    assert.equal(socket.sent.length, sentAtClose, name);
+  }
+});
+
+test("browser OpenAI: a reconnect the server refuses looks like a plain drop, so it retries a bounded number of times, sends no audio meanwhile, and ends with the internet-and-key note", async () => {
+  await withRefusingServer(401, async (url, upgrades) => {
+    const appends: number[] = [];
+    let tries = 0;
+    let session: { sendAudio(pcm16: Uint8Array): void; close(): void } | null =
+      null;
+    const counting = (target: string, key: string) => {
+      tries += 1;
+      const socket = browserConnect(target, key);
+      const send = socket.send.bind(socket);
+      socket.send = (data: string | Uint8Array) => {
+        if (
+          typeof data === "string" &&
+          data.includes("input_audio_buffer.append")
+        )
+          appends.push(1);
+        send(data);
+      };
+      return socket;
+    };
+    const errors: string[] = [];
+    let ready = 0;
+    session = withReconnect(openAiProvider("oa", "m", url, 300, counting), {
+      delays: [1, 1, 1],
+      onReconnecting: () => session?.sendAudio(new Uint8Array(4)),
+    }).start({
+      onReady: () => (ready += 1),
+      onPhrase: () => {},
+      onError: (message) => errors.push(message),
+    });
+    try {
+      await until(() => errors.length > 0);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(ready, 1);
+      assert.deepEqual(errors, [RECONNECT_FAILED_MESSAGE]);
+      assert.match(
+        RECONNECT_FAILED_MESSAGE,
+        /internet connection and the API key/,
+      );
+      // why: the browser socket's own HTTP client may resend a refused upgrade, so count PerioKey's tries, not upgrades.
+      assert.equal(tries, 4, "first open plus three refused tries");
+      assert.ok(upgrades() >= 4);
+      assert.deepEqual(appends, []);
+      assert.ok(!errors[0].includes("secret123"));
+    } finally {
+      session.close();
+    }
+  });
 });

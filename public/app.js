@@ -111,7 +111,12 @@ async function captureNodeFor(ctx) {
   const batch = Math.round((FRAMES_PER_SEND * ctx.sampleRate) / SAMPLE_RATE);
   node.port.addEventListener("message", ({ data }) => {
     showLevel(data);
-    if (!state?.listening || socket.readyState !== WebSocket.OPEN) {
+    // why: only the tab that pressed Start sends audio; the server also drops audio from any other tab.
+    if (
+      !state?.listening ||
+      state.captureOwner === false ||
+      socket.readyState !== WebSocket.OPEN
+    ) {
       pending = [];
       pendingLength = 0;
       return;
@@ -380,7 +385,7 @@ function renderState() {
   el("target").textContent =
     state.mode === "practice"
       ? "Practice chart below (nothing is typed)"
-      : `Types into: ${state.targetWindow || "(not set)"}`;
+      : `Types into: ${state.targetSet ? (state.profiles.find((p) => p.name === state.profile)?.label ?? "the dental software") : "(not set)"}`;
   const select = el("profile");
   if (select.options.length !== state.profiles.length) {
     select.replaceChildren(
@@ -413,7 +418,7 @@ socket.addEventListener("message", ({ data }) => {
   if (message.type === "state") {
     state = message;
     renderState();
-    if (state.listening && state.provider !== "none")
+    if (state.listening && state.captureOwner && state.provider !== "none")
       startMic().catch(() => sendJson({ type: "micBlocked" }));
   } else if (message.type === "earcon") {
     earcon(message.kind);
@@ -481,7 +486,6 @@ el("drillToggle").addEventListener("click", () => {
 el("clear").addEventListener("click", () => {
   resetChart(drill !== null);
   renderChart();
-  renderLog();
   log = [];
   renderLog();
   sendJson({ type: "clear" });

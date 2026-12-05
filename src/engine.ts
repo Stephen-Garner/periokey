@@ -8,6 +8,7 @@ import { filterWithNano, needsAiFilter } from "./ai-filter.ts";
 import {
   describeKey,
   encodeActions,
+  isKeyVerified,
   parseProgramMatch,
   unverifiedKeysForActions,
   type Profile,
@@ -155,6 +156,9 @@ export function reconnectNote(attempt: number, maxAttempts: number): string {
   return `Speech connection dropped. Reconnecting (try ${attempt} of ${maxAttempts})…`;
 }
 
+export const CAPTURE_LOST_NOTE =
+  "Paused: the tab that was listening closed. Press Start in the tab you want to listen from.";
+
 export const TYPING_FAILED_NOTE = "Paused: typing failed. Check the chart.";
 
 const SAFE_TYPING_PAUSE =
@@ -204,8 +208,11 @@ export function createEngine(deps: EngineDeps): Engine {
   });
 
   function targetWindow(): string {
+    // why: a blank-looking match would match any window, so spaces alone count as no target (INV-4).
     return (
-      config.targetWindow || profiles.get(state.profile)?.window_match || ""
+      config.targetWindow.trim() ||
+      profiles.get(state.profile)?.window_match.trim() ||
+      ""
     );
   }
 
@@ -246,14 +253,23 @@ export function createEngine(deps: EngineDeps): Engine {
       hotkey: config.hotkey,
       hotkeyMode: config.hotkeyMode,
       globalHotkey,
-      targetWindow: targetWindow(),
+      // why: the window match may be a pasted patient title, so pages learn only whether one is set (INV-3).
+      targetSet: targetWindow() !== "",
       note: (state.repeat && state.repeatNote) || state.note || desktopWarning,
       recent: state.recent,
     });
   }
 
+  // why: a stale "Repeat" must never hide a "Paused" or focus-loss note.
+  function clearRepeat(): void {
+    clearTimeout(repeatTimer);
+    state.repeat = false;
+    state.repeatNote = "";
+  }
+
   function stopListening(note = ""): void {
     if (closed) return;
+    clearRepeat();
     state.listening = false;
     state.connecting = false;
     state.note = note;
@@ -284,6 +300,17 @@ export function createEngine(deps: EngineDeps): Engine {
         deps.noProgramNote ??
           'Set "program_match" in the active profile (for example Eaglesoft.exe, or chrome.exe, msedge.exe) to use Live mode.',
       );
+    // why: a target nobody checked in the real software could match the wrong window or program, so Live waits for both checks (INV-6).
+    const liveProfile = profiles.get(state.profile);
+    if (
+      state.mode === "live" &&
+      (!liveProfile ||
+        !isKeyVerified(liveProfile, "window_match") ||
+        !isKeyVerified(liveProfile, "program_match"))
+    )
+      return stopListening(
+        `Check the window name and program file name for ${liveProfile?.label ?? "this profile"} first, then mark them verified (in Settings, or "verified" in the profile file). Until then, use Practice mode.`,
+      );
     // why: the chosen service has no key, or the setting names no service; the mic stays off rather than sending audio elsewhere.
     if (config.keyMissing || config.providerInvalid)
       return stopListening(missingKeyNote(config));
@@ -292,6 +319,7 @@ export function createEngine(deps: EngineDeps): Engine {
     // why: real patient audio goes to the speech service only once the office confirms a signed BAA with that service (INV-7).
     if (state.mode === "live" && !baaAcknowledgedFor(config))
       return stopListening(deps.noBaaNote ?? missingBaaNote(config));
+    clearRepeat();
     state.listening = true;
     state.note = provider
       ? ""
@@ -369,9 +397,7 @@ export function createEngine(deps: EngineDeps): Engine {
 
   function pauseForFocus(status: FocusStatus): void {
     console.warn(`[live] focus check failed: ${status}`);
-    stopListening(
-      focusProblem(status, targetWindow(), profiles.get(state.profile)?.label),
-    );
+    stopListening(focusProblem(status, profiles.get(state.profile)?.label));
   }
 
   function handlePhrase(text: string, timing?: PhraseTiming): void {
@@ -471,6 +497,8 @@ export function createEngine(deps: EngineDeps): Engine {
         // why: Stop or close may have come while the focus check was running.
         if (closed || id !== sessionId || !state.listening || !injector) return;
         if (focus !== "match") return pauseForFocus(focus);
+        // why: the target was just seen, so a focus loss right after this phrase pauses on the next poll.
+        targetSeen = true;
         try {
           await injector.type(
             keys,
@@ -557,6 +585,8 @@ export function createEngine(deps: EngineDeps): Engine {
     if (message.type === "hotkeyPress") pressHotkey();
     if (message.type === "hotkeyRelease") releaseHotkey();
     if (message.type === "clear") recentPhrases = [];
+    if (message.type === "captureLost" && state.listening)
+      stopListening(CAPTURE_LOST_NOTE);
     if (message.type === "micBlocked" && state.listening)
       stopListening(
         deps.micBlockedNote ??

@@ -30,7 +30,16 @@ export type PhraseTiming = {
   gapMs?: number;
   latencyMs?: number;
 };
-export type TimedPhrase = { text: string; timing?: PhraseTiming };
+// why: failed marks a phrase the service could not transcribe; it stops the session so later phrases never type over a gap (INV-1).
+export type TimedPhrase = {
+  text: string;
+  timing?: PhraseTiming;
+  failed?: boolean;
+};
+
+export const TRANSCRIPTION_FAILED_MESSAGE =
+  "Paused: one phrase could not be heard. Check the chart, then press Start and say it again.";
+const FAILED = "\u0000failed";
 const PREFIX_PADDING_MS = 300;
 
 export type SttHandlers = {
@@ -198,6 +207,7 @@ export function deepgramProvider(
       let closing = false;
       let keepAlive: ReturnType<typeof setInterval> | undefined;
       socket.addEventListener("open", () => {
+        if (closing) return;
         loss.ready();
         // why: Deepgram closes a stream after about 10 seconds with no audio; KeepAlive holds it open through quiet stretches.
         if (options.keepAliveMs && options.keepAliveMs > 0)
@@ -212,6 +222,7 @@ export function deepgramProvider(
         if (!closing) loss.lost(CLOSED_MESSAGE);
       });
       socket.addEventListener("message", (event) => {
+        if (closing) return;
         const message = parseJson(event.data);
         if (!message) return;
         const phrase = collector.handle(message as DeepgramMessage);
@@ -331,7 +342,7 @@ export function createOpenAiCollector(
       } else if (
         message.type === "conversation.item.input_audio_transcription.failed"
       )
-        done.set(id, "");
+        done.set(id, FAILED);
       else return [];
       const phrases: TimedPhrase[] = [];
       while (order[0] !== undefined && done.has(order[0])) {
@@ -344,6 +355,10 @@ export function createOpenAiCollector(
         timing.delete(next);
         starts.delete(next);
         stoppedAt.delete(next);
+        if (text === FAILED) {
+          phrases.push({ text: "", timing: t, failed: true });
+          break;
+        }
         if (text) phrases.push({ text, timing: t });
       }
       return phrases;
@@ -391,11 +406,13 @@ export function openAiProvider(
       const loss = createLossReporter(handlers);
       let closing = false;
       socket.addEventListener("open", () => {
+        if (closing) return;
         socket.send(JSON.stringify(openAiSessionUpdate(model, silenceMs)));
         loss.ready();
         handlers.onReady();
       });
       socket.addEventListener("message", (event) => {
+        if (closing) return;
         const message = parseJson(event.data);
         if (!message) return;
         // why: an error message means a bad key, model, or request; retrying would only repeat it.
@@ -405,8 +422,11 @@ export function openAiProvider(
           );
           return;
         }
-        for (const phrase of collector.handle(message))
+        for (const phrase of collector.handle(message)) {
+          // why: a phrase lost in the middle means later ones would land on the wrong sites, so the session ends here.
+          if (phrase.failed) return loss.fail(TRANSCRIPTION_FAILED_MESSAGE);
           handlers.onPhrase(phrase.text, phrase.timing);
+        }
       });
       socket.addEventListener("error", (event) => {
         if (closing) return;
@@ -438,7 +458,7 @@ export function openAiProvider(
 export const DEFAULT_RECONNECT_DELAYS = [500, 1500, 3000];
 
 export const RECONNECT_FAILED_MESSAGE =
-  "Speech connection dropped and did not come back. Check the internet, then press Start.";
+  "Speech connection dropped and did not come back. Check the internet connection and the API key, then press Start.";
 
 type Timer = unknown;
 

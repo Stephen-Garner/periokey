@@ -23,16 +23,16 @@ test("pure chatter with no numbers or chart words skips the AI too", () => {
   assert.equal(routes("open a little wider please"), false);
 });
 
-test("a lone sound-alike, chatter with numbers, corrections, and rejects go to the AI", () => {
+test("a lone sound-alike, spoken corrections, and tooth edits go to the AI", () => {
   for (const text of [
     "to",
     "for",
-    "my son is two and my daughter is four and six",
     "actually scratch the last three, make it 3 3 2",
     "wait that was wrong",
     "go back",
-    "twenty",
     "3 2 3 instead",
+    "three two three, actually make that four",
+    "buccal three two three",
     "tooth 16 should be 3 3 2",
     "let's pick up from tooth 5",
     "oh undo that and put four",
@@ -41,6 +41,58 @@ test("a lone sound-alike, chatter with numbers, corrections, and rejects go to t
     "redo previous tooth as 3 3 2",
   ])
     assert.equal(routes(text), true, text);
+});
+
+test("ordinary conversation, clean fixed-rule runs, and plain rejected numbers never call the AI", () => {
+  for (const text of [
+    "see you in six months",
+    "see you in three months",
+    "the last appointment was on Monday",
+    "my son is two and my daughter is four and six",
+    "open wider three two three",
+    "twenty",
+    "302",
+    "sixteen",
+    "what's wrong",
+    "wait, what time is it",
+    "sorry about that",
+    "put your head back",
+  ])
+    assert.equal(routes(text), false, text);
+});
+
+test("a filter input longer than the cap is dropped without calling OpenAI", async () => {
+  let calls = 0;
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => {
+    calls += 1;
+    throw new Error("must not be called");
+  };
+  try {
+    assert.deepEqual(
+      await filterWithNano(
+        "k",
+        "m",
+        "3 ".repeat(1001),
+        [],
+        "http://127.0.0.1:9/x",
+      ),
+      { status: "ignore", reason: "too long" },
+    );
+    assert.deepEqual(
+      await filterWithNano(
+        "k",
+        "m",
+        "actually make that 4",
+        ["x".repeat(700), "y".repeat(700), "z".repeat(700)],
+        "http://127.0.0.1:9/x",
+      ),
+      { status: "ignore", reason: "too long" },
+    );
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 type Reply = {
@@ -211,6 +263,9 @@ test("any bad reply is ignored whole, so nothing half-typed reaches the chart", 
   );
 });
 
+const many = (n: number, action: object): object[] =>
+  Array.from({ length: n }, () => action);
+
 const reply = (actions: unknown[]): string =>
   JSON.stringify({ intent: "actions", actions });
 
@@ -251,6 +306,13 @@ test("a bad tooth, surface, or depth list throws out the whole reply", () => {
       surface: "buccal",
       depths: [1, 2, 3, 1, 2, 3, 1],
     },
+    { type: "set_tooth", tooth: 4, surface: "buccal", depths: [1, 2, 3, 1] },
+    {
+      type: "set_tooth",
+      tooth: 4,
+      surface: "lingual",
+      depths: [1, 2, 3, 1, 2, 3],
+    },
     { type: "set_tooth", tooth: 4, surface: "buccal" },
     { type: "goto_tooth", tooth: 40, surface: "buccal" },
     { type: "goto_tooth", tooth: 4, surface: "top" },
@@ -285,5 +347,39 @@ test("a whole-tooth redo comes back as prev_tooth, then the new depths", () => {
         { type: "depth", value: 2 },
       ],
     },
+  );
+});
+
+test("a reply over any per-type or total action limit, or with bleeding twice in a row, is ignored whole", () => {
+  const bad = [
+    many(13, { type: "skip" }),
+    many(7, { type: "prev_tooth" }),
+    [{ type: "depth", value: 3 }, ...many(49, { type: "bleeding" })],
+    [
+      ...many(12, { type: "back" }),
+      ...many(48, { type: "depth", value: 3 }),
+      ...many(5, { type: "skip" }),
+    ],
+    [{ type: "depth", value: 3 }, { type: "bleeding" }, { type: "bleeding" }],
+  ];
+  for (const actions of bad)
+    assert.deepEqual(readNanoReply(reply(actions)), {
+      status: "ignore",
+      reason: "invalid actions",
+    });
+  const ok = [
+    ...many(12, { type: "skip" }),
+    ...many(6, { type: "prev_tooth" }),
+  ];
+  assert.equal(readNanoReply(reply(ok)).status, "accept");
+  assert.equal(
+    readNanoReply(
+      reply([
+        ...many(12, { type: "back" }),
+        ...many(48, { type: "depth", value: 3 }),
+        ...many(4, { type: "skip" }),
+      ]),
+    ).status,
+    "accept",
   );
 });

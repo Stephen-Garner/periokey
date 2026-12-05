@@ -13,11 +13,11 @@
   "verified": {
     "window_match": false,
     "program_match": false,
-    "ten_to_fifteen": true,
-    "after_each_depth": true,
-    "bleeding": true,
-    "undo": true,
-    "skip": true,
-    "prev_tooth": true
+    "ten_to_fifteen": false,
+    "after_each_depth": false,
+    "bleeding": false,
+    "undo": false,
+    "skip": false,
+    "prev_tooth": false
   }
 }
