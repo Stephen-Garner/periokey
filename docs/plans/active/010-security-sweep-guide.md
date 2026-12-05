@@ -1,6 +1,6 @@
 ---
 id: 10
-status: in_review
+status: in_progress
 depends_on: [2, 3, 4, 5, 6, 7, 8, 9]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -18,36 +18,27 @@ proof: Dual blind sweep (Codex Astra + Gemini 4 Neon High) across all 5 Hard Rul
 
 ## Goal
 
-Audit the entire PerioKey codebase against all 5 Hard Rules and all product invariants using parallel blind Codex Astra and Gemini 4 Neon High sweeps, remediate every confirmed security, spec, or invariant-test gap, and ship an accurate, turnkey Office Deployment Guide (`README.md` and `docs/office-setup.md`).
+Audit PerioKey against all 5 Hard Rules and all invariants using parallel blind Codex Astra and Gemini 4 Neon High sweeps, fix every confirmed gap, and ship a turnkey Office Deployment Guide (`README.md` and `docs/office-setup.md`).
 
 ## Done when
 
-- [x] Parallel blind security and spec-compliance sweeps by both Codex Astra and Gemini 4 Neon High cover all 5 Hard Rules (`docs/spec.md` section 5) and `INV-1` through `INV-7` across both the core Node/web runtime (`src/`, `profiles/`, `public/`) and the Tauri desktop/Windows+macOS injection/secrets/CI stack (`src-tauri/src/`, `src/desktop/`, `desktop/`, `src/injector.ts`, `src/win-helper.ps1`, `.github/workflows/`), with findings logged in `docs/plans/logs/010-security-sweep-guide.md`.
-- [ ] Task 1 (`build/010-core-sweep-fixes`): all confirmed Area A core runtime, parser, AI filter, keymap, engine, speech, local server, and invariant-test findings are fixed by a fresh Claude Opus 5.5 (`fastMode: true`) builder, backed by regression tests (CORE-9), and approved by parallel blind review (Codex Astra official receipt `010-1` + Gemini 4 Neon High).
-- [ ] Task 2 (`build/010-desktop-injection-fixes`): all confirmed Area B Tauri Rust backend, Windows/macOS injection and focus safety, `win-helper.ps1`/`injector.ts`, and Desktop UI security/verification/BAA findings are fixed by a fresh Claude Opus 5.5 (`fastMode: true`) builder, backed by Rust and Node regression tests (CORE-9), and approved by parallel blind review (Codex Astra official receipt `010-2` + Gemini 4 Neon High).
-- [ ] `docs/invariants.md` accurately maps every product invariant (`INV-1` through `INV-7`, plus any new invariant added from the sweep) to existing enforcing test files with state `protected`, and `pnpm test`, `cargo fmt --check`, `cargo test --locked`, `pnpm run check:version`, `pnpm run build:desktop`, `pnpm audit`, and `node scripts/merge-pr.mjs --check` all pass cleanly.
-- [ ] `README.md` is updated to match shipped behavior (Tauri v2 desktop app on Windows and macOS, optional chart-locked AI correction filter, 1 to 48 depths, bounded reconnects, 11 shipped profiles with unverified flags intact per `CL-1`, macOS desktop Live mode vs disabled standalone Node Live mode) and `docs/office-setup.md` provides a turnkey, plain-English Office Deployment Guide reviewed by Codex Astra (`Task: 010-3`).
+- [x] Parallel blind sweeps (Codex Astra + Gemini 4 Neon High) cover all 5 Hard Rules and `INV-1` through `INV-7` across core (`src/`, `profiles/`, `public/`) and desktop/injection/CI (`src-tauri/src/`, `src/desktop/`, `desktop/`, `src/injector.ts`, `src/win-helper.ps1`, `.github/workflows/`), logged in `docs/plans/logs/010-security-sweep-guide.md`.
+- [ ] Task 1 (`build/010-core-sweep-fixes`): all Area A findings fixed by a fresh Claude Opus 5.5 (`fastMode: true`) builder with regression tests (CORE-9) and parallel blind approval (Codex Astra `010-1` + Gemini 4 Neon High).
+- [ ] Task 2 (`build/010-desktop-injection-fixes`): all Area B findings fixed by a fresh Claude Opus 5.5 (`fastMode: true`) builder with Rust/Node tests (CORE-9) and parallel blind approval (Codex Astra `010-2` + Gemini 4 Neon High).
+- [ ] `docs/invariants.md` maps every invariant to existing test files (`protected`), and `pnpm test`, `cargo fmt --check`, `cargo test --locked`, `pnpm run check:version`, `pnpm run build:desktop`, `pnpm audit`, and `merge-pr.mjs --check` pass.
+- [ ] `README.md` matches shipped code (unverified flags intact per `CL-1`) and `docs/office-setup.md` provides a turnkey Office Deployment Guide reviewed by Codex Astra (`010-3`).
 
 ## Not in this slice
 
-- On-site verification of Eaglesoft keys in a live dental office practice patient (Slice 011, blocked on Stephen).
-- First live patient chart after signing a HIPAA BAA (Slice 012, blocked on Stephen).
-- Paid Windows Authenticode or Apple Developer ID signing certificates (open ask for Stephen).
+- On-site Eaglesoft check (Slice 011, blocked on Stephen).
+- First live patient chart after HIPAA BAA (Slice 012, blocked on Stephen).
+- Paid Windows/macOS signing certificates (open ask for Stephen).
 
 ## Tasks
 
-1. **Core runtime, parser, AI filter, keymap, engine, speech, and local server sweep remediation (`build/010-core-sweep-fixes`)**:
-   - Fix all Area A findings listed in `docs/plans/logs/010-security-sweep-guide/head-t1-sweep-findings.md` (`src/parser.ts`, `src/keymap.ts`, `profiles/generic.json`, `src/ai-filter.ts`, `src/chart.ts`, `src/focus.ts`, `src/engine.ts`, `src/stt.ts`, `src/server.ts`, `public/app.js`, and tests including new `src/server.test.ts` and `docs/weakenings/build-010-core-sweep-fixes.md` for revised test expectations).
-   - Run `pnpm test`, `pnpm run build:desktop`, `pnpm run check:version`, and `node scripts/merge-pr.mjs --check --fast`; stamp `Verified: tests, checks`.
-
-2. **Desktop Rust backend, Windows/macOS injection, `win-helper.ps1`, and Desktop UI sweep remediation (`build/010-desktop-injection-fixes`)**:
-   - Fix all Area B findings listed in `docs/plans/logs/010-security-sweep-guide/head-t2-sweep-findings.md` (`src/injector.ts`, `src/win-helper.ps1`, `src-tauri/src/keys.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/secrets.rs`, `src/desktop/host.ts`, `src/desktop/custom-profiles.ts`, `src/desktop/save-form.ts`, `src/desktop/onboarding.ts`, `src/desktop/pill.ts`, `src/desktop/settings.ts`, and tests including `docs/weakenings/build-010-desktop-injection-fixes.md` if any old test expectation changes).
-   - Run `cargo fmt --check`, `cargo test --locked`, `pnpm test`, `pnpm run build:desktop`, `pnpm run check:version`, and `node scripts/merge-pr.mjs --check --fast`; stamp `Verified: tests, checks`.
-
-3. **Complete `docs/invariants.md`, updated `README.md`, turnkey `docs/office-setup.md`, and release workflow SHA pinning (`lead/010-office-guide`, lead-only paths)**:
-   - Update `docs/invariants.md` and `REVIEW.md` with sweep lessons so every invariant stays `protected` with accurate enforcing test files.
-   - Update `README.md`, author turnkey `docs/office-setup.md`, and pin third-party actions in `.github/workflows/release.yml` to reviewed commit SHAs.
-   - Run `node scripts/merge-pr.mjs --check --fast` and get blind Codex Astra review (`Task: 010-3`; Gemini 4 Neon skipped on lead-authored docs per CORE-5) before merging.
+1. **Core runtime sweep remediation (`build/010-core-sweep-fixes`)**: Fix Area A findings in `docs/plans/logs/010-security-sweep-guide/head-t1-sweep-findings.md` with tests, `docs/weakenings/build-010-core-sweep-fixes.md`, `pnpm test`, `build:desktop`, `check:version`, `merge-pr.mjs --check --fast`, and `Verified: tests, checks`.
+2. **Desktop, Rust, and injection sweep remediation (`build/010-desktop-injection-fixes`)**: Fix Area B findings in `docs/plans/logs/010-security-sweep-guide/head-t2-sweep-findings.md` with Rust/Node tests, `cargo fmt --check`, `cargo test --locked`, `pnpm test`, `build:desktop`, `check:version`, `merge-pr.mjs --check --fast`, and `Verified: tests, checks`.
+3. **Invariants, `README.md`, `docs/office-setup.md`, and release SHA pinning (`lead/010-office-guide`)**: Update `docs/invariants.md`, `REVIEW.md`, `README.md`, author `docs/office-setup.md`, pin actions in `.github/workflows/release.yml`, and get Codex Astra review (`010-3`).
 
 ## Decision log
 
@@ -62,3 +53,4 @@ Audit the entire PerioKey codebase against all 5 Hard Rules and all product inva
 Task 1 (`010-1`, PR #130):
 Round 1 (2026-12-04): reviewed 59adccf, changes needed, 7 important (Astra receipt 010-1-4bc24d8b.json) and 2 important, 1 nit (Neon High).
 Round 2 (2026-12-04): reviewed 288df9f, changes needed, 3 important (Astra receipt 010-1-99d93eb4.json, all 10 weakenings allowed) and 0 important, 2 nit (Neon High approve).
+Round 3 (2026-12-04): reviewed 248b02e, changes needed, 3 important (Astra receipt 010-1-9a5739aa.json, all 10 weakenings allowed) and 0 important, 0 nit (Neon High approve).
