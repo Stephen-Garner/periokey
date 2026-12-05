@@ -6,6 +6,7 @@ import {
   createMicSync,
   createPageCapture,
   createStartGate,
+  shouldOpenMic,
   type PageCaptureState,
   startThenSend,
   type MicHandle,
@@ -1054,3 +1055,69 @@ for (const outcome of ["opens", "fails"]) {
     assert.equal(page.openTracks(), 0);
   });
 }
+
+// why: wired like public/app.js openChosenMic, with the shared shouldOpenMic guard, so the Stop-then-Start race during unplug recovery is caught.
+async function guardedListeningPage() {
+  let state: PageCaptureState | null = null;
+  let micStarted = false;
+  const { mics, requests, notes } = fakePageMics();
+  const capture = createPageCapture({
+    state: () => state,
+    resume: async () => {},
+    open: async (restart) => {
+      if (!shouldOpenMic(micStarted, Boolean(mics.current()), restart)) return;
+      micStarted = true;
+      try {
+        await mics.open("usb");
+      } catch (error) {
+        if (!mics.current()) micStarted = false;
+        throw error;
+      }
+    },
+    micStarted: () => micStarted,
+    close: () => {
+      micStarted = false;
+      mics.close();
+    },
+    recover: (live) => mics.recover("usb", live),
+    switchBack: (ids) => mics.deviceChange(ids, "usb"),
+    onBlocked: () => notes.push("micBlocked"),
+    onError: () => notes.push("error"),
+  });
+  const setState = (next: PageCaptureState): void => {
+    const was = state?.listening;
+    state = next;
+    capture.onState(was);
+  };
+  setState(OWNER);
+  await settle();
+  requests[0]?.give();
+  await settle();
+  assert.equal(mics.current()?.deviceId, "usb");
+  return { capture, requests, notes, setState, mics };
+}
+
+test("page: Stop then Start while unplug recovery reopens the USB mic opens a fresh mic, so listening never runs with no mic (Slice 011 R3 nit)", async () => {
+  const page = await guardedListeningPage();
+  const recovered = page.capture.recover();
+  assert.equal(page.requests.length, 2);
+  assert.equal(page.mics.current(), null);
+  page.setState(STOPPED);
+  page.setState(OWNER);
+  await settle();
+  assert.equal(page.requests.length, 3);
+  page.requests[1]?.fail();
+  await recovered;
+  page.requests[2]?.give();
+  await settle();
+  assert.equal(page.mics.current()?.deviceId, "usb");
+  assert.equal(page.requests[2]?.closed(), false);
+  assert.deepEqual(page.notes, []);
+});
+
+test("shouldOpenMic: open when not started, when started but holding no mic, or on a restart; skip only a started page that holds a mic", () => {
+  assert.equal(shouldOpenMic(false, false, false), true);
+  assert.equal(shouldOpenMic(true, false, false), true);
+  assert.equal(shouldOpenMic(true, true, true), true);
+  assert.equal(shouldOpenMic(true, true, false), false);
+});

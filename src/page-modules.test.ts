@@ -45,3 +45,28 @@ test("only the shared modules are served, never other source files", () => {
   assert.equal(pageModule("/config.js"), null);
   assert.equal(pageModule("/constructor"), null);
 });
+
+test("the page gets the shared shouldOpenMic guard that public/app.js openChosenMic uses", async () => {
+  const micSync = await load("/mic-sync.js");
+  const shouldOpenMic = micSync.shouldOpenMic as (
+    started: boolean,
+    hasMic: boolean,
+    restart: boolean,
+  ) => boolean;
+  assert.equal(typeof shouldOpenMic, "function");
+  assert.equal(shouldOpenMic(true, false, false), true);
+  assert.equal(shouldOpenMic(true, true, false), false);
+});
+
+test("public/app.js openChosenMic asks shouldOpenMic, so a started page with no mic still opens one", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const app = await readFile(
+    new URL("../public/app.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    app,
+    /if \(!shouldOpenMic\(micStarted, Boolean\(mics\.current\(\)\), restart\)\)\s*return;/,
+  );
+  assert.doesNotMatch(app, /if \(micStarted && !restart\) return;/);
+});

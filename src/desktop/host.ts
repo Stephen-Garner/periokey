@@ -50,6 +50,8 @@ export type Settings = {
   mic: string;
   profileEdits: ProfileEdits;
   customProfiles?: Record<string, Profile>;
+  // why: set only by load_settings when an older plain-text key could not leave settings.json; never saved back.
+  plaintextKeyRemaining?: true;
 };
 
 export const BASE_PROFILES: unknown[] = [
@@ -113,6 +115,19 @@ export function sanitizeProfile(raw: unknown): Record<string, unknown> {
   if (isPlainObject(out.verified))
     out.verified = pick(out.verified, VERIFIABLE_KEYS);
   return out;
+}
+
+// why: an edit comes from a file a person can hand-edit; only known profile fields under a real profile name are kept, so a pasted API key or a "__proto__" entry never loads or saves (INV-5).
+export function sanitizeEdits(value: unknown): ProfileEdits {
+  if (!isPlainObject(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(
+        (entry): entry is [string, Record<string, unknown>] =>
+          isProfileName(entry[0]) && isPlainObject(entry[1]),
+      )
+      .map(([name, edit]) => [name, sanitizeProfile(edit) as Partial<Profile>]),
+  );
 }
 
 // why: the map key names the profile; a shipped name, a bad name, or an entry that fails the rules is dropped so one broken entry cannot block startup or Save.
@@ -181,14 +196,17 @@ export function settingsFrom(raw: string): Settings {
   const p = (typeof parsed === "object" && parsed ? parsed : {}) as Partial<
     Record<keyof Settings, unknown>
   >;
-  return withCustom(
+  const settings = withCustom(
     {
       env: withoutKeyNames(textOnly(p.env)),
       mic: typeof p.mic === "string" ? p.mic : "",
-      profileEdits: record(p.profileEdits),
+      profileEdits: sanitizeEdits(p.profileEdits),
     },
     customProfilesFrom(p.customProfiles),
   );
+  return (parsed as Record<string, unknown>)?.plaintextKeyRemaining === true
+    ? { ...settings, plaintextKeyRemaining: true }
+    : settings;
 }
 
 // why: JSON.stringify turns undefined into null inside arrays, so a dropped null value looked unchanged and kept its check.
@@ -238,11 +256,16 @@ function mergeVerified(
     ...(isPlainObject(base.verified) ? base.verified : {}),
     ...editVerified,
   };
+  // why: a key check holds only for the program and window it was tested in; a new target clears every inherited check (INV-6).
+  const targetMoved =
+    !sameValue(base.window_match, merged.window_match) ||
+    !sameValue(base.program_match, merged.program_match);
   for (const field of VERIFIABLE_KEYS) {
     // why: a non-boolean value is kept so validateProfile rejects it, not silently replaced.
     if (Object.hasOwn(editVerified, field) && editVerified[field] !== undefined)
       continue;
-    if (!sameChecked(base, merged, field)) verified[field] = false;
+    if (targetMoved || !sameChecked(base, merged, field))
+      verified[field] = false;
   }
   return verified;
 }
@@ -374,7 +397,7 @@ export const saveSettings = (
         {
           env: withoutKeyNames(settings.env),
           mic: settings.mic,
-          profileEdits: settings.profileEdits,
+          profileEdits: sanitizeEdits(settings.profileEdits),
         },
         Object.fromEntries(
           customEntries(settings.customProfiles).map(([name, raw]) => [
@@ -389,13 +412,24 @@ export const saveSettings = (
 export const SETTINGS_UNREAD_NOTE =
   "Paused: could not read saved settings, so the mic stays off until settings load.";
 
+export const PLAINTEXT_KEY_NOTE =
+  "Paused: an older API key is still saved in plain text in settings.json, so the mic and Live mode stay off until it is moved. Open Settings for help.";
+
+export const PLAINTEXT_KEY_WARNING =
+  "An older copy of an API key is still saved in plain text in settings.json, so Live mode stays paused. Check that PerioKey can write to its settings folder and the computer's password store, then press Save or restart PerioKey. Once the key has moved, Live mode can start again.";
+
 // why: a failed read is not a first launch; blank settings could pick the other speech service.
+// why: a key still in plain text on disk blocks the mic until a later read no longer reports it (INV-5).
 export async function readSettings(
   current: Settings,
   invoke: Invoke = hostInvoke,
 ): Promise<{ settings: Settings; block: string }> {
   try {
-    return { settings: await loadSettings(invoke), block: "" };
+    const settings = await loadSettings(invoke);
+    return {
+      settings,
+      block: settings.plaintextKeyRemaining ? PLAINTEXT_KEY_NOTE : "",
+    };
   } catch {
     return { settings: current, block: SETTINGS_UNREAD_NOTE };
   }

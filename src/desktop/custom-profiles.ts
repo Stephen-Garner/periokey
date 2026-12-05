@@ -21,6 +21,27 @@ export { sanitizeProfile } from "./host.ts";
 export const IMPORT_MAX_BYTES = 65536;
 export const LABEL_MAX = 80;
 
+export const PATIENT_TITLE_ERROR =
+  'That window title looks like it names a patient. Use only the part every exam window shares, such as "Perio Exam", never a patient\'s name or chart number.';
+
+const PATIENT_TITLE_PATTERNS: readonly RegExp[] = [
+  // why: "New Perio Exam for - Jane Doe", "Chart for: John Smith".
+  /\bfor\s*[-:\u2013\u2014]\s*\p{L}/iu,
+  // why: chart numbers like "(12345)", "(P-4821)", "(#456)".
+  /\(\s*(?:#\s*\d+|[a-z]{1,3}\s*-\s*\d{2,}|\d{3,})\s*\)/iu,
+  // why: "Smith, Jane" after a dash, the way dental software shows the open patient.
+  /[-:\u2013\u2014]\s*\p{Lu}[\p{L}'\u2019-]+,\s*\p{Lu}[\p{L}'\u2019-]+/u,
+];
+
+// why: window_match is saved, exported, and emailed between offices, so a title copied from an open chart must never hold a patient's name or chart number (INV-3).
+export function looksLikePatientWindowTitle(title: string): boolean {
+  return PATIENT_TITLE_PATTERNS.some((pattern) => pattern.test(title));
+}
+
+const hasPatientTitle = (profile: Record<string, unknown>): boolean =>
+  typeof profile.window_match === "string" &&
+  looksLikePatientWindowTitle(profile.window_match);
+
 // why: a new, copied, imported, or exported profile has never been checked in this office's dental software (INV-6).
 export function unverifiedMap(): Required<VerifiedMap> {
   return Object.fromEntries(
@@ -140,7 +161,9 @@ export function deleteCustomProfile(
 }
 
 // why: an exported file may be emailed to another office, so it holds only profile fields and no checks (INV-5, INV-6).
+// why: throws PATIENT_TITLE_ERROR instead of writing a file that names a patient (INV-3).
 export function exportProfileJson(profile: Profile): string {
+  if (hasPatientTitle(profile)) throw new Error(PATIENT_TITLE_ERROR);
   const clean = validateProfile({
     ...sanitizeProfile(profile),
     verified: unverifiedMap(),
@@ -204,6 +227,8 @@ export function importProfileJson(
   )
     bad.unshift("label");
   if (bad.length > 0) return `${IMPORT_FAILED} Check: ${bad.join(", ")}.`;
+  if (hasPatientTitle(candidate))
+    return `${IMPORT_FAILED} ${PATIENT_TITLE_ERROR}`;
   try {
     return addCustom(settings, candidate);
   } catch {
