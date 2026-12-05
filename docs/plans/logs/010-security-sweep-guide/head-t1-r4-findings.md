@@ -1,0 +1,20 @@
+# Slice 010 Task 1 Round 4 Remaining Findings (carried forward into Slice 011 from `origin/build/010-core-sweep-fixes` at `7265e95`)
+
+Start `build/011-core-sweep-fixes` directly from `origin/build/010-core-sweep-fixes` (which already contains all 10 Area A sweep fixes, `src/server.test.ts`, and all 11 weakenings allowed by both Codex Astra and Gemini 4 Neon High; Gemini 4 Neon High approved `7265e95` 0/0), merge `origin/main` (resolving only `docs/plans/` if needed so only Slice 011's own plan/log is edited), fix these 3 final surgical findings, add regression tests that fail without each fix (CORE-9), and copy the weakening reasons into `docs/weakenings/build-011-core-sweep-fixes.md` (`node scripts/test-changes.mjs`).
+
+## Remaining Findings
+
+1. **R4.1 Important (`src/parser.ts:210`), Invalid tooth numbers spoken as words**:
+   - `"tooth 33"` and `"tooth thirty-three"` are rejected, but `"tooth three point five buccal three two three"` and `"tooth minus two buccal three two three"` still typed `3 2 3` with AI off and called the AI filter (typing its reply) with AI on.
+   - Fix: When parsing the number immediately after `"tooth"` / `"teeth"`, also recognize spoken signs (`"minus"`, `"negative"`) and spoken decimals (`"<num> point <num>"`, e.g. `"three point five"`, `"zero point five"`, `"minus two"`, `"negative three"`), emitting `{ kind: "out_of_range", raw: ... }` so BOTH fixed rules (AI off) AND `needsAiFilter` / `hasRejectedDepth` (AI on) reject the entire phrase with zero AI calls and zero keys!
+   - Test: Add Live engine tests (with AI both ON and OFF) and parser unit tests proving `"tooth three point five buccal three two three"` and `"tooth minus two buccal three two three"` produce 0 AI calls and 0 keys.
+
+2. **R4.2 Important (`src/ai-filter.ts:123`), Ordinary speech about teeth with homophone numbers**:
+   - `"My front teeth do not touch my back teeth"` makes 0 AI calls, but `"My teeth are not too sensitive"` still made 1 AI call because the tooth-word routing rule (`hasTooth && hasNumber`) counted weak homophone `"too"` (`strong: false`) as the number `2`!
+   - Fix: In `needsAiFilter` (`src/ai-filter.ts`), require a **strong** number (`token.kind === "number" && token.strong`), or a parsed `tooth_num` token, on the tooth-word rule too (never weak homophones like `"to"`, `"too"`, `"for"`, `"won"`, `"ate"`).
+   - Test: Add tests in `src/ai-filter.test.ts` and `src/engine.test.ts` proving `"My teeth are not too sensitive"` makes 0 AI calls and types 0 keys, while real tooth edits (`"tooth 16 buccal three two three"`, `"tooth three buccal four three four"`) still route to AI.
+
+3. **R4.3 Important (`src/desktop/mic-sync.ts:349`, `public/app.js`), Pending automatic mic open / device switch stays active after Stop**:
+   - Losing capture ownership to another tab closes the mic cleanly, but pressing **Stop** (`listening: false`) while an automatic state-driven open OR a mic device switch (`switchMic`) is still awaiting (`resume()` or `open()`) leaves an active microphone track open (and a pending device switch can open a second mic and keep it active even though audio is not forwarded).
+   - Fix: In `createPageCapture` (`src/desktop/mic-sync.ts`), when `onState` transitions to `!listening` (Stop), cancel any pending automatic open AND any pending `switchMic` operation, AND close any track acquired late by a cancelled automatic open or cancelled `switchMic` (while keeping the existing idle open-mic behavior only for an already-settled mic if desired, OR cleanly cancelling and closing any in-flight open/switch when Stop arrives!). Check `live()` after every `await` in BOTH `autoStart` and `switchMic`, and close any late-resolved stream whenever `!state.listening` or `state.captureOwner === false`.
+   - Test: Add page-capture handler tests in `src/desktop/mic-sync.test.ts` covering BOTH Stop timings (Stop arriving while an automatic open is pending, and Stop arriving while a device switch is pending), asserting zero new/leftover tracks remain active!
