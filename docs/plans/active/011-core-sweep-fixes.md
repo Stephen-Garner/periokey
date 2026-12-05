@@ -41,5 +41,8 @@ Land all 10 Area A core runtime security and spec-compliance sweep fixes carried
 ## Decision log
 
 - Split from parked Slice 010 Task 1 (`origin/build/010-core-sweep-fixes` at `7265e95`) per REV-6 so the 10 already-converged Area A sweep fixes and the final 3 surgical fixes (`R4.1`-`R4.3`) land cleanly on a fresh review budget (`011-1`).
+- 2026-12-04 (builder): The carried-forward Slice 010 history is squashed into one commit (`e4e2827`) on `origin/main`, because its 14 commits say `Slice: 010` and fail the incoming-commits check on a Slice 011 branch. The final files match the merge of `origin/build/010-core-sweep-fixes` exactly.
+- 2026-12-04 (builder): R4.1 reads `minus`/`negative` + number and `<number> point <number>` after `tooth`/`teeth` as one `out_of_range` token; `minus` or `point` with no number after stays an ordinary word.
+- 2026-12-04 (builder): R4.3 reuses the `starts` gate for mic switches, so any listening change cancels a pending switch. A mic switch while stopped opens no mic and closes the kept one, so the next Start opens the newly chosen mic instead of the old one. `public/app.js` needed no change.
 
 ## Review
