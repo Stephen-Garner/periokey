@@ -27,4 +27,4 @@ If the monitor triggers 3 auto-recoveries in a single night (meaning an underlyi
 
 ## Stopped
 
-Active as of 2026-12-04.
+Stopped cleanly on 2026-12-05 under stop condition #2 once Slice 013 merged and closed (all automated slices 002 through 009 and 011 through 013 are `done`; only Stephen-blocked Slices 014 and 015 remain). Scheduled monitor task is disabled (`enabled: false`).
