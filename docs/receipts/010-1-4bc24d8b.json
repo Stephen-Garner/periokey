@@ -1,0 +1,75 @@
+{
+  "task": "010-1",
+  "verdict": "changes needed",
+  "model": "gpt-6.2-astra",
+  "tool": "codex",
+  "at": "2026-12-05T01:32:40.397Z",
+  "session": "/Users/stephengarner/.codex/archived_sessions/rollout-2026-12-04T18-28-51-01a243d1-78a6-7b32-bd64-6936315f14ca.jsonl",
+  "fingerprints": [
+    {
+      "fingerprint": "c681e37a13aa2d692e7747a3462e68f7855f105d",
+      "commit": "fc34e434b134e8a2eb9f22c682199781087309bf"
+    }
+  ],
+  "protectedTests": [
+    {
+      "file": "src/ai-filter.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/chart.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/desktop/host.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/engine.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/injector.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/keymap.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/parser.test.ts",
+      "ruling": "allowed"
+    },
+    {
+      "file": "src/server.test.ts",
+      "ruling": "refused"
+    },
+    {
+      "file": "src/stt.test.ts",
+      "ruling": "allowed"
+    }
+  ],
+  "weakenings": [
+    "15a2a78f4e80",
+    "7683be57b34f",
+    "78a7f7d69ca8",
+    "a936e809cb83",
+    "be3ca46f2b64",
+    "d2fb9624f7a9",
+    "f7a65384b0bf"
+  ],
+  "counts": {
+    "important": 7,
+    "nit": 0,
+    "preExisting": 0
+  },
+  "level": "deep",
+  "security": "open",
+  "checklist": [
+    {
+      "id": "CL-1",
+      "answer": "ok"
+    }
+  ],
+  "slice": 10
+}
