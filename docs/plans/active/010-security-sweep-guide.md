@@ -10,7 +10,7 @@ log: docs/plans/logs/010-security-sweep-guide.md
 invariants: [INV-1, INV-2, INV-3, INV-4, INV-5, INV-6, INV-7]
 risk: high
 undo: revert the Slice 010 code and documentation merge commits
-owns: [README.md, docs/office-setup.md, docs/invariants.md, src/desktop/, src-tauri/src/, src/engine.ts, src/injector.ts, src/stt.ts, src/server.ts, src/config.ts]
+owns: [README.md, docs/office-setup.md, docs/invariants.md, src/desktop/, src-tauri/src/, src/parser.ts, src/engine.ts, src/injector.ts, src/win-helper.ps1, src/server.ts]
 proof: Dual blind sweep (Codex Astra + Gemini 4 Neon High) across all 5 Hard Rules and INV-1 through INV-7 with all confirmed findings fixed and dual-reviewed, cargo test --locked and cargo fmt --check in src-tauri/, pnpm test, pnpm run check:version, pnpm run build:desktop, pnpm audit, node scripts/merge-pr.mjs --check, and accurate README.md + docs/office-setup.md
 ---
 
@@ -22,11 +22,11 @@ Audit the entire PerioKey codebase against all 5 Hard Rules and all product inva
 
 ## Done when
 
-- [ ] Parallel blind security and spec-compliance sweeps by both Codex Astra and Gemini 4 Neon High cover all 5 Hard Rules (`docs/spec.md` section 5) and `INV-1` through `INV-7` across both the core Node/web runtime (`src/`, `profiles/`, `public/`) and the Tauri desktop/Windows+macOS injection/secrets/CI stack (`src-tauri/src/`, `src/desktop/`, `desktop/`, `src/injector.ts`, `src/win-helper.ps1`, `.github/workflows/`), with findings logged in `docs/plans/logs/010-security-sweep-guide.md`.
-- [ ] Every confirmed Important security, spec-compliance, or invariant-test coverage finding from the dual sweep is fixed on `build/010-security-sweep-fixes` by a fresh Claude Opus 5.5 (`fastMode: true`) builder, backed by regression tests that fail without the fix (CORE-9), and approved by parallel blind review (Codex Astra official receipt + Gemini 4 Neon High).
+- [x] Parallel blind security and spec-compliance sweeps by both Codex Astra and Gemini 4 Neon High cover all 5 Hard Rules (`docs/spec.md` section 5) and `INV-1` through `INV-7` across both the core Node/web runtime (`src/`, `profiles/`, `public/`) and the Tauri desktop/Windows+macOS injection/secrets/CI stack (`src-tauri/src/`, `src/desktop/`, `desktop/`, `src/injector.ts`, `src/win-helper.ps1`, `.github/workflows/`), with findings logged in `docs/plans/logs/010-security-sweep-guide.md`.
+- [ ] Task 1 (`build/010-core-sweep-fixes`): all confirmed Area A core runtime, parser, AI filter, keymap, engine, speech, local server, and invariant-test findings are fixed by a fresh Claude Opus 5.5 (`fastMode: true`) builder, backed by regression tests (CORE-9), and approved by parallel blind review (Codex Astra official receipt `010-1` + Gemini 4 Neon High).
+- [ ] Task 2 (`build/010-desktop-injection-fixes`): all confirmed Area B Tauri Rust backend, Windows/macOS injection and focus safety, `win-helper.ps1`/`injector.ts`, and Desktop UI security/verification/BAA findings are fixed by a fresh Claude Opus 5.5 (`fastMode: true`) builder, backed by Rust and Node regression tests (CORE-9), and approved by parallel blind review (Codex Astra official receipt `010-2` + Gemini 4 Neon High).
 - [ ] `docs/invariants.md` accurately maps every product invariant (`INV-1` through `INV-7`, plus any new invariant added from the sweep) to existing enforcing test files with state `protected`, and `pnpm test`, `cargo fmt --check`, `cargo test --locked`, `pnpm run check:version`, `pnpm run build:desktop`, `pnpm audit`, and `node scripts/merge-pr.mjs --check` all pass cleanly.
-- [ ] `README.md` is updated to match shipped behavior (Tauri v2 desktop app on Windows and macOS, optional chart-locked AI correction filter, 1 to 48 depths, bounded reconnects, 11 shipped profiles with unverified flags intact per `CL-1`, macOS desktop Live mode vs disabled standalone Node Live mode).
-- [ ] `docs/office-setup.md` provides a turnkey, plain-English Office Deployment Guide (Windows `.exe` and macOS `.dmg` installation + Node fallback, HIPAA BAA and OpenAI ZDR checklist, OS credential store API key setup, 60-second Eaglesoft and multi-PMS onboarding including Windows UIPI elevation and macOS Accessibility, Foreground Detector and Key Tester, Custom Profiles, mic and foot-pedal setup, 32-tooth Practice drill, Live charting workflow, and troubleshooting), reviewed by Codex Astra (`Task: 010-2`).
+- [ ] `README.md` is updated to match shipped behavior (Tauri v2 desktop app on Windows and macOS, optional chart-locked AI correction filter, 1 to 48 depths, bounded reconnects, 11 shipped profiles with unverified flags intact per `CL-1`, macOS desktop Live mode vs disabled standalone Node Live mode) and `docs/office-setup.md` provides a turnkey, plain-English Office Deployment Guide reviewed by Codex Astra (`Task: 010-3`).
 
 ## Not in this slice
 
@@ -36,21 +36,26 @@ Audit the entire PerioKey codebase against all 5 Hard Rules and all product inva
 
 ## Tasks
 
-1. **Dual blind security and spec-compliance sweep (Codex Astra + Gemini 4 Neon High) and code/test remediation (`build/010-security-sweep-fixes`)**:
-   - Run 4 parallel blind read-only sweep reviewers (Codex Astra + Gemini 4 Neon High on Area A: `src/`, `profiles/`, `public/`; Codex Astra + Gemini 4 Neon High on Area B: `src-tauri/src/`, `src/desktop/`, `desktop/`, `src/injector.ts`, `src/win-helper.ps1`, `.github/workflows/`) checking all 5 Hard Rules, `INV-1` through `INV-7`, zero PHI leakage, OS credential isolation, injection/focus safety, and invariant test strength (tests that cannot fail / blind guards per REV-8).
-   - Consolidate and verify all sweep findings in `docs/plans/logs/010-security-sweep-guide.md`.
-   - Delegate all confirmed code, security, spec, and invariant-test fixes to a fresh Claude Opus 5.5 (`fastMode: true`) builder on `build/010-security-sweep-fixes`, verify with `cargo fmt --check`, `cargo test --locked`, `pnpm test`, `pnpm run build:desktop`, `pnpm run check:version`, and `merge-pr.mjs --check --fast`, and run parallel blind review (`Task: 010-1`, Codex Astra official receipt + Gemini 4 Neon High).
+1. **Core runtime, parser, AI filter, keymap, engine, speech, and local server sweep remediation (`build/010-core-sweep-fixes`)**:
+   - Fix all Area A findings listed in `docs/plans/logs/010-security-sweep-guide/head-t1-sweep-findings.md` (`src/parser.ts`, `src/keymap.ts`, `profiles/generic.json`, `src/ai-filter.ts`, `src/chart.ts`, `src/focus.ts`, `src/engine.ts`, `src/stt.ts`, `src/server.ts`, `public/app.js`, and tests including new `src/server.test.ts` and `docs/weakenings/build-010-core-sweep-fixes.md` for revised test expectations).
+   - Run `pnpm test`, `pnpm run build:desktop`, `pnpm run check:version`, and `node scripts/merge-pr.mjs --check --fast`; stamp `Verified: tests, checks`.
 
-2. **Complete `docs/invariants.md` coverage, updated `README.md`, and turnkey `docs/office-setup.md` Office Deployment Guide (`lead/010-office-guide`, lead-only paths)**:
-   - Update `docs/invariants.md` (and `REVIEW.md` / `docs/mistakes.md` if warranted by sweep lessons) so every invariant stays `protected` with exact enforcing test references.
-   - Update `README.md` to eliminate stale claims and accurately describe the shipped Tauri v2 desktop app and local Node mode without marking any unverified dental software key as verified (`CL-1`).
-   - Author `docs/office-setup.md` as a plain-English, step-by-step turnkey Office Deployment Guide for Stephen and dental offices.
-   - Run `node scripts/merge-pr.mjs --check --fast` and get a blind Codex Astra accuracy review (`Task: 010-2`; Gemini 4 Neon skipped on lead-authored docs per CORE-5) before merging.
+2. **Desktop Rust backend, Windows/macOS injection, `win-helper.ps1`, and Desktop UI sweep remediation (`build/010-desktop-injection-fixes`)**:
+   - Fix all Area B findings listed in `docs/plans/logs/010-security-sweep-guide/head-t2-sweep-findings.md` (`src/injector.ts`, `src/win-helper.ps1`, `src-tauri/src/keys.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/secrets.rs`, `src/desktop/host.ts`, `src/desktop/custom-profiles.ts`, `src/desktop/save-form.ts`, `src/desktop/onboarding.ts`, `src/desktop/pill.ts`, `src/desktop/settings.ts`, and tests including `docs/weakenings/build-010-desktop-injection-fixes.md` if any old test expectation changes).
+   - Run `cargo fmt --check`, `cargo test --locked`, `pnpm test`, `pnpm run build:desktop`, `pnpm run check:version`, and `node scripts/merge-pr.mjs --check --fast`; stamp `Verified: tests, checks`.
+
+3. **Complete `docs/invariants.md`, updated `README.md`, turnkey `docs/office-setup.md`, and release workflow SHA pinning (`lead/010-office-guide`, lead-only paths)**:
+   - Update `docs/invariants.md` and `REVIEW.md` with sweep lessons so every invariant stays `protected` with accurate enforcing test files.
+   - Update `README.md`, author turnkey `docs/office-setup.md`, and pin third-party actions in `.github/workflows/release.yml` to reviewed commit SHAs.
+   - Run `node scripts/merge-pr.mjs --check --fast` and get blind Codex Astra review (`Task: 010-3`; Gemini 4 Neon skipped on lead-authored docs per CORE-5) before merging.
 
 ## Decision log
 
 - Split the dual sweep into two focused areas per model (4 parallel read-only sweep reviewers: Astra + Neon High on Core Engine/Parser/Keymap/Speech/Profiles/Web, and Astra + Neon High on Tauri Rust/Desktop UI/Windows+macOS Injection/Secrets/CI) so each reviewer audits security-critical code deeply within a clean context window.
-- Land `README.md`, `docs/office-setup.md`, and `docs/invariants.md` on `lead/010-office-guide` (`README.md` and `docs/invariants.md` are `leadOnlyPaths` per CORE-3), and delegate every code/test fix uncovered by the sweep to a fresh Claude Opus 5.5 `fastMode: true` builder on `build/010-security-sweep-fixes` with dual blind review.
+- Split code remediation sequentially into Task 1 (`build/010-core-sweep-fixes`, Area A) and Task 2 (`build/010-desktop-injection-fixes`, Area B) so each PR stays small, avoids merge conflicts, and gets its own 4-round review budget (`010-1`, `010-2`) before Task 3 (`lead/010-office-guide`, `010-3`).
+- Windows `SendInput` architectural note (Astra B-4): on Windows, `SendInput` is required to deliver modified and plain keystrokes reliably into Win32/MDI/.NET/browser dental software such as Patterson Eaglesoft (`PostMessage` does not update modifier keyboard state and is ignored by many controls). PerioKey mitigates the OS-level focus race by verifying the foreground window, exact matched exam/focused ancestor `HWND`, executable name, physical modifier state, and Stop signal immediately before each key, and transparently documents this OS boundary in `docs/architecture.md` and `docs/office-setup.md` rather than disabling Windows Live typing.
+- Browser WebSocket opaque reconnect error note (Astra A-12): browser `WebSocket` hides HTTP 401/403 handshake status codes identically to offline drops; keep bounded 3-attempt (~5 s) post-ready reconnect with zero audio sent during retry so Wi-Fi blips still recover, update the exhaustion message to mention checking both internet connection and API key, and cover the browser opaque-error case in `src/stt.test.ts`.
+- Shipped `profiles/generic.json` sets all 8 `verified` flags to `false` (Practice mode still runs all keys) and Live mode requires both `verified.window_match` and `verified.program_match` to be `true` plus `verified.after_each_depth` for depths on non-Eaglesoft profiles (preserving Eaglesoft's documented on-site single-digit 1 to 9 exception).
 
 ## Review
 
