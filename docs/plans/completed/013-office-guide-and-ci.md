@@ -1,6 +1,6 @@
 ---
 id: 13
-status: in_review
+status: done
 depends_on: [2, 3, 4, 5, 6, 7, 8, 9, 11, 12]
 builder: "claude/claude-opus-5-5"
 reviewer: "antigravity/gemini-4-neon"
@@ -12,6 +12,7 @@ risk: normal
 undo: revert the Slice 013 Task 1 and Task 2 merge commits
 owns: [docs/office-setup.md, docs/invariants.md, REVIEW.md, docs/architecture.md, README.md, .github/workflows/release.yml, .github/workflows/ci.yml]
 proof: Blind Gemini 4 Neon High approval on Tasks 1 and 2, green node scripts/merge-pr.mjs --check, and green Ubuntu, Windows, and macOS GitHub Actions CI runs after SHA-pinning workflows.
+matched_plan: yes
 ---
 
 # 013: Complete invariants coverage, updated README, turnkey Office Deployment Guide, and release action SHA pinning
@@ -23,10 +24,10 @@ Ship a turnkey Office Deployment Guide (`docs/office-setup.md`), accurate `READM
 ## Done when
 
 - [x] Task 1 (`013-1`, `build/013-office-setup`): `docs/office-setup.md` covers Windows NSIS and macOS `.dmg` desktop installation (plus local Node fallback), OS credential store key setup, per-provider HIPAA BAA requirements and `INV-7` lock (stating not legal advice), USB microphone and foot-pedal (`toggle`/`hold`) setup, Windows UIPI/admin elevation and the Windows `SendInput` OS-level focus-race boundary note (from Slice 010's Decision log), macOS Accessibility and Microphone permissions, the 60-second interactive key tester and per-key verification rules (`CL-1`, keeping all unverified keys honestly unverified), multi-software PMS profiles and secret-free/PHI-free custom profile import/export, and office troubleshooting, approved by blind Gemini 4 Neon High review (`013-1`).
-- [ ] Task 2 (`013-2`, `lead/013-docs-and-ci`): `docs/invariants.md` maps `INV-1` through `INV-7` cleanly (single valid file path per row in `Check` plus a bulleted full protecting-test map covering all Node and Rust test files, zero extra Markdown tables), `REVIEW.md` covers current desktop/Rust/macOS/IPC/profile failure patterns and traps, and `docs/architecture.md` documents the Windows `SendInput` OS-level focus-race boundary and per-key mitigations.
-- [ ] Task 2 (`013-2`, `lead/013-docs-and-ci`): `README.md` matches shipped code (Windows `.exe` + macOS `.dmg` desktop app and local Node mode, OS credential store, 11 shipped profiles + custom profiles, 60-second key tester, foot-pedal `toggle`/`hold`, 32-tooth Practice drill, per-provider HIPAA BAA gate, and `CL-1` keeping every unverified key marked unverified).
-- [ ] Task 2 (`013-2`, `lead/013-docs-and-ci`): Every third-party action in `.github/workflows/release.yml` and `.github/workflows/ci.yml` is pinned to its verified immutable commit SHA with a version comment, leaving kit-managed `.github/workflows/ci.yml.off` untouched (CORE-14), verified by green GitHub Actions CI across `ubuntu-latest`, `windows-latest`, and `macos-latest` and blind Gemini 4 Neon High review (`013-2`).
-- [ ] `node scripts/merge-pr.mjs --check`, `pnpm test`, `pnpm run check:version`, `pnpm run build:desktop`, and `cargo test --locked` (in `src-tauri/`) all pass cleanly.
+- [x] Task 2 (`013-2`, `lead/013-docs-and-ci`): `docs/invariants.md` maps `INV-1` through `INV-7` cleanly (single valid file path per row in `Check` plus a bulleted full protecting-test map covering all Node and Rust test files, zero extra Markdown tables), `REVIEW.md` covers current desktop/Rust/macOS/IPC/profile failure patterns and traps, and `docs/architecture.md` documents the Windows `SendInput` OS-level focus-race boundary and per-key mitigations.
+- [x] Task 2 (`013-2`, `lead/013-docs-and-ci`): `README.md` matches shipped code (Windows `.exe` + macOS `.dmg` desktop app and local Node mode, OS credential store, 11 shipped profiles + custom profiles, 60-second key tester, foot-pedal `toggle`/`hold`, 32-tooth Practice drill, per-provider HIPAA BAA gate, and `CL-1` keeping every unverified key marked unverified).
+- [x] Task 2 (`013-2`, `lead/013-docs-and-ci`): Every third-party action in `.github/workflows/release.yml` and `.github/workflows/ci.yml` is pinned to its verified immutable commit SHA with a version comment, leaving kit-managed `.github/workflows/ci.yml.off` untouched (CORE-14), verified by green GitHub Actions CI across `ubuntu-latest`, `windows-latest`, and `macos-latest` and blind Gemini 4 Neon High review (`013-2`).
+- [x] `node scripts/merge-pr.mjs --check`, `pnpm test`, `pnpm run check:version`, `pnpm run build:desktop`, and `cargo test --locked` (in `src-tauri/`) all pass cleanly.
 
 ## Not in this slice
 
@@ -53,3 +54,7 @@ Ship a turnkey Office Deployment Guide (`docs/office-setup.md`), accurate `READM
 Task 1 (`013-1`, PR #161):
 Round 1 (2026-12-05): reviewed a9155ff, changes needed, 1 important, 3 nit (Neon High, LEVEL: standard, SECURITY: clear).
 Round 2 (2026-12-05): reviewed df64c35, approve, 0 important, 0 nit (Neon High, LEVEL: standard, SECURITY: clear, R1.1-R1.4 fixed; merged PR #161 at 276fa64).
+
+Task 2 (`013-2`, PR #165):
+Round 1 (2026-12-05): reviewed b1a0b5a, approve, 0 important, 2 nit (Neon High, LEVEL: standard, SECURITY: clear, both .github/workflows/{ci,release}.yml weakenings allowed, all 3 GitHub CI jobs green; merged at b1a0b5a).
+Review: approved by antigravity/gemini-4-neon on 2026-12-05
