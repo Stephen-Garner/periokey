@@ -29,7 +29,7 @@ import {
   type MicHandle,
 } from "./mic-sync.ts";
 import { formatTauriShortcut } from "../hotkey.ts";
-import { createPendingProfile, createReloadRunner } from "./reload.ts";
+import { createPendingProfile, createSettingsReload } from "./reload.ts";
 
 const COLS = 13;
 const ROWS = 5;
@@ -285,12 +285,15 @@ void tauri.event.listen<Record<string, unknown>>("engine-in", ({ payload }) => {
   pendingProfile.note(payload, knownProfiles);
   engine.handle(payload);
 });
-const reloadSettings = createReloadRunner(
-  async () => ({
+const reloadSettings = createSettingsReload({
+  stopNow: () => mic.stop(),
+  // why: a non-empty block also stops the engine's listening session at once.
+  block: (note) => engine.setConfigBlock(note),
+  read: async () => ({
     read: await readSettings(settings),
     nextKeys: await readKeys(),
   }),
-  async ({ read, nextKeys }) => {
+  apply: async ({ read, nextKeys }) => {
     settings = read.settings;
     keys = nextKeys;
     mic.stop();
@@ -302,12 +305,11 @@ const reloadSettings = createReloadRunner(
     engine.setConfigBlock(read.block);
     await applyHotkey();
   },
-);
+  failNote: SETTINGS_UNREAD_NOTE,
+});
 
 void tauri.event.listen("settings-changed", () => {
-  void reloadSettings().catch(() => {
-    engine.setConfigBlock(SETTINGS_UNREAD_NOTE);
-  });
+  void reloadSettings();
 });
 void tauri.event.listen<string>("update-status", ({ payload }) => {
   sideNote = payload;

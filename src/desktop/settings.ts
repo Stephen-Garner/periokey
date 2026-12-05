@@ -24,6 +24,7 @@ import {
   isShippedProfile,
   loadKeyStatus,
   loadSettings,
+  PLAINTEXT_KEY_WARNING,
   profilesSafe,
   saveSettings,
   tauri,
@@ -56,6 +57,7 @@ import {
 } from "./onboarding.ts";
 import {
   IMPORT_MAX_BYTES,
+  PATIENT_TITLE_ERROR,
   createCustomProfile,
   deleteCustomProfile,
   duplicateProfile,
@@ -201,6 +203,19 @@ function fillBaaGuide(provider: Provider): void {
   );
 }
 
+// why: the warning is fixed text only, never a key or the file, and it tells the person why Live mode is paused (INV-5).
+function showPlaintextKeyWarning(): void {
+  let warning = document.getElementById("plaintextKeyWarning");
+  if (!warning) {
+    warning = textElement("p", PLAINTEXT_KEY_WARNING);
+    warning.id = "plaintextKeyWarning";
+    warning.className = "msg";
+    warning.dataset.tone = "warn";
+    el("micHint").after(warning);
+  }
+  warning.hidden = !settings.plaintextKeyRemaining;
+}
+
 // why: after a reload the dropdown must show the saved profile, not the one from a stale read.
 function fillForm(savedProfile = false): void {
   const config = configOf(settings);
@@ -208,6 +223,7 @@ function fillForm(savedProfile = false): void {
   el<HTMLSelectElement>("provider").value =
     pickProvider(settings.env.STT_PROVIDER, saved) ?? "deepgram";
   showKeyStatus(form, saved);
+  showPlaintextKeyWarning();
   fillBaa();
   el("hotkey").value = config.hotkey;
   el<HTMLSelectElement>("hotkeyMode").value = config.hotkeyMode;
@@ -745,8 +761,12 @@ el("exportProfile").addEventListener("click", () => {
   let json: string;
   try {
     json = exportProfileJson(profile);
-  } catch {
-    el("saved").textContent = "Fix the keys above, then export again.";
+  } catch (error) {
+    // why: only the fixed patient-title text is shown; other errors could quote a field value (INV-3).
+    el("saved").textContent =
+      error instanceof Error && error.message === PATIENT_TITLE_ERROR
+        ? PATIENT_TITLE_ERROR
+        : "Fix the keys above, then export again.";
     return;
   }
   const url = URL.createObjectURL(

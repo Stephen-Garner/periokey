@@ -32,6 +32,7 @@ import {
   activeProfile,
   foldCustomEdits,
   isShippedProfile,
+  PLAINTEXT_KEY_NOTE,
 } from "./host.ts";
 
 test("the desktop app ships exactly the profiles in profiles/, in the same order and with the same values", () => {
@@ -765,4 +766,154 @@ test("folding moves a custom profile's edit into the profile and clears the edit
   assert.deepEqual(Object.keys(folded.profileEdits), ["eaglesoft"]);
   assert.equal(folded.customProfiles?.clinic?.bleeding, "x");
   assert.equal(folded.customProfiles?.clinic?.verified?.bleeding, false);
+});
+
+const PLANTED = "sk-made-up-PLACEHOLDER-0000";
+
+test("INV-5: profileEdits load with profile fields only; a pasted API key, a bad name, or a __proto__ entry is dropped", () => {
+  const raw = `{"profileEdits":{"eaglesoft":{"bleeding":"x","OPENAI_API_KEY":"${PLANTED}","DEEPGRAM_API_KEY":"${PLANTED}","verified":{"bleeding":true,"OPENAI_API_KEY":"${PLANTED}"},"ten_to_fifteen_keys":{"10":"0","OPENAI_API_KEY":"${PLANTED}"}},"clinic":{"window_match":"Chart"},"__proto__":{"bleeding":"z"},"Bad Name":{"bleeding":"y"},"open_dental":"${PLANTED}"}}`;
+  const settings = settingsFrom(raw);
+  assert.equal(JSON.stringify(settings).includes(PLANTED), false);
+  assert.deepEqual(Object.keys(settings.profileEdits), ["eaglesoft", "clinic"]);
+  assert.deepEqual(settings.profileEdits.eaglesoft, {
+    bleeding: "x",
+    ten_to_fifteen_keys: { 10: "0" },
+    verified: { bleeding: true },
+  });
+  assert.deepEqual(settings.profileEdits.clinic, { window_match: "Chart" });
+  assert.equal(Object.getPrototypeOf(settings.profileEdits), Object.prototype);
+  assert.equal(
+    profilesSafe(settings.profileEdits).get("eaglesoft")?.bleeding,
+    "x",
+  );
+});
+
+test("INV-5: saving strips a pasted API key from profileEdits before the JSON is written", async () => {
+  const fake = fakeInvoke({});
+  await saveSettings(
+    {
+      env: {},
+      mic: "",
+      profileEdits: {
+        eaglesoft: {
+          bleeding: "x",
+          OPENAI_API_KEY: PLANTED,
+          DEEPGRAM_API_KEY: PLANTED,
+        } as Partial<Profile>,
+      },
+    },
+    fake.invoke,
+  );
+  const json = String(fake.calls[0]?.args?.json);
+  assert.equal(json.includes(PLANTED), false);
+  assert.deepEqual(JSON.parse(json).profileEdits, {
+    eaglesoft: { bleeding: "x" },
+  });
+});
+
+const MIGRATION_FLAGGED =
+  '{"env":{"STT_PROVIDER":"openai"},"plaintextKeyRemaining":true,"migrationError":"Could not finish moving an older API key out of settings.json."}';
+
+test("INV-5: a key left in plain text by a failed migration blocks the pill until a reread no longer reports it", async () => {
+  const flagged = await readSettings(
+    settingsFrom(""),
+    fakeInvoke({ load_settings: MIGRATION_FLAGGED }).invoke,
+  );
+  assert.equal(flagged.block, PLAINTEXT_KEY_NOTE);
+  assert.equal(flagged.settings.plaintextKeyRemaining, true);
+  assert.equal(flagged.settings.env.STT_PROVIDER, "openai");
+
+  const clean = await readSettings(
+    flagged.settings,
+    fakeInvoke({ load_settings: '{"env":{"STT_PROVIDER":"openai"}}' }).invoke,
+  );
+  assert.equal(clean.block, "");
+  assert.equal(clean.settings.plaintextKeyRemaining, undefined);
+  for (const odd of [
+    '{"plaintextKeyRemaining":"true"}',
+    '{"plaintextKeyRemaining":false}',
+  ])
+    assert.equal(
+      (
+        await readSettings(
+          settingsFrom(""),
+          fakeInvoke({ load_settings: odd }).invoke,
+        )
+      ).block,
+      "",
+    );
+});
+
+test("INV-5: the migration flags are never saved back into settings.json", async () => {
+  const fake = fakeInvoke({});
+  await saveSettings(settingsFrom(MIGRATION_FLAGGED), fake.invoke);
+  const json = String(fake.calls[0]?.args?.json);
+  assert.equal(json.includes("plaintextKeyRemaining"), false);
+  assert.equal(json.includes("migrationError"), false);
+  assert.equal(JSON.parse(json).env.STT_PROVIDER, "openai");
+});
+
+const checkedClinic = {
+  ...customRaw,
+  program_match: "clinic.exe",
+  verified: {
+    window_match: true,
+    program_match: true,
+    bleeding: true,
+    undo: true,
+  },
+} as unknown as Profile;
+
+test("INV-6: an edit that moves the window title or program clears every check the base profile had, on load", () => {
+  for (const edit of [
+    { window_match: "Other Chart" },
+    { program_match: "other.exe" },
+  ]) {
+    const loaded = profilesWith(
+      { clinic: edit },
+      { clinic: checkedClinic },
+    ).get("clinic");
+    assert.ok(loaded);
+    for (const field of VERIFIABLE_KEYS)
+      assert.equal(
+        loaded.verified?.[field],
+        false,
+        `${JSON.stringify(edit)} ${field}`,
+      );
+  }
+});
+
+test("INV-6: a moved target still keeps a check the edit itself marks, and an unmoved target keeps the base checks", () => {
+  const marked = profilesWith(
+    {
+      clinic: {
+        window_match: "Other Chart",
+        verified: { window_match: true, bleeding: true },
+      },
+    },
+    { clinic: checkedClinic },
+  ).get("clinic");
+  assert.equal(marked?.verified?.window_match, true);
+  assert.equal(marked?.verified?.bleeding, true);
+  assert.equal(marked?.verified?.program_match, false);
+  assert.equal(marked?.verified?.undo, false);
+
+  const same = profilesWith(
+    { clinic: { skip: "tab" } },
+    { clinic: checkedClinic },
+  ).get("clinic");
+  assert.equal(same?.verified?.window_match, true);
+  assert.equal(same?.verified?.program_match, true);
+  assert.equal(same?.verified?.bleeding, true);
+  assert.equal(same?.verified?.undo, true);
+  assert.equal(same?.verified?.skip, false);
+});
+
+test("INV-6: a shipped profile's window check does not carry over to a new program", () => {
+  const moved = profilesWith({
+    eaglesoft: { program_match: "chrome.exe" },
+  }).get("eaglesoft");
+  assert.equal(moved?.verified?.window_match, false);
+  const kept = profilesWith({ eaglesoft: { bleeding: "x" } }).get("eaglesoft");
+  assert.equal(kept?.verified?.window_match, true);
 });

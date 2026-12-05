@@ -4,6 +4,7 @@ import { isKeyVerified, type Profile } from "../keymap.ts";
 import { parseBaaAck } from "../config.ts";
 import { profilesWith, settingsFrom, type Settings } from "./host.ts";
 import type { SettingsForm } from "./save-form.ts";
+import { PATIENT_TITLE_ERROR } from "./custom-profiles.ts";
 import {
   ACCESSIBILITY_WARNING,
   KEY_TEST_STEPS,
@@ -1032,4 +1033,95 @@ test("a passing macOS window check shows no warning tone", async () => {
   await run;
   assert.equal(s.state.tone, "");
   assert.equal(canMarkTarget(s.onboarding.detected, withKeys({})), true);
+});
+
+test("INV-4: Cancel while the tester is typing tells Rust to stop at once, and the run ends cancelled, never passed", async () => {
+  for (const reply of ["STOPPED 1", "OK"]) {
+    const s = setup();
+    const run = s.onboarding.sendTest(undoStep);
+    await finishCountdown(s.g);
+    const call = await s.calls.next();
+    assert.equal(call.command, "test_send_keys");
+    s.onboarding.cancelTest();
+    // why: checked before the test call answers, so a Stop that only waits for the reply is caught.
+    assert.deepEqual(s.calls.commands, ["test_send_keys", "stop_test_typing"]);
+    const stop = await s.calls.next();
+    assert.equal(stop.command, "stop_test_typing");
+    stop.answer(undefined);
+    call.answer(reply);
+    await run;
+    assert.equal(s.onboarding.testing, false, reply);
+    assert.equal(s.onboarding.testedSignature("undo"), undefined, reply);
+    assert.match(s.state.testStatus, /^Cancelled/, reply);
+    assert.doesNotMatch(s.state.testStatus, /Mark verified/, reply);
+  }
+});
+
+test("INV-4: a cancelled run's STOPPED reply shows how many keys went out", async () => {
+  const s = setup();
+  const run = s.onboarding.sendTest(undoStep);
+  await finishCountdown(s.g);
+  const call = await s.calls.next();
+  s.onboarding.cancelTest();
+  call.answer("STOPPED 0");
+  await run;
+  assert.match(s.state.testStatus, /Stopped after 0 of 1 keys/);
+});
+
+test("INV-4: a failed stop_test_typing call does not break Cancel", async () => {
+  const s = setup();
+  const run = s.onboarding.sendTest(undoStep);
+  await finishCountdown(s.g);
+  const call = await s.calls.next();
+  s.onboarding.cancelTest();
+  assert.deepEqual(s.calls.commands, ["test_send_keys", "stop_test_typing"]);
+  (await s.calls.next()).fail();
+  call.answer("STOPPED 0");
+  await run;
+  assert.equal(s.onboarding.testing, false);
+  assert.match(s.state.testStatus, /^Cancelled/);
+});
+
+test("INV-4: a profile switch while the tester is typing tells Rust to stop", async () => {
+  const s = setup();
+  const run = s.onboarding.sendTest(undoStep);
+  await finishCountdown(s.g);
+  const call = await s.calls.next();
+  s.onboarding.switchProfile();
+  assert.deepEqual(s.calls.commands, ["test_send_keys", "stop_test_typing"]);
+  call.answer("STOPPED 0");
+  await run;
+  assert.equal(s.state.testStatus, "");
+});
+
+test("INV-4: Cancel during the countdown sends no stop call, since nothing is typing", async () => {
+  const s = setup();
+  const run = s.onboarding.sendTest(undoStep);
+  const release = await s.g.next();
+  s.onboarding.cancelTest();
+  release();
+  await run;
+  assert.deepEqual(s.calls.commands, []);
+  assert.equal(s.state.testStatus, "Cancelled. Nothing was typed.");
+});
+
+test("INV-3: Mark verified refuses to save a window title that names a patient", () => {
+  const next = withVerifiedFlag(
+    settingsFrom(""),
+    "eaglesoft",
+    { window_match: "Perio Exam for - Jane Doe (12345)" },
+    new Set(["window_match"]),
+    "window_match",
+    true,
+  );
+  assert.equal(next, PATIENT_TITLE_ERROR);
+  const ok = withVerifiedFlag(
+    settingsFrom(""),
+    "eaglesoft",
+    { window_match: "Perio Exam" },
+    new Set(["window_match"]),
+    "window_match",
+    true,
+  );
+  assert.equal(typeof ok, "object");
 });
