@@ -66,13 +66,14 @@ Enable safe, PHI-free Live charting and onboarding on the macOS desktop app usin
 ## Decision log
 
 - Direct C FFI to Apple frameworks (`ApplicationServices`, `CoreGraphics`, `CoreFoundation`, `proc_pidpath`) avoids new Cargo crates while giving exact control over `AXIsProcessTrusted`, focused-window-only title checks, RAII `CFRelease`, and PID-bound `CGEventPostToPid`.
-- Task 1 builder: the per-key physical modifier check reads `CGEventSourceFlagsState(1)` (`kCGEventSourceStateHIDSystemState`, the keyboard hardware) instead of `0` (combined session), so only keys a person really holds can stop typing, never flags from other programs' synthetic events.
+- Task 1 builder: the per-key physical modifier check reads `CGEventSourceFlagsState(1)` (keyboard hardware), not `0`, so only keys a person really holds stop typing.
 - Task 1 builder: `has_window` on macOS means the frontmost app has an `AXFocusedWindow`; a frontmost app with no focused window reports "No window was in front", like Windows with no foreground window.
 - Task 1 builder: the focused-window title is read through `CFStringGetCharacters` capped at 1024 UTF-16 units, compared in place, and dropped (`INV-3`).
 - Task 1 builder: key events carry only the flags PerioKey sets (no extra `NumericPad` or `SecondaryFn` bits on arrows or F keys); the simplest form that delivers the key code. Unchecked in real software.
 - Task 1 builder: a single space character `" "` also maps to `kVK_Space`, since it is printable ASCII; non-ASCII characters (for example `é`) are refused as "key not on a US keyboard".
 - Task 1 builder: `canMarkTarget` also drives the detect tone in `createOnboarding`, so a check made while the profile form has errors now shows the warn tone.
 - Task 1 R1: path rules pass as separator lists (`WINDOWS_PATHS`, `MAC_PATHS`); Stop is re-checked in shared `type_each`; Windows-only enum variants are cfg-gated, not `allow`ed. Details: plan log.
+- Task 1 R2: `post_pair` and `focus_state` move the key-pair and title-read rules out of FFI so tests pin them.
 - Split Slice 009 into Task 1 (`build/009-macos-desktop`, Claude Opus 5.5 fast mode + dual blind review Astra & Neon High) and Task 2 (`lead/009-macos-ci` for `.github/workflows/`, blind-reviewed by Astra with live CI across Ubuntu, Windows, and macOS).
 
 ## Review

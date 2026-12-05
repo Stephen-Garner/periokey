@@ -933,12 +933,48 @@ fn mac_key_plan(key: &crate::Key) -> Result<MacKeyPlan, String> {
     })
 }
 
+// why: both events are made before either is sent, so a failure never leaves a key held down.
+#[cfg(any(target_os = "macos", test))]
+fn post_pair<E>(
+    mut make: impl FnMut(bool) -> Option<E>,
+    mut send: impl FnMut(E),
+) -> Result<(), String> {
+    let (Some(down), Some(up)) = (make(true), make(false)) else {
+        return Err("ERR macOS refused to make the keystroke".into());
+    };
+    send(down);
+    send(up);
+    Ok(())
+}
+
+// why: the title is read once and that same title is both checked and matched, so a title
+// that changes between two reads can never pass on one read and fail on the other.
+#[cfg(any(target_os = "macos", test))]
+fn focus_state(
+    program_path: impl FnOnce() -> Option<String>,
+    mut read_title: impl FnMut() -> Option<String>,
+    window_match: &str,
+    program_match: &str,
+) -> &'static str {
+    let Some(title) = read_title().filter(|title| !title.is_empty()) else {
+        return "EMPTY";
+    };
+    let path = program_path();
+    if target_matches(MAC_PATHS, path.as_deref(), program_match, || {
+        title_fits(&title, window_match)
+    }) {
+        "MATCH"
+    } else {
+        "MISMATCH"
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use super::{
-        build_foreground_report, mac_key_plan, target_matches, title_fits, type_each,
-        ElevationState, ForegroundReport, MacKeyPlan, MAC_COMMAND, MAC_CONTROL, MAC_OPTION,
-        MAC_PATHS, MAC_SHIFT, STOPPED_UP_TO,
+        build_foreground_report, focus_state, mac_key_plan, post_pair, target_matches, title_fits,
+        type_each, ElevationState, ForegroundReport, MacKeyPlan, MAC_COMMAND, MAC_CONTROL,
+        MAC_OPTION, MAC_PATHS, MAC_SHIFT, STOPPED_UP_TO,
     };
     use crate::Key;
     use std::ffi::c_void;
@@ -1157,17 +1193,12 @@ mod mac {
         let Some(front) = front() else {
             return "EMPTY";
         };
-        let Some(title) = title(&front).filter(|title| !title.is_empty()) else {
-            return "EMPTY";
-        };
-        let path = program_path(front.pid);
-        if target_matches(MAC_PATHS, path.as_deref(), program_match, || {
-            title_fits(&title, window_match)
-        }) {
-            "MATCH"
-        } else {
-            "MISMATCH"
-        }
+        focus_state(
+            || program_path(front.pid),
+            || title(&front),
+            window_match,
+            program_match,
+        )
     }
 
     // why: the program the phrase started in, if it is still in front and still matches.
@@ -1184,7 +1215,6 @@ mod mac {
     }
 
     // why: the key goes only to the checked program's process, never to whatever is in front (INV-4).
-    // Both events are made before either is posted, so a failure never leaves a key held down.
     fn post(source: &CfRef, pid: Pid, plan: &MacKeyPlan) -> Result<(), String> {
         let make = |down| {
             let event =
@@ -1195,13 +1225,7 @@ mod mac {
             }
             Some(event)
         };
-        let (Some(down), Some(up)) = (make(true), make(false)) else {
-            return Err("ERR macOS refused to make the keystroke".into());
-        };
-        for event in [down, up] {
-            unsafe { CGEventPostToPid(pid, event.0) };
-        }
-        Ok(())
+        post_pair(make, |event| unsafe { CGEventPostToPid(pid, event.0) })
     }
 
     pub const ACCESSIBILITY_OFF: &str = "ERR Accessibility permission is off. Allow PerioKey in System Settings > Privacy & Security > Accessibility.";
@@ -1332,7 +1356,7 @@ mod mac {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     #[test]
     fn program_must_match_by_file_name() {
@@ -1942,6 +1966,88 @@ mod tests {
             program_file_name(WINDOWS_PATHS, path).as_deref(),
             Some("Chart")
         );
+    }
+
+    // why: R1.6. If the key-up event cannot be made, the key-down must not be sent either,
+    // or the key would stay held down in the dental software.
+    #[test]
+    fn a_failed_key_up_sends_no_key_at_all() {
+        let sent = RefCell::new(Vec::new());
+        let made = Cell::new(0);
+        let result = post_pair(
+            |down| {
+                made.set(made.get() + 1);
+                down.then_some("down")
+            },
+            |event| sent.borrow_mut().push(event),
+        );
+        assert_eq!(
+            result,
+            Err("ERR macOS refused to make the keystroke".to_string())
+        );
+        assert_eq!(made.get(), 2);
+        assert!(sent.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_made_key_pair_sends_down_then_up() {
+        let sent = RefCell::new(Vec::new());
+        let result = post_pair(
+            |down| Some(if down { "down" } else { "up" }),
+            |event| sent.borrow_mut().push(event),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(*sent.borrow(), ["down", "up"]);
+    }
+
+    // why: R1.5. The title is read once per focus check, so the title checked for empty is
+    // the same title matched.
+    #[test]
+    fn a_focus_check_reads_the_title_once() {
+        let path = || Some("/Applications/Eaglesoft.app/Contents/MacOS/Eaglesoft".to_string());
+        let cases = [
+            (Some("Perio Exam - Smith"), "MATCH"),
+            (Some("Billing"), "MISMATCH"),
+            (Some(""), "EMPTY"),
+            (None, "EMPTY"),
+        ];
+        for (title, want) in cases {
+            let reads = Cell::new(0);
+            let state = focus_state(
+                path,
+                || {
+                    reads.set(reads.get() + 1);
+                    title.map(str::to_string)
+                },
+                "Perio Exam",
+                "Eaglesoft",
+            );
+            assert_eq!(state, want, "title {title:?}");
+            assert_eq!(reads.get(), 1, "title {title:?}");
+        }
+    }
+
+    // why: a second read that returns another title must not change the answer.
+    #[test]
+    fn a_title_that_changes_after_the_first_read_does_not_match() {
+        let reads = Cell::new(0);
+        let state = focus_state(
+            || Some("/Applications/Eaglesoft.app/Contents/MacOS/Eaglesoft".to_string()),
+            || {
+                reads.set(reads.get() + 1);
+                Some(
+                    if reads.get() == 1 {
+                        "Billing"
+                    } else {
+                        "Perio Exam"
+                    }
+                    .to_string(),
+                )
+            },
+            "Perio Exam",
+            "Eaglesoft",
+        );
+        assert_eq!(state, "MISMATCH");
     }
 
     #[cfg(target_os = "windows")]

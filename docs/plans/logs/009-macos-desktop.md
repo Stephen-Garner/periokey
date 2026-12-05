@@ -43,3 +43,16 @@ Handoff:
 - Files: `src-tauri/src/keys.rs` (all six code fixes and tests), `src/desktop/host.ts` (comment), `pnpm-lock.yaml` (minimatch), `docs/findings/build-009-macos-desktop.md` (R1.1 to R1.6 answers), plan Decision log.
 - Not checked: `cargo check --target x86_64-pc-windows-msvc` cannot build on this Mac (the `ring` crate needs Windows C headers), so the Windows build of the changed `keys.rs` is unproven here; Task 2 CI on Windows covers it. Nothing typed into real Eaglesoft or a real Mac app.
 - Trap: `cargo clippy` already warned `build_foreground_report` has too many arguments (was 8, now 9); clippy is not a project check.
+
+## 2026-12-04 builder: Task 1 Round 2 fix (R2.1)
+
+- R2.1 done: two small helpers in `src-tauri/src/keys.rs`, built on every OS so tests reach them. `post_pair(make, send)` makes the key-down and key-up events before sending either; `mac::post` uses it. `focus_state(program_path, read_title, window_match, program_match)` reads the title once; `mac::focus_check` uses it.
+- Tests: `a_failed_key_up_sends_no_key_at_all` (zero events sent when key-up cannot be made), `a_made_key_pair_sends_down_then_up`, `a_focus_check_reads_the_title_once` (exactly one read on MATCH, MISMATCH, EMPTY, and no title), `a_title_that_changes_after_the_first_read_does_not_match`.
+- CORE-9 proof: sending key-down before making key-up made `a_failed_key_up_sends_no_key_at_all` fail; reading the title twice made both title tests fail. Both put back.
+- Merged `origin/main` first. The merged Review line put the plan 8 bytes over `planMaxBytes`, so I shortened two Decision log lines (no meaning lost) and added the R2 decision.
+
+Runs: `cargo fmt --check` clean; `cargo test --locked` in `src-tauri` 61 passed; `node scripts/merge-pr.mjs --check --fast` all 12 checks passed (test skipped by `--fast`). `docs/verify.md` not run: it covers only the web page, which this change does not touch.
+
+Handoff:
+- Files: `src-tauri/src/keys.rs` (helpers, callers, 4 tests), `docs/findings/build-009-macos-desktop.md` (R2.1 line), `docs/plans/active/009-macos-desktop.md` (Decision log), this log.
+- Not checked: real keystrokes into a macOS program (no test may type into the machine running it).
