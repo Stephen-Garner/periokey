@@ -48,3 +48,4 @@ Fix all Area B security and spec-compliance sweep findings across Windows/macOS 
 
 Task 1 (`012-1`, PR #150):
 Round 1 (2026-12-04): reviewed a85955c, changes needed, 4 important (Astra receipt 012-1-8a363cda.json, LEVEL: deep, SECURITY: open, src/injector.test.ts weakening allowed) and 0 important, 2 nit (Neon High approve, LEVEL: deep, SECURITY: clear, src/injector.test.ts weakening allowed).
+Round 2 (2026-12-04): reviewed b518820, approve, 0 important, 0 nit (Neon High only per Stephen's Neon-only review policy, LEVEL: deep, SECURITY: clear, src/injector.test.ts weakening allowed, R1.1-R1.5 fixed; all 3 GitHub CI jobs including Windows Rust + -SelfTest green; ready to merge once Stephen merges PR #153).
