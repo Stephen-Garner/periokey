@@ -106,3 +106,21 @@ Branch `build/010-core-sweep-fixes` (merged `origin/main` for receipt `010-1-4bc
 Run: `docs/verify.md` practice section on port 4321 (driven over the page's WebSocket): "three two bleeding" gave 3 2 B, "twelve" 1 2, "back" ⌫; "buccal bleeding three two three" and "Three two three, no, four" were refused; no errors.
 
 Handoff: files changed: `src/engine.ts` (override check), `src/ai-filter.ts` (routing), `src/parser.ts` (no-correction, leading bleeding), `src/server.ts` (owner, micBlocked, `sockets`), `src/desktop/mic-sync.ts` (`close()`), `public/app.js` (mic close, micBlocked guard), `src/stt.ts` (failure latch, socket close), their tests, and the weakenings and findings files. Left: review. Traps: two engine tests and the server Live log test now set the profile window name to the patient-style title, since Live trusts only a matching override. `node scripts/findings.mjs` says no answer is owed because the R1 receipt came in through `main`, not this branch.
+
+## 2026-12-04 builder: Task 1 Round 2 review fixes
+
+Branch `build/010-core-sweep-fixes` (merged `origin/main` for the R2 receipt). Every R2 finding is done; answers in `docs/findings/build-010-core-sweep-fixes.md`. Each fix was undone once and its test failed (CORE-9): R2.1 "oh" check (ai-filter 1 fail, engine 1 fail), R2.1 tooth range (ai-filter 1, engine 1), R2.2 strong sides (ai-filter 2, engine 1), R2.3 check after resume (mic-sync 1), R2.3 check after open (mic-sync 1).
+
+- R2.1 done: a weak "oh" right after a depth is a refused zero; the "tooth" exception needs a whole number 1 to 32. Tests: `src/ai-filter.test.ts` "a phrase holding a depth the fixed rules refused never calls the AI..."; `src/engine.test.ts` "live: a trailing 'oh', a bad tooth number, or talk around 'not' never reaches the AI...".
+- R2.2 done: "no"/"not" routes only with a strong number or tooth word on both sides. Tests: `src/ai-filter.test.ts` "sound-alikes around no or not in ordinary talk never call the AI..."; the same engine test; "Three two three, no, four" engine test unchanged and passing.
+- R2.3 done: `createStartGate` and `startThenSend` in `src/desktop/mic-sync.ts`, used by `toggle()` and `pressHotkey()` in `public/app.js`; the state handler cancels on `captureOwner === false` or a listening change. Tests: three `page:` tests in `src/desktop/mic-sync.test.ts` (lost capture during resume; lost capture while the mic opens; untouched Start). The `public/app.js` wiring itself has no browser test.
+
+Run: `docs/verify.md` page on port 4321 (headless browser): page loaded with no errors, Start listening turned to Stop listening and back through the new Start path. No real microphone was opened (no speech key set), so the mic-open path was checked only by unit tests. Server stopped by PID.
+
+Checks: single files `src/ai-filter.test.ts` 15 pass, `src/engine.test.ts` 103 pass, `src/parser.test.ts` 25 pass, `src/server.test.ts` 8 pass, `src/desktop/mic-sync.test.ts` 25 pass, `src/page-modules.test.ts` 2 pass; `node scripts/merge-pr.mjs --check --fast` result in the builder report.
+
+Decisions:
+- R2.1/R2.2: the stricter "strong number or tooth word on both sides" rule for "no"/"not" lives only in the AI router (`clearNegation` in `src/ai-filter.ts`); the parser's `negatedDepths` stays as broad as before, so fixed rules still refuse "three two three no for" instead of typing part of it. "tooth 33" stays tooth 3 plus depth 3, because the parser splits glued digits before the router sees them.
+- R2.3: a pending Start cancelled because listening changed while this tab still holds capture keeps its mic, as after a plain Stop (the page never closes its mic on Stop); it is closed only when capture moved to another tab. A new Start does not cancel an older one, so a double click cannot close the mic the second click relies on.
+
+Handoff: files changed: `src/ai-filter.ts` (routing), `src/desktop/mic-sync.ts` (start gate), `public/app.js` (Start wiring, cancel in state handler; `startMic` split into `resumeAudio` and `openChosenMic`), their tests, plus findings, weakenings, and Decision log. Left: review. Traps: `scripts/check-plans.mjs` blocks plan files on a branch not named `build/...` or `lead/...`, so a temporary branch name cannot commit after merging `main`.

@@ -69,6 +69,7 @@ Audit the entire PerioKey codebase against all 5 Hard Rules and all product inva
 - Task 1 R1 builder: "no"/"not" is a correction only with a depth before and a number after; the parser refuses it and the AI gets it when on (R1.3, replaces the earlier no/not choice).
 - Task 1 R1 builder: edit and correction cues need a strong number or a tooth word (edit cues also take a pointer word) (R1.5).
 - Task 1 R1 builder: the server sets the owner before `toggle`/`hotkeyPress` starts and ignores non-owner `micBlocked`; the page closes its mic via `createMicSwitch().close()` on `captureOwner: false`; `createLocalServer` returns `sockets` for tests (R1.4, R1.7).
+- T1 R2: see plan log.
 
 ## Review
 
