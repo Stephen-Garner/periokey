@@ -1,6 +1,6 @@
 ---
 id: 13
-status: in_progress
+status: in_review
 depends_on: [2, 3, 4, 5, 6, 7, 8, 9, 11, 12]
 builder: "claude/claude-opus-5-5"
 reviewer: "antigravity/gemini-4-neon"
@@ -49,3 +49,6 @@ Ship a turnkey Office Deployment Guide (`docs/office-setup.md`), accurate `READM
 - Task 1 builder: wrote only claims checked in shipped code; where the exact on-screen place of a message was unclear (update notice, Live block notes), the guide says "PerioKey shows a note" instead of naming a window.
 
 ## Review
+
+Task 1 (`013-1`, PR #161):
+Round 1 (2026-12-05): reviewed a9155ff, changes needed, 1 important, 3 nit (Neon High, LEVEL: standard, SECURITY: clear).
