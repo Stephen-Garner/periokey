@@ -301,3 +301,20 @@ test("a spoken signed or decimal tooth number with a sound-alike rejects the phr
   ])
     assertStatus(text, "reject");
 });
+
+test("'tooth number' reads the tooth number the same as 'tooth' alone, so a bad one rejects the phrase (R2.2)", () => {
+  for (const text of [
+    "tooth number minus two buccal three two three",
+    "tooth number minus too buccal three two three",
+    "tooth number three point five buccal three two three",
+    "tooth number 33 buccal three two three",
+    "teeth um number thirty three buccal three two three",
+    "tooth number sixteen buccal three two three",
+  ])
+    assertStatus(text, "reject");
+  assert.deepEqual(
+    accepted("tooth number three buccal four three four"),
+    depths(4, 3, 4),
+  );
+  assert.equal(parsePhrase("My teeth hurt for three days").status, "ignore");
+});

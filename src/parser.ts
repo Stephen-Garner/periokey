@@ -23,7 +23,7 @@ export const MAX_TOOTH = 32;
 export const MIN_RUN_IN_CHATTER = 3;
 
 type Token =
-  | { kind: "number"; value: number; strong: boolean }
+  | { kind: "number"; value: number; strong: boolean; tooth?: true }
   | {
       kind: "command";
       command: "bleeding" | "back" | "skip" | "pause";
@@ -234,6 +234,23 @@ function wholeNumberAt(
   return value === undefined ? null : { value, text: word.text, length: 1 };
 }
 
+// why: "tooth number sixteen" and "teeth um three" name a tooth like "tooth sixteen"; the AI filter reads the same tooth flag, so the two can never disagree.
+function afterToothPrefix(words: Word[], i: number): boolean {
+  let j = i - 1;
+  let sawNumberWord = false;
+  for (; j >= 0; j--) {
+    const word = words[j];
+    if (!word || word.signedOrDecimal) return false;
+    if (FILLERS.has(word.text)) continue;
+    if (word.text === "number" && !sawNumberWord) {
+      sawNumberWord = true;
+      continue;
+    }
+    return TOOTH_NAMES.has(word.text);
+  }
+  return false;
+}
+
 const SPOKEN_SIGNS = new Set(["minus", "negative"]);
 
 // why: speech-to-text writes "two" as "too" or "to", so inside a signed or decimal tooth number a sound-alike counts as a number too.
@@ -302,7 +319,7 @@ export function tokenize(text: string): Token[] {
       tokens.push({ kind: "out_of_range", word: current.text });
       continue;
     }
-    const afterTooth = TOOTH_NAMES.has(words[i - 1]?.text ?? "");
+    const afterTooth = afterToothPrefix(words, i);
     const signedOrDecimal = afterTooth
       ? spokenSignedOrDecimalAt(words, i)
       : null;
@@ -316,7 +333,7 @@ export function tokenize(text: string): Token[] {
     if (whole) {
       tokens.push(
         whole.value >= 1 && whole.value <= MAX_TOOTH
-          ? { kind: "number", value: whole.value, strong: true }
+          ? { kind: "number", value: whole.value, strong: true, tooth: true }
           : { kind: "out_of_range", word: whole.text },
       );
       i += whole.length - 1;

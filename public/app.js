@@ -245,7 +245,7 @@ const capture = createPageCapture({
     mics.close();
   },
   // why: a USB mic pulled mid-exam falls back to another mic; with none left, listening stops instead of sending silence.
-  recover: () => mics.recover(chosenMic),
+  recover: (live) => mics.recover(chosenMic, live),
   switchBack: (availableIds) => mics.deviceChange(availableIds, chosenMic),
   onBlocked: () => sendJson({ type: "micBlocked" }),
   onError: (error) => showNote(`Microphone error: ${error.message}`),

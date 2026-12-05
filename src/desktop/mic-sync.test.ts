@@ -960,3 +960,97 @@ test("page unplug recovery: after Stop the ended mic is closed, so the next Star
   assert.equal(page.tracks[1]?.open, true);
   assert.deepEqual(page.sent, ["toggle"]);
 });
+
+// why: the real mic switch behind the real page capture gate, wired like public/app.js, so a race between the two is caught.
+async function realListeningPage() {
+  let state: PageCaptureState | null = null;
+  let micStarted = false;
+  const { mics, requests, notes } = fakePageMics();
+  const given = new Set<PageRequest>();
+  const capture = createPageCapture({
+    state: () => state,
+    resume: async () => {},
+    open: async (restart) => {
+      if (micStarted && !restart) return;
+      micStarted = true;
+      await mics.open("usb");
+    },
+    micStarted: () => micStarted,
+    close: () => {
+      micStarted = false;
+      mics.close();
+    },
+    recover: (live) => mics.recover("usb", live),
+    switchBack: (ids) => mics.deviceChange(ids, "usb"),
+    onBlocked: () => notes.push("micBlocked"),
+    onError: () => notes.push("error"),
+  });
+  const setState = (next: PageCaptureState): void => {
+    const was = state?.listening;
+    state = next;
+    capture.onState(was);
+  };
+  const give = (request: PageRequest | undefined): void => {
+    assert.ok(request);
+    given.add(request);
+    request.give();
+  };
+  setState(OWNER);
+  await settle();
+  give(requests[0]);
+  await settle();
+  assert.equal(mics.current()?.deviceId, "usb");
+  return {
+    capture,
+    requests,
+    notes,
+    setState,
+    give,
+    openTracks: () => [...given].filter((request) => !request.closed()).length,
+  };
+}
+
+test("page unplug recovery with the real mic switch: Stop while the USB mic reopens, then it fails, asks for no fallback mic and shows no note (R2.1)", async () => {
+  const page = await realListeningPage();
+  const recovered = page.capture.recover();
+  assert.equal(page.requests.length, 2);
+  page.setState(STOPPED);
+  page.requests[1]?.fail();
+  await settle();
+  // why: if a fallback open had started, let it finish so a missing check fails on the count instead of hanging.
+  page.requests[2]?.fail();
+  await recovered;
+  assert.equal(page.requests.length, 2);
+  assert.deepEqual(page.notes, []);
+  assert.equal(page.openTracks(), 0);
+});
+
+test("page unplug recovery with the real mic switch: losing capture while the USB mic reopens, then it fails, asks for no fallback mic (R2.1)", async () => {
+  const page = await realListeningPage();
+  const recovered = page.capture.recover();
+  page.setState(OTHER_TAB);
+  page.requests[1]?.fail();
+  await settle();
+  page.requests[2]?.fail();
+  await recovered;
+  assert.equal(page.requests.length, 2);
+  assert.deepEqual(page.notes, []);
+  assert.equal(page.openTracks(), 0);
+});
+
+for (const outcome of ["opens", "fails"]) {
+  test(`page unplug recovery with the real mic switch: Stop while the fallback mic is opening, then it ${outcome}, shows no note and keeps no mic (R2.1)`, async () => {
+    const page = await realListeningPage();
+    const recovered = page.capture.recover();
+    page.requests[1]?.fail();
+    await settle();
+    assert.equal(page.requests.length, 3);
+    assert.equal(page.requests[2]?.deviceId, "");
+    page.setState(STOPPED);
+    if (outcome === "opens") page.give(page.requests[2]);
+    else page.requests[2]?.fail();
+    await recovered;
+    assert.deepEqual(page.notes, []);
+    assert.equal(page.openTracks(), 0);
+  });
+}

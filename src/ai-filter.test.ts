@@ -162,6 +162,25 @@ test("patient talk with 'teeth' and an unrelated number never calls the AI; a nu
     assert.equal(routes(text), true, text);
 });
 
+test("'tooth number' names the tooth the same way in the parser and the AI filter (R2.2)", () => {
+  for (const text of [
+    "tooth number sixteen buccal three two three",
+    "tooth 16 buccal three two three",
+    "tooth three buccal four three four",
+    "tooth 14 three two three",
+  ])
+    assert.equal(routes(text), true, text);
+  for (const text of [
+    "tooth number minus two buccal three two three",
+    "tooth number minus too buccal three two three",
+    "tooth number three point five buccal three two three",
+    "tooth number 33 buccal three two three",
+    "My teeth hurt for three days",
+    "My teeth are not too sensitive",
+  ])
+    assert.equal(routes(text), false, text);
+});
+
 test("a filter input longer than the cap is dropped without calling OpenAI", async () => {
   let calls = 0;
   const original = globalThis.fetch;

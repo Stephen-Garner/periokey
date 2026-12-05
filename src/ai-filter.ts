@@ -93,18 +93,14 @@ export function needsAiFilter(text: string, parseResult: ParseResult): boolean {
     .split(/\s+/)
     .filter((word) => word.length > 0);
   const has = (set: Set<string>): boolean => words.some((w) => set.has(w));
-  // why: a depth the fixed rules refused (16, 0, -2, 3.5) stays refused; the AI must never turn it into keys. Only a whole tooth number 1 to 32 after "tooth" ("tooth sixteen") is not a depth.
+  // why: a depth the fixed rules refused (16, 0, -2, 3.5) stays refused; the AI must never turn it into keys. Only a tooth number the parser marked ("tooth sixteen", "tooth number sixteen") is not a depth.
   const badDepth = tokens.some(
     (token, i) =>
       (token.kind === "out_of_range" ||
         (token.kind === "number" &&
           (token.strong || afterNumber(tokens, i)) &&
           (token.value < MIN_DEPTH || token.value > MAX_DEPTH))) &&
-      !(
-        afterToothWord(tokens[i - 1]) &&
-        token.kind === "number" &&
-        isTooth(token.value)
-      ),
+      !toothNumber(token),
   );
   if (badDepth) return false;
   // why: sound-alikes ("to", "for") fill ordinary talk, so "I need to change my appointment" never counts as a number.
@@ -131,10 +127,6 @@ export function needsAiFilter(text: string, parseResult: ParseResult): boolean {
   return depths === 1 && parseResult.actions.length === 1 && weak && !unknown;
 }
 
-const afterToothWord = (token: Token | undefined): boolean =>
-  token?.kind === "unknown" &&
-  (token.word === "tooth" || token.word === "teeth");
-
 type Token = ReturnType<typeof tokenize>[number];
 
 // why: "oh" after spoken depths ("three two three oh") is a zero in a depth spot, not the start of a correction like "oh undo that".
@@ -147,19 +139,13 @@ const afterNumber = (tokens: Token[], i: number): boolean => {
   return false;
 };
 
-// why: "tooth 16", "tooth number three", or "teeth um fourteen": a strong number right after the tooth word names the tooth.
+// why: the parser marks a whole number 1 to 32 said after "tooth" or "teeth" (fillers and one "number" allowed between) as a tooth; one shared rule.
+const toothNumber = (token: Token): boolean =>
+  token.kind === "number" && token.tooth === true;
+
+// why: "tooth 16", "tooth number three", or "teeth um fourteen" names the tooth.
 function namedTooth(tokens: Token[]): boolean {
-  return tokens.some((token, i) => {
-    if (!afterToothWord(token)) return false;
-    const next = tokens
-      .slice(i + 1)
-      .find(
-        (later) =>
-          later.kind !== "filler" &&
-          !(later.kind === "unknown" && later.word === "number"),
-      );
-    return next !== undefined && strongNumber(next);
-  });
+  return tokens.some(toothNumber);
 }
 
 const strongNumber = (token: Token): boolean =>

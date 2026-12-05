@@ -341,6 +341,46 @@ test("live: a signed or decimal tooth number with a sound-alike, or patient talk
   }
 });
 
+test("live: 'tooth number' with a bad number never reaches the AI and types nothing, while 'tooth number sixteen' goes to the AI, with the AI on or off (R2.2)", async () => {
+  for (const aiFilter of ["off", "on"]) {
+    const speech = fakeSpeech();
+    const typed: Keystroke[][] = [];
+    const asked: string[] = [];
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, AI_FILTER: aiFilter }),
+      profiles,
+      emit() {},
+      makeInjector: () => fakeInjector(typed),
+      openAiConnect: speech.connect,
+      filter: async (_key, _model, text): Promise<ParseResult> => {
+        asked.push(text);
+        return { status: "accept", actions: [{ type: "depth", value: 3 }] };
+      },
+    });
+    try {
+      engine.toggle();
+      await until(() => engine.isListening());
+      speech.say("tooth number minus two buccal three two three");
+      speech.say("tooth number 33 buccal three two three");
+      if (aiFilter === "off")
+        speech.say("tooth number sixteen buccal three two three");
+      speech.say("four");
+      await until(() => typed.length === 1);
+      assert.deepEqual(asked, [], aiFilter);
+      assert.deepEqual(typed, [[{ key: "4", mods: [] }]], aiFilter);
+      if (aiFilter === "on") {
+        speech.say("tooth number sixteen buccal three two three");
+        await until(() => typed.length === 2);
+        assert.deepEqual(asked, [
+          "tooth number sixteen buccal three two three",
+        ]);
+      }
+    } finally {
+      engine.close();
+    }
+  }
+});
+
 test("live: talk about teeth around 'not' never reaches the AI, while a spoken 'no' edit still does", async () => {
   const speech = fakeSpeech();
   const typed: Keystroke[][] = [];

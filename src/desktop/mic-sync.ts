@@ -158,7 +158,7 @@ export type PageMic = { deviceId?: string; close(): void };
 
 export type MicSwitch<M extends PageMic> = {
   open(deviceId: string): Promise<boolean>;
-  recover(chosen: string): Promise<void>;
+  recover(chosen: string, live?: () => boolean): Promise<void>;
   deviceChange(availableIds: string[], chosen: string): Promise<void>;
   current(): M | null;
   close(): void;
@@ -200,8 +200,11 @@ export function createMicSwitch<M extends PageMic>(deps: {
     deps.onBlocked();
   }
 
-  // why: the open mic ended (USB unplug): reopen the chosen mic, else the system default.
-  async function recover(chosen: string): Promise<void> {
+  // why: the open mic ended (USB unplug): reopen the chosen mic, else the system default. Once live() is false (Stop, capture lost) it asks for no fallback mic and shows no note or pause.
+  async function recover(
+    chosen: string,
+    live: () => boolean = () => true,
+  ): Promise<void> {
     // why: drop the ended mic first, so an overlapping device change never mistakes it for a working mic.
     mic?.close();
     mic = null;
@@ -209,10 +212,11 @@ export function createMicSwitch<M extends PageMic>(deps: {
       await open(chosen);
       return;
     } catch {}
+    if (!live()) return;
     try {
-      if (await open("")) deps.onFallback();
+      if ((await open("")) && live()) deps.onFallback();
     } catch {
-      blocked();
+      if (live()) blocked();
     }
   }
 
@@ -299,8 +303,8 @@ export function createPageCapture(deps: {
   open(restart: boolean): Promise<void>;
   micStarted(): boolean;
   close(): void;
-  // why: reopen after the open mic ended, and switch back to the saved USB mic; both keep the working mic until the new one opens.
-  recover(): Promise<void>;
+  // why: reopen after the open mic ended, and switch back to the saved USB mic; both keep the working mic until the new one opens. live() turns false on Stop or capture loss.
+  recover(live: () => boolean): Promise<void>;
   switchBack(availableIds: string[]): Promise<void>;
   onBlocked(): void;
   onError(error: unknown): void;
@@ -379,7 +383,10 @@ export function createPageCapture(deps: {
     if (!deps.micStarted()) return;
     // why: the ended mic is gone; after Stop or capture loss nothing reopens, and the next Start opens a fresh mic.
     if (!owns() || !listening()) return deps.close();
-    await replace(deps.recover);
+    const notStopped = starts.begin();
+    const own = owned.begin();
+    const live = (): boolean => notStopped() && own() && owns() && listening();
+    await replace(() => deps.recover(live));
   }
 
   async function deviceChange(availableIds: string[]): Promise<void> {
