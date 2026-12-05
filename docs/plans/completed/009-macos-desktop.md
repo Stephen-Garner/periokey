@@ -1,17 +1,18 @@
 ---
 id: 9
-status: in_review
+status: done
 depends_on: [4, 6, 8]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
 tests: [src/desktop/host.test.ts, src/desktop/onboarding.test.ts, src/version-sync.test.ts]
-code: [src-tauri/src/keys.rs, src-tauri/tauri.conf.json, src/desktop/host.ts, src/desktop/onboarding.ts, src/desktop/settings.ts, src/version-sync.ts, .github/workflows/ci.yml, .github/workflows/release.yml]
+code: [src-tauri/src/keys.rs, src-tauri/tauri.conf.json, src-tauri/Info.plist, src/desktop/host.ts, src/desktop/onboarding.ts, src/desktop/settings.ts, src/version-sync.ts, .github/workflows/ci.yml, .github/workflows/release.yml]
 log: docs/plans/logs/009-macos-desktop.md
 invariants: [INV-1, INV-3, INV-4]
 risk: normal
 undo: revert the Task 1 and Task 2 merge commits
 owns: [src-tauri/src/keys.rs, src-tauri/tauri.conf.json, src-tauri/Info.plist, src/desktop/, src/version-sync.ts, src/version-sync.test.ts, .github/workflows/ci.yml, .github/workflows/release.yml]
 proof: cargo test --locked and cargo fmt --check in src-tauri/, pnpm test, pnpm run check:version, pnpm run build:desktop, node scripts/merge-pr.mjs --check, and green ubuntu-latest, windows-latest, and macos-latest cargo test + Tauri .dmg build in GitHub Actions ci.yml
+matched_plan: yes
 ---
 
 # 009: macOS native desktop focus check, CGEvent key injection, and macOS .dmg CI and release builds
@@ -22,11 +23,11 @@ Enable safe, PHI-free Live charting and onboarding on the macOS desktop app usin
 
 ## Done when
 
-- [ ] `src-tauri/src/keys.rs` implements a native `#[cfg(target_os = "macos")]` backend via direct Apple framework FFI (`ApplicationServices`, `CoreGraphics`, `CoreFoundation`, `proc_pidpath`, zero new crates) with `AXIsProcessTrusted()`, PHI-free frontmost executable/focused-window verification (`INV-3`), pre-phrase and per-key PID + focus + physical-modifier guards, and PID-bound `CGEventPostToPid` key delivery (`INV-4`) for digits, characters, modifiers (`ctrl`, `alt`, `shift`), and named keys (`backspace`, `delete`, arrows, `tab`, `enter`, `space`, `f1` to `f12`).
-- [ ] `ForegroundReport` includes `accessibility_granted: Option<bool>` (`accessibilityGranted`), `desktopInjectorFor` enables `desktopInjector` on macOS and Windows (keeping Linux/unknown unsupported), and `src/desktop/onboarding.ts` + `src/desktop/settings.ts` show clear Accessibility guidance without Windows UIPI noise and block `markTarget` when Accessibility is off.
-- [ ] `src-tauri/Info.plist` declares `NSMicrophoneUsageDescription`, `src-tauri/tauri.conf.json` configures macOS bundle targets (`dmg`, `app`) and `bundle.macOS.minimumSystemVersion`, and `src/version-sync.ts` + `src/version-sync.test.ts` validate those macOS metadata fields.
-- [ ] Pure macOS keycode/flag mapping, `ForegroundReport` Accessibility serialization, PHI-free macOS path handling, `desktopInjectorFor`, `onboarding.ts`, and `version-sync.ts` are covered by Rust (`cargo test --locked`) and Node (`pnpm test`) tests on every OS.
-- [ ] `.github/workflows/ci.yml` adds a `macos-latest` job (`check:version`, `pnpm test`, `build:desktop`, `cargo fmt --check`, `cargo test --locked`, unsigned `.dmg` build + artifact upload) and `.github/workflows/release.yml` adds a `macos` release job (`needs: windows`) publishing `.dmg` and signed updater artifacts on `v*` tags; all CI jobs pass green.
+- [x] `src-tauri/src/keys.rs` implements a native `#[cfg(target_os = "macos")]` backend via direct Apple framework FFI (`ApplicationServices`, `CoreGraphics`, `CoreFoundation`, `proc_pidpath`, zero new crates) with `AXIsProcessTrusted()`, PHI-free frontmost executable/focused-window verification (`INV-3`), pre-phrase and per-key PID + focus + physical-modifier guards, and PID-bound `CGEventPostToPid` key delivery (`INV-4`) for digits, characters, modifiers (`ctrl`, `alt`, `shift`), and named keys (`backspace`, `delete`, arrows, `tab`, `enter`, `space`, `f1` to `f12`).
+- [x] `ForegroundReport` includes `accessibility_granted: Option<bool>` (`accessibilityGranted`), `desktopInjectorFor` enables `desktopInjector` on macOS and Windows (keeping Linux/unknown unsupported), and `src/desktop/onboarding.ts` + `src/desktop/settings.ts` show clear Accessibility guidance without Windows UIPI noise and block `markTarget` when Accessibility is off.
+- [x] `src-tauri/Info.plist` declares `NSMicrophoneUsageDescription`, `src-tauri/tauri.conf.json` configures macOS bundle targets (`dmg`, `app`) and `bundle.macOS.minimumSystemVersion`, and `src/version-sync.ts` + `src/version-sync.test.ts` validate those macOS metadata fields.
+- [x] Pure macOS keycode/flag mapping, `ForegroundReport` Accessibility serialization, PHI-free macOS path handling, `desktopInjectorFor`, `onboarding.ts`, and `version-sync.ts` are covered by Rust (`cargo test --locked`) and Node (`pnpm test`) tests on every OS.
+- [x] `.github/workflows/ci.yml` adds a `macos-latest` job (`check:version`, `pnpm test`, `build:desktop`, `cargo fmt --check`, `cargo test --locked`, unsigned `.dmg` build + artifact upload) and `.github/workflows/release.yml` adds a `macos` release job (`needs: windows`) publishing `.dmg` and signed updater artifacts on `v*` tags; all CI jobs pass green.
 
 ## Not in this slice
 
@@ -64,4 +65,8 @@ Enable safe, PHI-free Live charting and onboarding on the macOS desktop app usin
 Task 1 (`009-1`, PR #118):
 Round 1 (2026-12-04): reviewed 6752e99, changes needed, 3 important (Astra receipt 009-1-066c7dd3.json) and 1 important, 3 nit (Neon High).
 Round 2 (2026-12-04): reviewed 0be9a5e, changes needed, 1 important (Astra receipt 009-1-11e78d44.json) and 0 important, 0 nit (Neon High approve).
-Round 3 (2026-12-04): reviewed b6ea46e, approve, 0 findings (Astra receipt 009-1-e24fcdc4.json + Neon High, LEVEL standard, 3 weakenings allowed).
+Round 3 (2026-12-04): reviewed b6ea46e, approve, 0 findings (Astra receipt 009-1-e24fcdc4.json + Neon High, LEVEL standard, 3 weakenings allowed). Merged PR #118 at 2002f9b.
+
+Task 2 (`009-2`, PR #125):
+Round 1 (2026-12-04): reviewed f2c69b9, approve, 0 findings (Astra receipt 009-2-717257b9.json, 2 weakenings allowed, LEVEL standard; Actions run 47455388795 green on ubuntu-latest, windows-latest, and macos-latest). Merged PR #125 at 54087b7.
+Review: approved by codex/gpt-6.2-astra on 2026-12-04
