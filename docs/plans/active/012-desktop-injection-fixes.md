@@ -50,6 +50,9 @@ Fix all Area B security and spec-compliance sweep findings across Windows/macOS 
 - 2026-12-04 (builder 012-1): `move_old_keys` now also finds a key nested anywhere (after `env` and the top level), so the recursive strip never drops a key that was not first saved in the credential store.
 - 2026-12-04 (builder 012-1): `show_settings` and `hide_pill` are pill-only over IPC; the tray now calls a plain Rust `open_settings` function, so it is unaffected. `load_settings` also drops any `plaintextKeyRemaining`/`migrationError` found in the file, so a hand-edited flag can never block Live mode.
 - 2026-12-04 (builder 012-1): `win-helper.ps1` reads stdin on a background C# thread (`PkIn`). Each line keeps the count of `S` lines read before it, so only a Stop sent after a phrase stops it. While keys type, the helper still watches the hotkey and prints H/HR, so PerioKey can send S. The PowerShell send step still waits after the final key (only the Rust path drops that wait); the delay is capped at 1000 ms in both.
+- 2026-12-04 (builder 012-1 R1): `keys::queue_test_send` takes the key test's run number, then hands the typing to `spawn_blocking`, so a Cancel that lands while the test waits for a worker thread stops it before key 0. A Cancel that reaches Rust before the `test_send_keys` call itself is still missed (unchanged from above).
+- 2026-12-04 (builder 012-1 R1): `win-helper.ps1` `RunKeys` takes a `pause` that runs before each key after the first, ahead of that key's Stop, focus, and modifier checks, so focus is still checked right before the key. `WaitBetweenKeys` cuts the wait into 10 ms slices that watch the hotkey and Stop. The PowerShell path now also skips the wait after the final key.
+- 2026-12-04 (builder 012-1 R1): Lone UTF-16 surrogates are refused in keys and in both matches (`\p{Cs}`); paired surrogates (emoji) in a match stay allowed.
 
 ## Review
 

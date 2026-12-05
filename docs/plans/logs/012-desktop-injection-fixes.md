@@ -30,3 +30,21 @@ Runs: `cargo fmt --check` pass; `cargo test --locked` 81 passed, 0 warnings (mac
 - Traps: the typing lock is one static per process, so a Rust test that calls the real `send_keys`/`test_send_keys` past key checks should be the only one doing so; new lock tests use their own static.
 
 - 2026-12-04 (head agent): Task 1 Round 1 dual blind review on PR #150 (`a85955c`) completed. Gemini 4 Neon High approved (`0 important, 2 nit`, `LEVEL: deep`, `SECURITY: clear`, weakening allowed). Codex Astra (`docs/receipts/012-1-8a363cda.json`, `LEVEL: deep`, `SECURITY: open`, weakening allowed) returned 4 important findings (`R1.1` Windows `-SelfTest` Hashtable `.Keys` collision caught by Windows CI, `R1.2` `test_send_keys` run-number race before `spawn_blocking`, `R1.3` `win-helper.ps1` inter-key sleep missing brief Stop hotkey press/release, `R1.4` lone UTF-16 surrogate in `src/injector.ts`). Recorded findings in `docs/plans/logs/012-desktop-injection-fixes/head-t1-r1-findings.md` and launching fresh Claude Opus 5.5 (`fastMode: true`) builder for Round 1 fixes.
+
+## 2026-12-04 builder: Task 1 (012-1) Round 1 review fixes R1.1 to R1.5
+
+Product commit: 8840018. Branch: `build/012-rust-injection-fixes` (worked on local `build/012-rust-injection-fixes-r1`, `origin/main` merged in first). Answers: `docs/findings/build-012-rust-injection-fixes.md`.
+
+- Done R1.1: `-SelfTest` reads `$case.ContainsKey("keys")`, and every case now also checks the exact keys sent. Partly proven: no PowerShell on this Mac, so Windows CI must run `-SelfTest` (test "the real Windows helper passes its self-test").
+- Done R1.2: `keys::queue_test_send` takes the run number before `spawn_blocking`. Test `a_key_test_cancelled_while_it_waits_for_its_worker_types_nothing`; with the number taken inside the worker it fails (`OK`, want `STOPPED 0`).
+- Done R1.3: `RunKeys` gets a `pause` before each key after the first (ahead of that key's checks); `WaitBetweenKeys` waits in 10 ms slices that watch the hotkey and Stop. New `-SelfTest` cases "hotkey tapped during a wait" (`STOPPED 1`) and "waits between keys" (slices 10,10,5 twice, none after the last key). The structural test in `src/injector.test.ts` fails with the old single `Start-Sleep`.
+- Done R1.4: `validKeystroke` and `validTarget` refuse `\p{Cs}`. Test "a lone UTF-16 surrogate in a key or a match rejects the whole phrase and sends nothing" fails without it.
+- Done R1.5: both `send_checked` paths skip `thread::sleep` when the pause is zero. No test (a zero sleep has no visible effect); Windows code not compiled here.
+
+Runs: `cargo fmt --check` pass; `cargo test --locked` 82 passed, 0 warnings (macOS); `node --test src/injector.test.ts` 37 passed; `pnpm test` 549 passed (test slot); `pnpm run check:version` pass; `pnpm run build:desktop` pass; `node scripts/merge-pr.mjs --check --fast` all 12 passed. New weakening reason added to `docs/weakenings/build-012-rust-injection-fixes.md` (RunKeys pattern now includes the pause line).
+
+### Handoff
+
+- Files: `src-tauri/src/keys.rs` (`queue_run`, `queue_test_send`, zero-sleep guard, new test), `src-tauri/src/lib.rs` (`test_send_keys` uses `queue_test_send`), `src/win-helper.ps1` (`pause`, `WaitBetweenKeys`, SelfTest fixes), `src/injector.ts`, `src/injector.test.ts`, findings and weakenings files.
+- Not checked here: Windows Rust and the PowerShell/C# still compile and run only on Windows CI. Reviewers should read the new `-SelfTest` block and `WaitBetweenKeys` closely.
+- Trap: in `src/injector.test.ts`, removing a key check makes the rejection tests hang (the fake helper never replies), so run proofs with `--test-timeout`.
