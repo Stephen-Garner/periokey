@@ -252,3 +252,20 @@ test("chatter with no depth run stays ignored, and a clean run in chatter still 
   assert.deepEqual(accepted("open wider three two three"), depths(3, 2, 3));
   assert.deepEqual(accepted("buccal three two three"), depths(3, 2, 3));
 });
+
+test("a tooth number is read whole, so a bad one rejects the phrase instead of typing its digits", () => {
+  for (const text of [
+    "tooth 33 buccal three two three",
+    "tooth thirty-three buccal three two three",
+    "tooth thirty three buccal three two three",
+    "teeth 40 buccal three two three",
+    "tooth 0 buccal three two three",
+    "tooth 323 buccal three two three",
+  ])
+    assertStatus(text, "reject");
+  // why: a small tooth number is still a depth-sized word, so the run after it types as before.
+  assert.deepEqual(accepted("tooth 5 buccal three two three"), depths(3, 2, 3));
+  // why: away from "tooth", "33" and "thirty three" still split into depths.
+  assert.deepEqual(accepted("33 2"), depths(3, 3, 2));
+  assert.deepEqual(accepted("thirty three two"), depths(3, 3, 2));
+});

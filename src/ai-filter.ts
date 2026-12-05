@@ -1,6 +1,7 @@
 import {
   MAX_DEPTH,
   MAX_DEPTHS_PER_PHRASE,
+  MAX_TOOTH,
   MIN_DEPTH,
   tokenize,
   type Action,
@@ -46,7 +47,6 @@ const TOOTH_WORDS = new Set([
 // why: the request holds the phrase and up to 3 recent phrases; anything longer is not a spoken chart edit.
 export const MAX_FILTER_INPUT_CHARS = 2000;
 const MAX_BACKS = 12;
-const MAX_TOOTH = 32;
 // why: each side of a tooth has 3 sites, so a named-tooth edit holds 1 to 3 depths and never spills onto the other side.
 const SITES_PER_SURFACE = 3;
 const MAX_COUNTS: Partial<Record<Action["type"], number>> = {
@@ -97,7 +97,11 @@ export function needsAiFilter(text: string, parseResult: ParseResult): boolean {
         (token.kind === "number" &&
           (token.strong || afterNumber(tokens, i)) &&
           (token.value < MIN_DEPTH || token.value > MAX_DEPTH))) &&
-      !(afterToothWord(tokens[i - 1]) && isTooth(toothNumber(token))),
+      !(
+        afterToothWord(tokens[i - 1]) &&
+        token.kind === "number" &&
+        isTooth(token.value)
+      ),
   );
   if (badDepth) return false;
   const hasNumber = tokens.some(
@@ -141,38 +145,33 @@ const afterNumber = (tokens: Token[], i: number): boolean => {
   return false;
 };
 
-const TOOTH_NUMBER_WORDS: Record<string, number> = {
-  sixteen: 16,
-  seventeen: 17,
-  eighteen: 18,
-  nineteen: 19,
-  twenty: 20,
-  thirty: 30,
-};
+const strongNumber = (token: Token): boolean =>
+  token.kind === "number" && token.strong;
 
-// why: the value a token after "tooth" names; signed or decimal text ("-2", "3.5") gives NaN, so it is never a tooth.
-function toothNumber(token: Token | undefined): number {
-  if (token?.kind === "number") return token.value;
-  if (token?.kind !== "out_of_range") return Number.NaN;
-  if (/^\d+$/.test(token.word)) return Number(token.word);
-  return Object.hasOwn(TOOTH_NUMBER_WORDS, token.word)
-    ? (TOOTH_NUMBER_WORDS[token.word] ?? Number.NaN)
-    : Number.NaN;
-}
+// why: a surface or edit word names a chart spot; bare "tooth" or "teeth" is everyday talk ("my front teeth do not touch").
+const chartCue = (token: Token): boolean =>
+  strongNumber(token) ||
+  (token.kind === "unknown" &&
+    ((TOOTH_WORDS.has(token.word) &&
+      token.word !== "tooth" &&
+      token.word !== "teeth") ||
+      EDIT_CUES.has(token.word)));
 
-const strongSide = (token: Token): boolean =>
-  (token.kind === "number" && token.strong) ||
-  (token.kind === "unknown" && TOOTH_WORDS.has(token.word));
-
-// why: "three two three, no, four" is a spoken edit; sound-alikes ("to", "for") around "not" in "I have to leave, not stay for lunch" are talk, so both sides need a strong number or tooth word.
+// why: "three two three, no, four" is a spoken edit; talk around "not" ("I have to leave, not stay", "my front teeth do not touch my back teeth") is not, so one side needs a strong number and the other a strong number or chart word.
 function clearNegation(tokens: Token[]): boolean {
-  return tokens.some(
-    (token, i) =>
-      token.kind === "unknown" &&
-      (token.word === "no" || token.word === "not") &&
-      tokens.slice(0, i).some(strongSide) &&
-      tokens.slice(i + 1).some(strongSide),
-  );
+  return tokens.some((token, i) => {
+    if (
+      token.kind !== "unknown" ||
+      (token.word !== "no" && token.word !== "not")
+    )
+      return false;
+    const before = tokens.slice(0, i);
+    const after = tokens.slice(i + 1);
+    return (
+      (before.some(strongNumber) && after.some(chartCue)) ||
+      (before.some(chartCue) && after.some(strongNumber))
+    );
+  });
 }
 
 const isDepth = (value: unknown): value is number =>

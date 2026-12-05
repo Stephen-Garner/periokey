@@ -4,7 +4,9 @@ import {
   createLatestRunner,
   createMicSwitch,
   createMicSync,
+  createPageCapture,
   createStartGate,
+  type PageCaptureState,
   startThenSend,
   type MicHandle,
 } from "./mic-sync.ts";
@@ -606,4 +608,189 @@ test("page: a Start left alone opens the mic, keeps it, then sends the toggle on
   // why: a cancel after the toggle went out changes nothing already sent.
   start.gate.cancel();
   assert.deepEqual(start.log, ["open", "opened", "toggle"]);
+});
+
+// why: a fake page: resume and each mic open wait until the test lets them finish; a close shuts the open mic and any mic still opening, like createMicSwitch.
+function fakePage(initial: PageCaptureState | null) {
+  let state = initial;
+  let micStarted = false;
+  let token = 0;
+  const tracks: { open: boolean }[] = [];
+  const resumes: (() => void)[] = [];
+  const opens: (() => void)[] = [];
+  const sent: string[] = [];
+  const blocked: string[] = [];
+  const capture = createPageCapture({
+    state: () => state,
+    resume: () => new Promise<void>((resolve) => resumes.push(resolve)),
+    open: async (restart) => {
+      if (micStarted && !restart) return;
+      micStarted = true;
+      const mine = ++token;
+      await new Promise<void>((resolve) => opens.push(resolve));
+      const track = { open: mine === token };
+      tracks.push(track);
+      if (track.open)
+        for (const other of tracks) if (other !== track) other.open = false;
+    },
+    micStarted: () => micStarted,
+    close: () => {
+      micStarted = false;
+      token += 1;
+      for (const track of tracks) track.open = false;
+    },
+    onBlocked: () => blocked.push("micBlocked"),
+    onError: () => blocked.push("error"),
+  });
+  return {
+    capture,
+    sent,
+    blocked,
+    tracks,
+    openTracks: () => tracks.filter((track) => track.open).length,
+    opensAsked: () => opens.length,
+    // why: like the page's socket handler, which passes the listening value from before this message.
+    setState(next: PageCaptureState) {
+      const was = state?.listening;
+      state = next;
+      capture.onState(was);
+    },
+    resumeAll() {
+      for (const finish of resumes.splice(0)) finish();
+    },
+    openAll() {
+      for (const finish of opens.splice(0)) finish();
+    },
+    start: () => capture.start(() => sent.push("toggle")),
+  };
+}
+
+const OWNER: PageCaptureState = {
+  listening: true,
+  captureOwner: true,
+  provider: "openai",
+};
+const OTHER_TAB: PageCaptureState = {
+  listening: true,
+  captureOwner: false,
+  provider: "openai",
+};
+
+test("page state: an automatic start whose tab loses capture while audio resumes opens no mic", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.setState(OTHER_TAB);
+  page.resumeAll();
+  await settle();
+  // why: if a mic open had started, let it finish so a missing check fails on the count instead of hanging.
+  page.openAll();
+  await settle();
+  assert.equal(page.opensAsked(), 0);
+  assert.equal(page.openTracks(), 0);
+});
+
+test("page state: an automatic start whose tab loses capture while the mic opens keeps no mic", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  assert.equal(page.opensAsked(), 1);
+  page.setState(OTHER_TAB);
+  page.openAll();
+  await settle();
+  assert.equal(page.openTracks(), 0);
+  assert.deepEqual(page.blocked, []);
+});
+
+test("page state: an automatic start left alone opens one mic and keeps it", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  // why: a repeated listening state while the first start waits opens no second mic.
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await settle();
+  assert.equal(page.tracks.length, 1);
+  assert.equal(page.openTracks(), 1);
+});
+
+test("page state: a stop while an automatic start resumes audio opens no mic", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.setState({ ...OWNER, listening: false });
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await settle();
+  assert.equal(page.opensAsked(), 0);
+});
+
+test("page mic change: a switch whose tab loses capture while audio resumes opens no mic", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await settle();
+  assert.equal(page.openTracks(), 1);
+  const switched = page.capture.switchMic();
+  page.setState(OTHER_TAB);
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await switched;
+  assert.equal(page.tracks.length, 1);
+  assert.equal(page.openTracks(), 0);
+});
+
+test("page mic change: a switch whose tab loses capture while the new mic opens keeps no mic", async () => {
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await settle();
+  const switched = page.capture.switchMic();
+  page.resumeAll();
+  await settle();
+  assert.equal(page.opensAsked(), 1);
+  page.setState(OTHER_TAB);
+  page.openAll();
+  await switched;
+  assert.equal(page.tracks.length, 2);
+  assert.equal(page.openTracks(), 0);
+  assert.deepEqual(page.blocked, []);
+});
+
+test("page mic change: a switch left alone replaces the mic, and with no mic started does nothing", async () => {
+  const idle = fakePage({ ...OWNER, listening: false });
+  await idle.capture.switchMic();
+  assert.equal(idle.opensAsked(), 0);
+  const page = fakePage(null);
+  page.setState(OWNER);
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await settle();
+  const switched = page.capture.switchMic();
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await switched;
+  assert.equal(page.tracks.length, 2);
+  assert.equal(page.tracks[1]?.open, true);
+  assert.equal(page.openTracks(), 1);
+});
+
+test("page Start: a button Start whose tab loses capture while audio resumes opens no mic and sends nothing", async () => {
+  const page = fakePage({ ...OWNER, listening: false });
+  const started = page.start();
+  page.setState({ ...OTHER_TAB, listening: false });
+  page.resumeAll();
+  await settle();
+  page.openAll();
+  await started;
+  assert.equal(page.opensAsked(), 0);
+  assert.deepEqual(page.sent, []);
 });

@@ -18,6 +18,7 @@ export type ParseResult =
 export const MIN_DEPTH = 1;
 export const MAX_DEPTH = 15;
 export const MAX_DEPTHS_PER_PHRASE = 48;
+export const MAX_TOOTH = 32;
 // why: inside chatter, only a run this long counts, so "I have two kids" never types.
 export const MIN_RUN_IN_CHATTER = 3;
 
@@ -197,6 +198,42 @@ function tokenizeWord(word: string): Token[] {
 
 type Word = { text: string; signedOrDecimal: boolean };
 
+const TOOTH_NAMES = new Set(["tooth", "teeth"]);
+const TEENS: Record<string, number> = {
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+};
+
+// why: the whole number said at words[i] ("33", "thirty three", "forty"), read before any digit or tens split; null when no number starts there.
+function wholeNumberAt(
+  words: Word[],
+  i: number,
+): { value: number; text: string; length: number } | null {
+  const word = words[i];
+  if (!word || word.signedOrDecimal) return null;
+  if (/^\d+$/.test(word.text))
+    return { value: Number(word.text), text: word.text, length: 1 };
+  const tens = lookup(TENS, word.text);
+  if (tens !== undefined) {
+    const next = words[i + 1];
+    const ones =
+      next && !next.signedOrDecimal
+        ? lookup(NUMBER_WORDS, next.text)
+        : undefined;
+    if (ones !== undefined && ones >= 1 && ones <= 9)
+      return {
+        value: tens * 10 + ones,
+        text: `${word.text} ${next?.text}`,
+        length: 2,
+      };
+    return { value: tens * 10, text: word.text, length: 1 };
+  }
+  const value = lookup(NUMBER_WORDS, word.text) ?? lookup(TEENS, word.text);
+  return value === undefined ? null : { value, text: word.text, length: 1 };
+}
+
 function splitWords(text: string): Word[] {
   const words: Word[] = [];
   text
@@ -224,6 +261,19 @@ export function tokenize(text: string): Token[] {
     const current = words[i];
     if (current?.signedOrDecimal) {
       tokens.push({ kind: "out_of_range", word: current.text });
+      continue;
+    }
+    // why: "tooth 33" or "tooth thirty-three" names no tooth; read whole, it is never split into the depths 3 and 3.
+    const whole = TOOTH_NAMES.has(words[i - 1]?.text ?? "")
+      ? wholeNumberAt(words, i)
+      : null;
+    if (whole) {
+      tokens.push(
+        whole.value >= 1 && whole.value <= MAX_TOOTH
+          ? { kind: "number", value: whole.value, strong: true }
+          : { kind: "out_of_range", word: whole.text },
+      );
+      i += whole.length - 1;
       continue;
     }
     const word = current?.text ?? "";

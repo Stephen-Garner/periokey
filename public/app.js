@@ -10,8 +10,7 @@ import { matchesBrowserHotkey } from "./hotkey.js";
 import {
   createLatestRunner,
   createMicSwitch,
-  createStartGate,
-  startThenSend,
+  createPageCapture,
 } from "./mic-sync.js";
 
 const SAMPLE_RATE = 24000;
@@ -190,11 +189,6 @@ async function resumeAudio() {
   if (ctx.state !== "running") throw new Error("audio is blocked");
 }
 
-async function startMic(restart = false) {
-  await resumeAudio();
-  await openChosenMic(restart);
-}
-
 async function openChosenMic(restart = false) {
   if (!state || state.provider === "none") return;
   if (micStarted && !restart) return;
@@ -249,35 +243,30 @@ function sendJson(message) {
     socket.send(JSON.stringify(message));
 }
 
-// why: a pending Start is cancelled when another tab takes capture or listening changes (see the state handler).
-const starts = createStartGate();
+// why: every mic open (Start, the automatic start on a listening state, a mic change) is cancelled when another tab takes capture, so this tab opens and keeps no mic.
+const capture = createPageCapture({
+  state: () => state,
+  resume: resumeAudio,
+  open: (restart) => openChosenMic(restart),
+  micStarted: () => micStarted,
+  close: () => {
+    micStarted = false;
+    mics.close();
+  },
+  onBlocked: () => sendJson({ type: "micBlocked" }),
+  onError: (error) => showNote(`Microphone error: ${error.message}`),
+});
 
 // why: Start opens the mic first, then sends; a Start cancelled while waiting sends nothing and keeps no mic.
-async function startThen(message) {
-  const live = starts.begin();
-  try {
-    await startThenSend({
-      live,
-      resume: resumeAudio,
-      open: () => openChosenMic(),
-      close: () => {
-        // why: a tab that lost capture shuts the mic it just opened; the owner keeps it, as after a plain Stop.
-        if (state?.captureOwner !== false) return;
-        micStarted = false;
-        mics.close();
-      },
-      send: () => {
-        // why: in hold mode a release while the mic was opening already ended this press.
-        const released =
-          message.type === "hotkeyPress" &&
-          state.hotkeyMode === "hold" &&
-          heldKey === null;
-        if (!released) sendJson(message);
-      },
-    });
-  } catch (error) {
-    if (live()) showNote(`Microphone error: ${error.message}`);
-  }
+function startThen(message) {
+  return capture.start(() => {
+    // why: in hold mode a release while the mic was opening already ended this press.
+    const released =
+      message.type === "hotkeyPress" &&
+      state.hotkeyMode === "hold" &&
+      heldKey === null;
+    if (!released) sendJson(message);
+  });
 }
 
 async function toggle() {
@@ -457,18 +446,8 @@ socket.addEventListener("message", ({ data }) => {
   if (message.type === "state") {
     const wasListening = state?.listening;
     state = message;
-    if (state.captureOwner === false || state.listening !== wasListening)
-      starts.cancel();
     renderState();
-    // why: another tab holds capture, so this tab's mic closes, including one still opening.
-    if (state.captureOwner === false && micStarted) {
-      micStarted = false;
-      mics.close();
-    }
-    if (state.listening && state.captureOwner && state.provider !== "none")
-      startMic().catch(() => {
-        if (state?.captureOwner !== false) sendJson({ type: "micBlocked" });
-      });
+    capture.onState(wasListening);
   } else if (message.type === "earcon") {
     earcon(message.kind);
   } else if (message.type === "entry") {
@@ -497,10 +476,7 @@ el("micDevice").addEventListener("change", (event) => {
   try {
     localStorage.setItem("micDevice", chosenMic);
   } catch {}
-  if (micStarted)
-    startMic(true).catch((error) =>
-      showNote(`Microphone error: ${error.message}`),
-    );
+  void capture.switchMic();
 });
 navigator.mediaDevices.addEventListener(
   "devicechange",

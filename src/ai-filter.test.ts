@@ -80,12 +80,19 @@ test("a phrase holding a depth the fixed rules refused never calls the AI, even 
     "tooth 0 buccal three two three",
     "tooth 3.5 buccal three two three",
     "tooth forty buccal three two three",
+    "tooth 33 buccal three two three",
+    "tooth thirty-three buccal three two three",
+    "tooth thirty three buccal three two three",
+    "teeth 99 buccal three two three",
   ])
     assert.equal(routes(text), false, text);
   // why: the tooth exception and a leading "oh" still reach the AI.
   for (const text of [
     "tooth 16 buccal three two three",
     "tooth thirty two buccal three two three",
+    "tooth thirty-two buccal three two three",
+    "tooth 32 buccal three two three",
+    "tooth 1 buccal three two three",
     "oh undo that and put four",
   ])
     assert.equal(routes(text), true, text);
@@ -96,6 +103,8 @@ test("sound-alikes around no or not in ordinary talk never call the AI; a clear 
     "I have to leave, not stay for lunch",
     "try to not open too wide",
     "remember to not rinse for an hour",
+    "My front teeth do not touch my back teeth",
+    "my tooth is not sore",
   ])
     assert.equal(routes(text), false, text);
   for (const text of [

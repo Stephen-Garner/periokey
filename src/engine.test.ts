@@ -214,6 +214,70 @@ test("live: a trailing 'oh', a bad tooth number, or talk around 'not' never reac
   }
 });
 
+test("live: a tooth number above 32 never reaches the AI and types nothing, with the AI on or off", async () => {
+  for (const aiFilter of ["off", "on"]) {
+    const speech = fakeSpeech();
+    const typed: Keystroke[][] = [];
+    const asked: string[] = [];
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, AI_FILTER: aiFilter }),
+      profiles,
+      emit() {},
+      makeInjector: () => fakeInjector(typed),
+      openAiConnect: speech.connect,
+      filter: async (_key, _model, text): Promise<ParseResult> => {
+        asked.push(text);
+        return { status: "accept", actions: [{ type: "depth", value: 3 }] };
+      },
+    });
+    try {
+      engine.toggle();
+      await until(() => engine.isListening());
+      speech.say("tooth 33 buccal three two three");
+      speech.say("tooth thirty-three buccal three two three");
+      speech.say("four");
+      await until(() => typed.length === 1);
+      assert.deepEqual(asked, [], aiFilter);
+      assert.deepEqual(typed, [[{ key: "4", mods: [] }]], aiFilter);
+    } finally {
+      engine.close();
+    }
+  }
+});
+
+test("live: talk about teeth around 'not' never reaches the AI, while a spoken 'no' edit still does", async () => {
+  const speech = fakeSpeech();
+  const typed: Keystroke[][] = [];
+  const asked: string[] = [];
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, AI_FILTER: "on" }),
+    profiles,
+    emit() {},
+    makeInjector: () => fakeInjector(typed),
+    openAiConnect: speech.connect,
+    filter: async (_key, _model, text): Promise<ParseResult> => {
+      asked.push(text);
+      return { status: "accept", actions: [{ type: "depth", value: 4 }] };
+    },
+  });
+  try {
+    engine.toggle();
+    await until(() => engine.isListening());
+    speech.say("My front teeth do not touch my back teeth");
+    speech.say("five");
+    await until(() => typed.length === 1);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(typed, [[{ key: "5", mods: [] }]]);
+    speech.say("three, no, four");
+    await until(() => typed.length === 2);
+    speech.say("Three two three, no, four");
+    await until(() => typed.length === 3);
+    assert.deepEqual(asked, ["three, no, four", "Three two three, no, four"]);
+  } finally {
+    engine.close();
+  }
+});
+
 test("live: a spoken 'no' correction after a depth run types nothing with AI off, and goes whole to the AI with AI on", async () => {
   for (const aiFilter of ["off", "on"]) {
     const speech = fakeSpeech();
