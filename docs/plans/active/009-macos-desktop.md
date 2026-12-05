@@ -1,6 +1,6 @@
 ---
 id: 9
-status: in_review
+status: in_progress
 depends_on: [4, 6, 8]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -72,3 +72,4 @@ Enable safe, PHI-free Live charting and onboarding on the macOS desktop app usin
 
 Task 1 (`009-1`, PR #118):
 Round 1 (2026-12-04): reviewed 6752e99, changes needed, 3 important (Astra receipt 009-1-066c7dd3.json) and 1 important, 3 nit (Neon High).
+Round 2 (2026-12-04): reviewed 0be9a5e, changes needed, 1 important (Astra receipt 009-1-11e78d44.json) and 0 important, 0 nit (Neon High approve).
