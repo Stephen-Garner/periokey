@@ -6,5 +6,6 @@
 - src/keymap.test.ts: shipped Generic marks every key unchecked and non-Eaglesoft depths need a checked after-each-depth key (item 7), so the Generic flag test (renamed to say so) and the Generic unverifiedKeysForActions result were tightened.
 - src/stt.test.ts: a failed OpenAI transcription now stops the queue with a failed marker instead of being skipped (sweep item 8, INV-1), so the old "never stalls the queue" collector test was replaced by one that proves later phrases are held back.
 - src/server.test.ts: a new file (item 9); its short waits give a dropped audio chunk time to arrive, so the test can prove it was not forwarded, and its typed array is local to one test; the Live log test sets the profile window name to its title (R1.1).
-- src/parser.test.ts: only new reject cases were added to existing lists (R1.3 no-correction, R1.8 leading bleeding); no assertion was removed or loosened.
-- src/desktop/mic-sync.test.ts: only the two new page helpers were added to the import list and three new tests cover the pending-Start gate (R2.3); no existing assertion changed.
+- src/parser.test.ts: only new reject cases were added to existing lists (R1.3 no-correction, R1.8 leading bleeding); no assertion was removed or loosened. R3.1 added one whole new test for tooth numbers read whole.
+- src/desktop/mic-sync.test.ts: only the two new page helpers were added to the import list and three new tests cover the pending-Start gate (R2.3); no existing assertion changed. R3.3 added createPageCapture and PageCaptureState to the import list and new tests for it; no existing assertion changed.
+- src/page-modules.test.ts: one assertion was added that the page module exports createPageCapture (R3.3); nothing was removed or loosened.
