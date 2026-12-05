@@ -1,6 +1,6 @@
 ---
 id: 13
-status: in_review
+status: in_progress
 depends_on: [2, 3, 4, 5, 6, 7, 8, 9, 11, 12]
 builder: "claude/claude-opus-5-5"
 reviewer: "antigravity/gemini-4-neon"
@@ -46,3 +46,6 @@ Ship a turnkey Office Deployment Guide (`docs/office-setup.md`), accurate `READM
 - Pin third-party actions in both `.github/workflows/release.yml` and `.github/workflows/ci.yml` to immutable 40-character commit SHAs resolved directly from GitHub (`gh api`) with trailing version comments, so supply-chain pinning is verified live by CI on PR merge as well as protecting release tags.
 
 ## Review
+
+Task 1 (`013-1`, PR #161):
+Round 1 (2026-12-05): reviewed a9155ff, changes needed, 1 important, 3 nit (Neon High, LEVEL: standard, SECURITY: clear).
