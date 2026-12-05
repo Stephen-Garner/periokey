@@ -1,0 +1,2 @@
+- .github/workflows/ci.yml: Pins every third-party GitHub Action to its verified immutable 40-char commit SHA with no removed or loosened checks.
+- .github/workflows/release.yml: Pins every third-party GitHub Action to its verified immutable 40-char commit SHA with no removed or loosened release guards.

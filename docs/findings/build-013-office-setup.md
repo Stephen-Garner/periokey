@@ -1,0 +1,4 @@
+- R1.1 macOS checks and messages in section 6: fixed: per-key check now names same program, same focused window with matching title, no held modifiers, and Stop; Accessibility-off messages now match detect, send test, and Live pause.
+- R1.2 focus-loss troubleshooting row: fixed: row quotes both "lost focus after N of M keys" (Live) and "Stopped after N of M keys" (tester or Stop).
+- R1.3 save after capture and hold mode: fixed: hotkey and pedal steps now say to press save.
+- R1.4 speech connection gave up: fixed: row quotes the "did not come back" message and says to check both internet and API key.
