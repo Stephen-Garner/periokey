@@ -35,6 +35,8 @@ export type LocalServerOptions = {
 export type LocalServer = {
   server: Server;
   engine: Engine;
+  // why: tests reach the server-side tab sockets to raise a real socket error.
+  sockets: WebSocketServer;
   listen(port: number): Promise<number>;
   close(): Promise<void>;
 };
@@ -136,12 +138,21 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
       } catch {
         return;
       }
+      const type = (message as { type?: unknown } | null)?.type;
+      // why: only the tab holding the mic may pause it for a blocked mic; another tab's mic error says nothing about the charting tab.
+      if (
+        type === "micBlocked" &&
+        captureOwner !== null &&
+        client !== captureOwner
+      )
+        return;
       const wasListening = engine.isListening();
+      const mayStart =
+        !wasListening && (type === "toggle" || type === "hotkeyPress");
+      // why: set before Start so the very first listening state already names this tab; other tabs never see captureOwner true and open their mic.
+      if (mayStart) captureOwner = client;
       engine.handle(message);
-      if (!wasListening && engine.isListening()) {
-        captureOwner = client;
-        engine.broadcastState();
-      }
+      if (mayStart && !engine.isListening()) captureOwner = null;
     });
     engine.broadcastState();
   });
@@ -149,6 +160,7 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
   return {
     server,
     engine,
+    sockets,
     listen: (port) =>
       new Promise((done, fail) => {
         server.once("error", fail);

@@ -173,7 +173,8 @@ const mics = createMicSwitch({
     showNote("The chosen microphone is unplugged. Using the system default."),
   onBlocked: () => {
     micStarted = false;
-    sendJson({ type: "micBlocked" });
+    // why: a tab that does not hold capture must never pause the tab that does.
+    if (state?.captureOwner !== false) sendJson({ type: "micBlocked" });
   },
 });
 
@@ -418,8 +419,15 @@ socket.addEventListener("message", ({ data }) => {
   if (message.type === "state") {
     state = message;
     renderState();
+    // why: another tab holds capture, so this tab's mic closes, including one still opening.
+    if (state.captureOwner === false && micStarted) {
+      micStarted = false;
+      mics.close();
+    }
     if (state.listening && state.captureOwner && state.provider !== "none")
-      startMic().catch(() => sendJson({ type: "micBlocked" }));
+      startMic().catch(() => {
+        if (state?.captureOwner !== false) sendJson({ type: "micBlocked" });
+      });
   } else if (message.type === "earcon") {
     earcon(message.kind);
   } else if (message.type === "entry") {

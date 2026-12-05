@@ -161,6 +161,7 @@ export type MicSwitch<M extends PageMic> = {
   recover(chosen: string): Promise<void>;
   deviceChange(availableIds: string[], chosen: string): Promise<void>;
   current(): M | null;
+  close(): void;
 };
 
 // why: the page's mic switch; the working mic stays on until its replacement opens, and only the newest open keeps its mic.
@@ -232,5 +233,12 @@ export function createMicSwitch<M extends PageMic>(deps: {
     await open(chosen).catch(() => {});
   }
 
-  return { open, recover, deviceChange, current: () => mic };
+  // why: this tab no longer holds capture; the open mic and any mic still opening are both closed.
+  function close(): void {
+    token += 1;
+    mic?.close();
+    mic = null;
+  }
+
+  return { open, recover, deviceChange, current: () => mic, close };
 }

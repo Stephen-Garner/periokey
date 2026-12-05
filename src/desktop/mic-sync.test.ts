@@ -523,3 +523,19 @@ test("page: a failed recovery overlapped by a failed device change still stops l
   assert.equal(mics.current(), null);
   assert.equal(requests[0]?.closed(), true);
 });
+
+test("page: close shuts the open mic, and a mic that opens after close is shut at once", async () => {
+  const { mics, requests, notes } = fakePageMics();
+  const first = mics.open("");
+  requests[0]?.give();
+  assert.equal(await first, true);
+  const late = mics.open("usb");
+  mics.close();
+  assert.equal(requests[0]?.closed(), true);
+  assert.equal(mics.current(), null);
+  requests[1]?.give();
+  assert.equal(await late, false);
+  assert.equal(requests[1]?.closed(), true);
+  assert.equal(mics.current(), null);
+  assert.deepEqual(notes, []);
+});

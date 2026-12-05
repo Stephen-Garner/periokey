@@ -9,7 +9,11 @@ import { CAPTURE_LOST_NOTE } from "./engine.ts";
 import type { Injector } from "./focus.ts";
 import type { Keystroke, Profile } from "./keymap.ts";
 import { loadProfiles } from "./load-profiles.ts";
-import { createLocalServer, type LocalServerOptions } from "./server.ts";
+import {
+  createLocalServer,
+  type LocalServer,
+  type LocalServerOptions,
+} from "./server.ts";
 import type { OpenAiConnect } from "./stt.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -73,7 +77,7 @@ async function until(check: () => boolean): Promise<void> {
 
 async function withServer(
   options: Partial<LocalServerOptions>,
-  run: (port: number) => Promise<void>,
+  run: (port: number, local: LocalServer) => Promise<void>,
 ): Promise<void> {
   const local = createLocalServer({
     config: readConfig({ OPENAI_API_KEY: "k" }),
@@ -84,7 +88,7 @@ async function withServer(
   });
   const port = await local.listen(0);
   try {
-    await run(port);
+    await run(port, local);
   } finally {
     await local.close();
   }
@@ -241,14 +245,72 @@ test("only the tab that pressed Start sends audio, and closing that tab stops li
 });
 
 test("a socket error or a closed tab never crashes the server", async () => {
-  await withServer({}, async (port) => {
+  await withServer({}, async (port, local) => {
     const client = await connect(port);
-    client.socket.terminate();
     const second = await connect(port);
+    const [broken] = local.sockets.clients;
+    assert.ok(broken);
+    // why: a real "error" event on the server-side socket; with no handler it throws and fails this test.
+    broken.emit("error", new Error("socket broke"));
+    await once(client.socket, "close");
+    second.messages.length = 0;
+    second.socket.send(JSON.stringify({ type: "hello" }));
+    await until(() => lastState(second) !== undefined);
+    const third = await connect(port);
+    third.socket.terminate();
+    second.messages.length = 0;
     second.socket.send(JSON.stringify({ type: "hello" }));
     await until(() => lastState(second) !== undefined);
     second.socket.close();
   });
+});
+
+test("the very first listening state other tabs get already says they do not hold capture", async () => {
+  const speech = fakeSpeech();
+  await withServer(
+    { engine: { openAiConnect: speech.connect } },
+    async (port) => {
+      const owner = await connect(port);
+      const other = await connect(port);
+      owner.socket.send(JSON.stringify({ type: "toggle" }));
+      await until(() => lastState(other)?.listening === true);
+      const listening = other.messages.filter(
+        (m) => m.type === "state" && m.listening === true,
+      );
+      assert.ok(listening.length > 0);
+      for (const message of listening)
+        assert.equal(message.captureOwner, false);
+      const ownerListening = owner.messages.filter(
+        (m) => m.type === "state" && m.listening === true,
+      );
+      for (const message of ownerListening)
+        assert.equal(message.captureOwner, true);
+      owner.socket.close();
+      other.socket.close();
+    },
+  );
+});
+
+test("a mic error from a tab that does not hold capture never pauses the charting tab", async () => {
+  const speech = fakeSpeech();
+  await withServer(
+    { engine: { openAiConnect: speech.connect } },
+    async (port) => {
+      const owner = await connect(port);
+      const other = await connect(port);
+      owner.socket.send(JSON.stringify({ type: "toggle" }));
+      await until(() => lastState(owner)?.listening === true);
+      other.socket.send(JSON.stringify({ type: "micBlocked" }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(lastState(owner)?.listening, true);
+      owner.socket.send(new Uint8Array(8));
+      await until(() => speech.appends === 1);
+      owner.socket.send(JSON.stringify({ type: "micBlocked" }));
+      await until(() => lastState(owner)?.listening === false);
+      owner.socket.close();
+      other.socket.close();
+    },
+  );
 });
 
 // why: Live mode must log no words, readings, keys, or window titles to the console (INV-3).
@@ -274,6 +336,8 @@ test("a Live run through the server logs no transcripts, readings, API keys, or 
       {
         ...profile,
         program_match: "Eaglesoft.exe",
+        // why: Live only trusts a TARGET_WINDOW the profile's checked window name matches.
+        window_match: title,
         verified: {
           ...profile.verified,
           window_match: true,
