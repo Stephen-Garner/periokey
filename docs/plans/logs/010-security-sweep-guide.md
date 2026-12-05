@@ -62,3 +62,30 @@ Ran 4 parallel read-only sweep reviewers across all 5 Hard Rules (`docs/spec.md`
   11. Nit: raw `.NET` exception text logged to console (`src/win-helper.ps1:235`, `src/injector.ts:237`).
 
 Triage split into Task 1 (`head-t1-sweep-findings.md`), Task 2 (`head-t2-sweep-findings.md`), and Task 3 (`lead/010-office-guide`).
+
+## 2026-12-04 builder: Task 1 core runtime sweep remediation
+
+Branch `build/010-core-sweep-fixes`, code commit `fc34e43`. Every item from `head-t1-sweep-findings.md`:
+
+1. Done. Prototype words (`constructor`, `toString`, `__proto__`) are unknown words; `-2`, `+2`, `3.5`, `.5` are rejected before punctuation is stripped; `encodeDepth` needs a whole number 1 to 15; `encodeActions` refuses unknown action types. Tests: `src/parser.test.ts` (2 new), `src/keymap.test.ts` ("encodeActions refuses non-integer...").
+2. Done. A chatter depth run is rejected whole beside an out-of-range or signed/decimal number, any 0, back/skip/pause/stop, double bleeding, or a correction word. Clean chatter runs still type. Tests: `src/parser.test.ts` (2 new).
+3. Done. `validateProfile` refuses whitespace-only and control-character `window_match`; `targetWindow()` trims both sources. Tests: `src/keymap.test.ts`, `src/engine.test.ts` ("INV-4 live: a whitespace-only window match...").
+4. Done. `needsAiFilter` narrowed (zero AI calls for ordinary talk, clean runs, plain rejects); 2000-char input cap before `fetch`; per-type caps (back 12, depth 48, skip 12, prev_tooth 6, bleeding 48), total 64, no double bleeding; `set_tooth` 1 to 3 depths in the reply check and the Practice chart. Tests: `src/ai-filter.test.ts` (3 new), `src/chart.test.ts` (1 new).
+5. Done. Helper errors pass only fixed known texts; focus notes name only the profile label; state sends `targetSet` instead of the window match (`public/app.js` shows the profile label); Repeat cleared on Stop and Start. Tests: `src/injector.test.ts` ("private text in a helper error..."), `src/engine.test.ts` ("INV-3 live: a patient title...", "Stop clears a stale Repeat...").
+6. Done. `targetSeen = true` after the pre-type focus match. Test: `src/engine.test.ts` ("INV-4 live: once a phrase passes its focus check...").
+7. Done. `profiles/generic.json` all 8 flags false; Live needs `window_match` and `program_match` verified; non-Eaglesoft depths need `after_each_depth` verified. Tests: `src/keymap.test.ts`, `src/engine.test.ts` ("INV-6 live: ..." x2), `src/desktop/host.test.ts` (fixture moved to a checked office copy).
+8. Done. A failed OpenAI transcription stops the session with `TRANSCRIPTION_FAILED_MESSAGE` and later phrases never come out; `closing` guards on open and message in both providers; reconnect note names the internet connection and the API key. Tests: `src/stt.test.ts` (4 new, including the browser opaque-refusal test), `src/engine.test.ts` ("INV-1 live: a failed transcription...").
+9. Done. `createLocalServer` factory; sends only to OPEN sockets; `error` handler; single capture-owner tab; owner close stops listening with `CAPTURE_LOST_NOTE`; page sends audio and starts the mic only as owner; duplicate `renderLog()` removed. Test: new `src/server.test.ts` (6 tests: loopback, Origin allowlist, static allowlist, multi-tab ownership, broken socket, zero PHI/keys logged in Live).
+10. Done. Deepgram no-key test spies on `deepgramConnect`; Deepgram INV-7 connection counts (0, 0, 1); console spy Live test with rejected, AI-filtered, typed, and focus-lost phrases. Tests: `src/engine.test.ts`.
+
+Proof:
+- CORE-9: reverting each product file (or each single engine/speech/server fix) to its old form makes its tests fail; reverting `src/engine.ts` changes one at a time failed 5 of 5 targeted tests, `src/stt.ts` 3 of 3, `src/server.ts` capture check 1 of 1.
+- `pnpm test` through the test slot: 487 tests, 487 pass, 0 fail.
+- `pnpm exec tsc --noEmit`, Prettier, oxlint, eslint, switch-offs, ratchets: clean. `pnpm run build:desktop`: built. `pnpm run check:version`: in sync.
+- `docs/verify.md` practice recipe on port 4318: Keys sent `3 2 B`, `1 2`, `⌫`; "buccal three two three sixteen" buzzed Repeat; `/.env` 404; state carried no `targetWindow`; terminal showed no error. Server stopped by PID.
+
+Handoff:
+- Files: `src/parser.ts`, `src/keymap.ts`, `profiles/generic.json`, `src/ai-filter.ts`, `src/chart.ts`, `src/focus.ts`, `src/engine.ts`, `src/stt.ts`, `src/server.ts`, `public/app.js`; tests `src/*.test.ts` listed above, new `src/server.test.ts`, `src/desktop/host.test.ts`; `docs/weakenings/build-010-core-sweep-fixes.md` (one reason line per changed test file).
+- Traps: Generic now cannot run Live until an office marks it verified; Eaglesoft still cannot run Live until `program_match` is checked on-site (Slice 011), as the plan's Decision log requires. The desktop pill (Task 2 area) never read `targetWindow`, so nothing there changed.
+- Proposed for the head agent: `docs/architecture.md` Server row could mention `createLocalServer` and capture ownership; `docs/invariants.md` can list `src/server.test.ts` under INV-3 and INV-4.
+- Left: nothing in Task 1 scope. Not run: `cargo` checks (no Rust changed) and `pnpm audit` (no dependency changed).
