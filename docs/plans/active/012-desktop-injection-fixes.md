@@ -1,6 +1,6 @@
 ---
 id: 12
-status: in_progress
+status: in_review
 depends_on: [2, 3, 4, 5, 6, 7, 8, 9, 11]
 builder: "claude/claude-opus-5-5"
 reviewer: "codex/gpt-6.2-astra"
@@ -43,15 +43,27 @@ Fix all Area B security and spec-compliance sweep findings across Windows/macOS 
 - Split Area B sweep remediation cleanly into two sequential tasks (`012-1` Rust/injection backend, `012-2` Desktop TS UI + `public/app.js`) so each PR stays small, Task 2 builds directly on Task 1's merged `stop_test_typing` command and `plaintextKeyRemaining`/`migrationError` payload without conflicts, and each task has its own 4-round review budget (`012-1`, `012-2`).
 - Carry forward the Slice 010 Decision log ruling on Windows `SendInput`: Windows requires `SendInput` for reliable Win32/MDI/.NET/browser dental software typing (`PostMessage` does not update modifier state and is ignored by many controls); PerioKey mitigates OS focus races by checking foreground window, matched exam/focused ancestor `HWND`, executable name, held physical modifiers, and Stop signal before every key.
 - Surface failed legacy key migration on `load_settings` via optional root JSON fields `plaintextKeyRemaining: true` and fixed non-PHI `migrationError` (never written back to disk by `save_settings` and never quoting keys or file contents), preserving backwards compatibility with `load_settings` returning a JSON string.
-- Task 2 (builder): the plain-text-key block reuses the engine's existing `setConfigBlock`, so it pauses the mic in Practice as well as Live (same as the unreadable-settings block). Practice also sends audio to the speech service, and one block path is simpler than a Live-only one.
-- Task 2 (builder): `settings-changed` stops the mic and sets a `Paused: reloading settings` block at once; `createSettingsReload` in `reload.ts` drops an older read or error while a newer reload is in flight, so only the newest result clears or replaces the block. `createReloadRunner` stays exported for its existing tests.
-- Task 2 (builder): `stop_test_typing` is sent only while the native test call is in flight (on Cancel or a profile switch), not during the countdown, where nothing is typing. A run cancelled while typing never counts as passed, even when Rust answers `OK`.
-- Task 2 (builder): the patient-title guard also covers Mark verified (`withVerifiedFlag`), since it saves the form's window title like Save does. `exportProfileJson` throws `PATIENT_TITLE_ERROR` (keeping its `string` return type); Settings shows only that fixed text. The chart-number pattern needs `#`, a letter prefix with a dash, or 3+ digits, so `SoftDent (v16)` stays allowed.
-- Task 2 (builder): the Settings warning is added by `settings.ts` under `#micHint` (no `desktop/settings.html` change, which this slice does not own). It hides after a successful Save, because Rust `save_settings` moves old keys before writing; the pill rereads and confirms on `settings-changed`.
-- Task 2 (builder): the `openChosenMic` guard lives in `mic-sync.ts` as `shouldOpenMic`, served to the page and used by `public/app.js`, so the guard is unit-tested.
+- 2026-12-04 (builder 012-1): One shared Rust driver, `send_plan`, runs every native send in this order: check every key, read Stop, take the typing lock, then check permission and focus. Windows and macOS share it, so the order and the lock are tested on every OS with fakes.
+- 2026-12-04 (builder 012-1): `test_send_keys` keeps its old arguments. Each test run gets its own number inside Rust; `stop_test_typing()` takes no arguments and stops the newest run. A Cancel sent before a run starts never stops it. A Cancel pressed while the call is still on its way, before the run number is given, is missed; Task 2 should send Cancel only while a test is running.
+- 2026-12-04 (builder 012-1): The typing lock refuses a second send with `ERR typing_busy` instead of waiting, so Live keys and test keys never mix and nothing queues up to type later. `focus.ts` shows it as "another typing run was still going".
+- 2026-12-04 (builder 012-1): Windows `virtual_key` runs the shared `valid_key_shape` check first (control characters 0x00 to 0x1f and 0x7f, unknown or repeated modifiers, unknown multi-character keys), so the check is tested on macOS too. Repeated modifiers (`ctrl`, `ctrl`) are refused in Rust Windows, `injector.ts`, and `win-helper.ps1`.
+- 2026-12-04 (builder 012-1): `move_old_keys` now also finds a key nested anywhere (after `env` and the top level), so the recursive strip never drops a key that was not first saved in the credential store.
+- 2026-12-04 (builder 012-1): `show_settings` and `hide_pill` are pill-only over IPC; the tray now calls a plain Rust `open_settings` function, so it is unaffected. `load_settings` also drops any `plaintextKeyRemaining`/`migrationError` found in the file, so a hand-edited flag can never block Live mode.
+- 2026-12-04 (builder 012-1): `win-helper.ps1` reads stdin on a background C# thread (`PkIn`). Each line keeps the count of `S` lines read before it, so only a Stop sent after a phrase stops it. While keys type, the helper still watches the hotkey and prints H/HR, so PerioKey can send S. The PowerShell send step still waits after the final key (only the Rust path drops that wait); the delay is capped at 1000 ms in both.
+- 2026-12-04 (builder 012-1 R1): `keys::queue_test_send` takes the key test's run number, then hands the typing to `spawn_blocking`, so a Cancel that lands while the test waits for a worker thread stops it before key 0. A Cancel that reaches Rust before the `test_send_keys` call itself is still missed (unchanged from above).
+- 2026-12-04 (builder 012-1 R1): `win-helper.ps1` `RunKeys` takes a `pause` that runs before each key after the first, ahead of that key's Stop, focus, and modifier checks, so focus is still checked right before the key. `WaitBetweenKeys` cuts the wait into 10 ms slices that watch the hotkey and Stop. The PowerShell path now also skips the wait after the final key.
+- 2026-12-04 (builder 012-1 R1): Lone UTF-16 surrogates are refused in keys and in both matches (`\p{Cs}`); paired surrogates (emoji) in a match stay allowed.
+- Task 2 (builder): plain-text-key block reuses `setConfigBlock` (pausing Practice and Live cleanly on one block path).
+- Task 2 (builder): `settings-changed` stops the mic and sets a `Paused: reloading settings` block immediately; `createSettingsReload` drops stale reads/errors while a newer reload runs.
+- Task 2 (builder): `stop_test_typing` fires only while native `test_send_keys` is in flight; a cancelled run never marks passed, even on `OK`.
+- Task 2 (builder): patient-title guard also covers Mark verified (`withVerifiedFlag`); `exportProfileJson` throws `PATIENT_TITLE_ERROR`; chart-ID match requires `#`, letter-dash prefix, or 3+ digits so `SoftDent (v16)` stays allowed.
+- Task 2 (builder): Settings migration warning mounts in TS under `#micHint` (no HTML edit) and hides after a successful Save; `shouldOpenMic` lives in `mic-sync.ts` and is served to `public/app.js`.
 
 ## Review
 
 Task 1 (`012-1`, PR #150):
 Round 1 (2026-12-04): reviewed a85955c, changes needed, 4 important (Astra receipt 012-1-8a363cda.json, LEVEL: deep, SECURITY: open, src/injector.test.ts weakening allowed) and 0 important, 2 nit (Neon High approve, LEVEL: deep, SECURITY: clear, src/injector.test.ts weakening allowed).
 Round 2 (2026-12-04): reviewed b518820, approve, 0 important, 0 nit (Neon High only per Stephen's Neon-only review policy, LEVEL: deep, SECURITY: clear, src/injector.test.ts weakening allowed, R1.1-R1.5 fixed; all 3 GitHub CI jobs including Windows Rust + -SelfTest green; ready to merge once Stephen merges PR #153).
+
+Task 2 (`012-2`, PR #156):
+Round 1 (2026-12-04): reviewed 9583b44, approve, 0 important, 1 nit (Neon High only, LEVEL: standard, SECURITY: clear, all 7 weakenings allowed; all 3 GitHub CI jobs green; ready to merge after PR #153 and PR #150).

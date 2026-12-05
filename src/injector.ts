@@ -42,7 +42,24 @@ const SENDKEYS_NAMED: Record<string, string> = {
   f12: "{F12}",
 };
 
+const MODIFIERS = new Set(["ctrl", "alt", "shift"]);
+
+// why: one bad key must type nothing (INV-1): only ctrl, alt, and shift, each once, on a named key or one printable character.
+export function validKeystroke(stroke: Keystroke): boolean {
+  const mods: readonly string[] = stroke.mods;
+  if (!mods.every((mod) => MODIFIERS.has(mod))) return false;
+  if (new Set(mods).size !== mods.length) return false;
+  if (Object.hasOwn(SENDKEYS_NAMED, stroke.key)) return true;
+  return stroke.key.length === 1 && !/\p{Cc}|\p{Cs}/u.test(stroke.key);
+}
+
+// why: a control character in a match is never a real title or program name, and a lone UTF-16 surrogate (\p{Cs}) reaches the helper as a replacement character, not the text asked for.
+function validTarget(text: string): boolean {
+  return !/\p{Cc}|\p{Cs}/u.test(text);
+}
+
 export function toSendKeys(stroke: Keystroke): string {
+  if (!validKeystroke(stroke)) throw new Error("invalid key");
   const prefix = stroke.mods
     .map((mod) => ({ ctrl: "^", alt: "%", shift: "+" })[mod])
     .join("");
@@ -227,8 +244,18 @@ export function windowsInjectorFromProcess(
   }
   return {
     name: "windows",
-    async type(keys, delayMs, windowMatch, programMatch) {
+    async type(keys, delayMs, windowMatch = "", programMatch = "") {
       if (keys.length === 0) return;
+      // why: every key and both matches are checked before anything reaches the helper, so a bad one sends nothing.
+      if (
+        !keys.every(validKeystroke) ||
+        !validTarget(windowMatch) ||
+        !validTarget(programMatch)
+      ) {
+        const reply = "ERR invalid_key";
+        console.warn(typeReplyLog(reply, keys.length));
+        throw new Error(typeReplyProblem(reply, keys.length) ?? reply);
+      }
       const reply = await ask(
         typeCommand(keys, delayMs, windowMatch, programMatch),
       );
@@ -251,6 +278,10 @@ export function windowsInjectorFromProcess(
       hotkeyActive = !dead && vk !== null;
       if (!dead) helper.stdin.write(`${hotkeyCommand(hotkey)}\n`);
       return hotkeyActive;
+    },
+    // why: S gets no reply, so it never takes a waiting phrase's answer; the helper reads it mid-phrase.
+    stop() {
+      if (!dead) helper.stdin.write("S\n");
     },
     showStatus(status) {
       if (!dead) helper.stdin.write(`${statusCommand(status)}\n`);

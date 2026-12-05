@@ -23,6 +23,7 @@ import {
   typeReplyLog,
   routeHelperLine,
   windowsInjectorFromProcess,
+  validKeystroke,
   createOsInjector,
   type HelperProcess,
 } from "./injector.ts";
@@ -426,18 +427,36 @@ test("the real Windows helper checks the window title and the program before the
   );
   assert.match(
     cs("WindowMatches"),
-    /if \(string\.IsNullOrEmpty\(needle\)\) return false;/,
+    /return ExamWindow\(h, needle\) != IntPtr\.Zero;/,
   );
+  const walk = cs("MatchWalk");
+  assert.match(
+    walk,
+    /if \(string\.IsNullOrWhiteSpace\(needle\)\) return IntPtr\.Zero;\s*needle = needle\.Trim\(\);/,
+  );
+  assert.match(walk, /if \(!iconic\(h\) && title\(h\)\.IndexOf\(needle/);
+  assert.match(
+    walk,
+    /if \(h == front\) return IntPtr\.Zero;\s*h = parent\(h\);/,
+  );
+  assert.match(
+    cs("ExamWindow"),
+    /GetGUIThreadInfo\(thread, ref info\) && info\.hwndFocus != IntPtr\.Zero \? info\.hwndFocus : front;\s*return MatchWalk\(start, front, needle, GetParent, IsIconic, Title\);/,
+  );
+  assert.doesNotMatch(helperText, /EnumChildWindows/);
   assert.match(
     cs("TargetMatches"),
     /return ProgramMatches\(h, programMatch\) && WindowMatches\(h, windowMatch\);/,
   );
   assert.match(cs("Focus"), /TargetMatches\(h, needle, programMatch\)/);
   const run = cs("RunKeys");
-  assert.match(run, /if \(!beforeFirst\(\)\) return "LOST_FOCUS 0";/);
   assert.match(
     run,
-    /for \(int i = start; i < keys\.Length; i\+\+\) \{\s*if \(!beforeEach\(\)\) return "LOST_FOCUS " \+ sent;\s*send\(keys\[i\]\);/,
+    /for \(int i = start; i < keys\.Length; i\+\+\) \{\s*if \(!ValidKey\(keys\[i\]\)\) return "ERR invalid_key";\s*\}\s*if \(stopped\(\)\) return "STOPPED 0";\s*if \(!beforeFirst\(\)\) return "LOST_FOCUS 0";/,
+  );
+  assert.match(
+    run,
+    /if \(sent > 0\) pause\(\);\s*if \(stopped\(\)\) return "STOPPED " \+ sent;\s*if \(!beforeEach\(\)\) return "LOST_FOCUS " \+ sent;\s*if \(modifierHeld\(\)\) return "MODIFIER_HELD " \+ sent;\s*if \(stopped\(\)\) return "STOPPED " \+ sent;\s*send\(keys\[i\]\);/,
   );
   const f = block(helperText, /elseif \(\$line -eq "F"/, /\n {4}\}/);
   assert.match(f, /\$program = .*FromBase64String\(\$fparts\[2\]\)/);
@@ -446,8 +465,20 @@ test("the real Windows helper checks the window title and the program before the
   assert.match(k, /\$program = .*FromBase64String\(\$parts\[3\]\)/);
   assert.match(
     k,
-    /\[PkWin\]::RunKeys\(\$parts, 4,\s*\[Func\[bool\]\]\{ \[PkWin\]::TargetMatches\(\$window, \$match, \$program\) \},\s*\[Func\[bool\]\]\{ \$front = \[PkWin\]::GetForegroundWindow\(\); \(\$front -eq \$window\) -and \[PkWin\]::TargetMatches\(\$front, \$match, \$program\) \},\s*\[Action\[string\]\]\{ param\(\$key\) \[System\.Windows\.Forms\.SendKeys\]::SendWait\(\$key\)/,
+    /\[PkWin\]::RunKeys\(\$parts, 4,\s*\[Func\[bool\]\]\{ Watch-Hotkey; \$stdin\.StoppedSinceLine\(\) \},\s*\[Func\[bool\]\]\{ \$script:exam = \[PkWin\]::MatchedTarget\(\$window, \$match, \$program\); \$script:exam -ne \[IntPtr\]::Zero \},\s*\[Func\[bool\]\]\{ \$front = \[PkWin\]::GetForegroundWindow\(\); \(\$front -eq \$window\) -and \(\[PkWin\]::MatchedTarget\(\$front, \$match, \$program\) -eq \$script:exam\) \},\s*\[Func\[bool\]\]\{ \[PkWin\]::ModifierHeld\(\) \},\s*\[Action\[string\]\]\{ param\(\$key\) \[System\.Windows\.Forms\.SendKeys\]::SendWait\(\$key\)/,
   );
+  // why: one long sleep between keys misses a quick hotkey tap, so the wait is sliced and watches Stop.
+  assert.match(
+    k,
+    /SendWait\(\$key\) \},\s*\[Action\]\{ \[PkWin\]::WaitBetweenKeys\(\$delay, 10,\s*\[Func\[bool\]\]\{ Watch-Hotkey; \$stdin\.StoppedSinceLine\(\) \},/,
+  );
+  assert.doesNotMatch(k, /Start-Sleep -Milliseconds \$delay/);
+  assert.match(
+    cs("WaitBetweenKeys"),
+    /for \(int waited = 0; waited < ms; waited \+= slice\) \{\s*if \(stopped\(\)\) return;\s*sleep\(Math\.Min\(slice, ms - waited\)\);/,
+  );
+  assert.match(k, /\} catch \{\s*\$reply = "ERR send_failed"\s*\}/);
+  assert.doesNotMatch(helperText, /GetBaseException|Exception\.Message/);
   assert.equal(helperText.match(/SendWait\(/g)?.length, 1);
 });
 
@@ -506,4 +537,171 @@ test("a live helper reports a pedal release, and the pill click toggles instead 
   proc.stdout.write("H\nHR\nHOTKEY\n");
   await settle();
   assert.deepEqual(seen, ["press", "release", "click"]);
+});
+
+test("all ten SendKeys special characters are braced, with or without modifiers", () => {
+  for (const char of ["+", "^", "%", "~", "(", ")", "{", "}", "[", "]"]) {
+    assert.equal(toSendKeys({ key: char, mods: [] }), `{${char}}`);
+    assert.equal(toSendKeys({ key: char, mods: ["ctrl"] }), `^{${char}}`);
+  }
+});
+
+const badKeys: Keystroke[] = [
+  { key: "", mods: [] },
+  { key: "ab", mods: [] },
+  { key: "f13", mods: [] },
+  { key: "{TAB}", mods: [] },
+  { key: "\t", mods: [] },
+  { key: "\r", mods: [] },
+  { key: "\n", mods: [] },
+  { key: "\x00", mods: [] },
+  { key: "\x1f", mods: [] },
+  { key: "\x7f", mods: [] },
+  { key: "3", mods: ["cmd" as Keystroke["mods"][number]] },
+  { key: "3", mods: ["ctrl", "ctrl"] },
+];
+
+test("a key that is not a named key or one printable character, or has an unknown modifier, is refused", () => {
+  for (const stroke of badKeys) {
+    assert.equal(validKeystroke(stroke), false, JSON.stringify(stroke));
+    assert.throws(() => toSendKeys(stroke), /invalid key/);
+  }
+  for (const stroke of [
+    { key: "3", mods: [] },
+    { key: "tab", mods: [] },
+    { key: "space", mods: [] },
+    { key: "f12", mods: ["ctrl", "alt", "shift"] },
+    { key: "+", mods: [] },
+  ] as Keystroke[])
+    assert.equal(validKeystroke(stroke), true, JSON.stringify(stroke));
+});
+
+test("one bad key anywhere in a phrase sends nothing to the helper", async () => {
+  for (const bad of badKeys) {
+    const { helper, written } = fakeHelper();
+    const injector = windowsInjectorFromProcess(helper);
+    await assert.rejects(
+      injector.type(
+        [{ key: "3", mods: [] }, bad],
+        10,
+        "Perio Exam",
+        "Eaglesoft.exe",
+      ),
+      /typing failed \(a key in the phrase is not allowed\)/,
+    );
+    await settle();
+    assert.deepEqual(written, [], JSON.stringify(bad));
+  }
+});
+
+test("a window or program match with a control character sends nothing to the helper", async () => {
+  for (const [windowMatch, programMatch] of [
+    ["Perio\tExam", "Eaglesoft.exe"],
+    ["Perio Exam", "Eaglesoft.exe\n"],
+    ["Perio\x00Exam", "Eaglesoft.exe"],
+  ]) {
+    const { helper, written } = fakeHelper();
+    const injector = windowsInjectorFromProcess(helper);
+    await assert.rejects(
+      injector.type([{ key: "3", mods: [] }], 10, windowMatch, programMatch),
+      /not allowed/,
+    );
+    await settle();
+    assert.deepEqual(written, []);
+  }
+});
+
+// why: a lone UTF-16 surrogate reaches the helper as a replacement character, which it would type.
+test("a lone UTF-16 surrogate in a key or a match rejects the whole phrase and sends nothing", async () => {
+  for (const [keys, windowMatch, programMatch] of [
+    [
+      [
+        { key: "3", mods: [] },
+        { key: "\uD800", mods: [] },
+      ],
+      "Perio Exam",
+      "Eaglesoft.exe",
+    ],
+    [
+      [
+        { key: "3", mods: [] },
+        { key: "\uDC00", mods: ["shift"] },
+      ],
+      "Perio Exam",
+      "Eaglesoft.exe",
+    ],
+    [[{ key: "3", mods: [] }], "Perio \uD83D Exam", "Eaglesoft.exe"],
+    [[{ key: "3", mods: [] }], "Perio Exam", "Eaglesoft\uDE00.exe"],
+  ] as [Keystroke[], string, string][]) {
+    const { helper, written } = fakeHelper();
+    const injector = windowsInjectorFromProcess(helper);
+    await assert.rejects(
+      injector.type(keys, 10, windowMatch, programMatch),
+      /typing failed \(a key in the phrase is not allowed\)/,
+    );
+    await settle();
+    assert.deepEqual(written, [], JSON.stringify([keys, windowMatch]));
+  }
+  assert.equal(validKeystroke({ key: "\uD800", mods: [] }), false);
+  assert.equal(validKeystroke({ key: "é", mods: [] }), true);
+});
+
+test("Stop sends S to the helper mid-phrase, the phrase reports its count, and the next phrase types", async () => {
+  const { proc, helper, written } = fakeHelper();
+  const injector = windowsInjectorFromProcess(helper);
+  const three: Keystroke[] = [
+    { key: "3", mods: [] },
+    { key: "2", mods: [] },
+    { key: "4", mods: [] },
+  ];
+  const typing = injector.type(three, 10, "Perio Exam", "Eaglesoft.exe");
+  await settle();
+  injector.stop?.();
+  await settle();
+  assert.equal(written.length, 2);
+  assert.match(written[0] ?? "", /^K\t/);
+  assert.equal(written[1], "S\n");
+  proc.stdout.write("STOPPED 1\n");
+  await assert.rejects(typing, (error: unknown) => stoppedCount(error) === 1);
+  const next = injector.type(three, 10, "Perio Exam", "Eaglesoft.exe");
+  await settle();
+  proc.stdout.write("OK\n");
+  await next;
+  assert.match(written[2] ?? "", /^K\t/);
+});
+
+test("Stop on a helper that has exited writes nothing", async () => {
+  const { proc, helper, written } = fakeHelper();
+  const injector = windowsInjectorFromProcess(helper);
+  proc.emit("exit", 1, null);
+  injector.stop?.();
+  await settle();
+  assert.deepEqual(written, []);
+});
+
+test("fixed helper error codes become plain words and never fall back to the generic error", () => {
+  assert.equal(
+    typeReplyProblem("ERR typing_busy", 3),
+    "Paused: typing failed (another typing run was still going). Check the chart.",
+  );
+  assert.equal(
+    typeReplyLog("ERR typing_busy", 3),
+    "[live] typing error: another typing run was still going",
+  );
+  assert.equal(
+    typeReplyProblem("ERR invalid_key", 3),
+    "Paused: typing failed (a key in the phrase is not allowed). Check the chart.",
+  );
+  assert.equal(
+    typeReplyProblem("ERR send_failed", 3),
+    "Paused: typing failed (Windows blocked the keystroke). Check the chart.",
+  );
+  assert.equal(
+    typeReplyProblem("ERR constructor", 3),
+    "Paused: typing failed (the typing helper reported an error). Check the chart.",
+  );
+  assert.match(
+    typeReplyProblem("MODIFIER_HELD 2", 5) ?? "",
+    /held down after 2 keys/,
+  );
 });
