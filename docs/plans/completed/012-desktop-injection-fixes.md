@@ -1,17 +1,18 @@
 ---
 id: 12
-status: in_review
+status: done
 depends_on: [2, 3, 4, 5, 6, 7, 8, 9, 11]
 builder: "claude/claude-opus-5-5"
-reviewer: "codex/gpt-6.2-astra"
+reviewer: "antigravity/gemini-4-neon"
 tests: [src/injector.test.ts, src/desktop/host.test.ts, src/desktop/custom-profiles.test.ts, src/desktop/save-form.test.ts, src/desktop/onboarding.test.ts, src/desktop/reload.test.ts, src/desktop/mic-sync.test.ts, src/page-modules.test.ts]
-code: [src/injector.ts, src/win-helper.ps1, src/focus.ts, src-tauri/src/keys.rs, src-tauri/src/lib.rs, src-tauri/src/secrets.rs, src/desktop/host.ts, src/desktop/pill.ts, src/desktop/settings.ts, src/desktop/onboarding.ts, src/desktop/custom-profiles.ts, src/desktop/save-form.ts, src/desktop/reload.ts, public/app.js]
+code: [src/injector.ts, src/win-helper.ps1, src/focus.ts, src-tauri/src/keys.rs, src-tauri/src/lib.rs, src-tauri/src/secrets.rs, src/desktop/host.ts, src/desktop/pill.ts, src/desktop/settings.ts, src/desktop/onboarding.ts, src/desktop/custom-profiles.ts, src/desktop/save-form.ts, src/desktop/reload.ts, src/desktop/mic-sync.ts, public/app.js]
 log: docs/plans/logs/012-desktop-injection-fixes.md
 invariants: [INV-1, INV-3, INV-4, INV-5, INV-6, INV-7]
 risk: high
 undo: revert the Slice 012 Task 1 and Task 2 merge commits
 owns: [src/injector.ts, src/win-helper.ps1, src/focus.ts, src-tauri/src/, src/desktop/, public/app.js]
-proof: Run cargo fmt --check and cargo test --locked in src-tauri/, pnpm test, pnpm run check:version, pnpm run build:desktop, docs/verify.md practice check, and node scripts/merge-pr.mjs --check with parallel blind approval (Codex Astra + Gemini 4 Neon High) on both Task 1 (012-1) and Task 2 (012-2).
+proof: Run cargo fmt --check and cargo test --locked in src-tauri/, pnpm test, pnpm run check:version, pnpm run build:desktop, docs/verify.md practice check, and node scripts/merge-pr.mjs --check with blind Gemini 4 Neon High approval on both Task 1 (012-1) and Task 2 (012-2).
+matched_plan: yes
 ---
 
 # 012: Desktop, Rust, and injection sweep fixes
@@ -22,11 +23,11 @@ Fix all Area B security and spec-compliance sweep findings across Windows/macOS 
 
 ## Done when
 
-- [ ] Task 1 (`012-1`, `build/012-rust-injection-fixes`): `src/injector.ts` and `src/win-helper.ps1` enforce upfront all-or-nothing key/target validation, `GetGUIThreadInfo` + `GetParent` + `!IsIconic` exam focus check, dual-handle (outer + exam `HWND`) re-check, held-modifier check, mid-phrase `stop()`, and fixed non-PHI error strings (`ERR invalid_key`, `ERR send_failed`), verified by `src/injector.test.ts` and `-SelfTest`.
-- [ ] Task 1 (`012-1`, `build/012-rust-injection-fixes`): `src-tauri/src/keys.rs` fixes the macOS `CfRef` null-pointer crash (`if ptr.is_null()`), enforces mid-phrase same-exam window checks (`AXFocusedWindow` `CFEqual` on macOS, outer + matched exam `HWND` on Windows), serializes `send_keys` and `test_send_keys` with an exclusive active-typing lock (`ERR typing_busy`), adds `stop_test_typing` cancellation, rejects ASCII control chars in `win::virtual_key`, checks Stop before focus/permission checks, and clamps `delay_ms` with no trailing sleep after the final key, all proved by `cargo test --locked`.
-- [ ] Task 1 (`012-1`, `build/012-rust-injection-fixes`): `src-tauri/src/lib.rs` and `src-tauri/src/secrets.rs` enforce strict `window.label()` IPC scoping across every command, recursively strip `KEY_NAMES` from all nested JSON objects and arrays, and surface failed legacy key migration (`plaintextKeyRemaining: true` and fixed `migrationError`) without losing or quoting keys, proved by `cargo test --locked` and parallel blind approval (Codex Astra `012-1` + Gemini 4 Neon High).
-- [ ] Task 2 (`012-2`, `build/012-desktop-ui-fixes`): `src/desktop/` wires `stop_test_typing` to Settings key-tester Cancel, allowlist-sanitizes `profileEdits` in `settingsFrom`/`saveSettings`, blocks Live mode (and warns in Settings) when `plaintextKeyRemaining` is true until reread clears it, rejects recognizable patient-specific window titles on Save/Import/Export, resets inherited base `verified` flags on load when `window_match` or `program_match` changes, immediately stops mic capture/engine and sets a reload `configBlock` on `settings-changed` before awaiting reload, and closes the `public/app.js` `openChosenMic` `mics.current()` nit from Slice 011 R3, proved by Node tests and parallel blind approval (Codex Astra `012-2` + Gemini 4 Neon High).
-- [ ] `cargo fmt --check`, `cargo test --locked`, `pnpm test`, `pnpm run check:version`, `pnpm run build:desktop`, `docs/verify.md` practice check, and `node scripts/merge-pr.mjs --check` all pass.
+- [x] Task 1 (`012-1`, `build/012-rust-injection-fixes`): `src/injector.ts` and `src/win-helper.ps1` enforce upfront all-or-nothing key/target validation, `GetGUIThreadInfo` + `GetParent` + `!IsIconic` exam focus check, dual-handle (outer + exam `HWND`) re-check, held-modifier check, mid-phrase `stop()`, and fixed non-PHI error strings (`ERR invalid_key`, `ERR send_failed`), verified by `src/injector.test.ts` and `-SelfTest`.
+- [x] Task 1 (`012-1`, `build/012-rust-injection-fixes`): `src-tauri/src/keys.rs` fixes the macOS `CfRef` null-pointer crash (`if ptr.is_null()`), enforces mid-phrase same-exam window checks (`AXFocusedWindow` `CFEqual` on macOS, outer + matched exam `HWND` on Windows), serializes `send_keys` and `test_send_keys` with an exclusive active-typing lock (`ERR typing_busy`), adds `stop_test_typing` cancellation, rejects ASCII control chars in `win::virtual_key`, checks Stop before focus/permission checks, and clamps `delay_ms` with no trailing sleep after the final key, all proved by `cargo test --locked`.
+- [x] Task 1 (`012-1`, `build/012-rust-injection-fixes`): `src-tauri/src/lib.rs` and `src-tauri/src/secrets.rs` enforce strict `window.label()` IPC scoping across every command, recursively strip `KEY_NAMES` from all nested JSON objects and arrays, and surface failed legacy key migration (`plaintextKeyRemaining: true` and fixed `migrationError`) without losing or quoting keys, proved by `cargo test --locked` and blind Gemini 4 Neon High approval (`012-1`, PR #150 merged).
+- [x] Task 2 (`012-2`, `build/012-desktop-ui-fixes`): `src/desktop/` wires `stop_test_typing` to Settings key-tester Cancel, allowlist-sanitizes `profileEdits` in `settingsFrom`/`saveSettings`, blocks Live mode (and warns in Settings) when `plaintextKeyRemaining` is true until reread clears it, rejects recognizable patient-specific window titles on Save/Import/Export, resets inherited base `verified` flags on load when `window_match` or `program_match` changes, immediately stops mic capture/engine and sets a reload `configBlock` on `settings-changed` before awaiting reload, and closes the `public/app.js` `openChosenMic` `mics.current()` nit from Slice 011 R3, proved by Node tests and blind Gemini 4 Neon High approval (`012-2`, PR #156 merged).
+- [x] `cargo fmt --check`, `cargo test --locked`, `pnpm test`, `pnpm run check:version`, `pnpm run build:desktop`, `docs/verify.md` practice check, and `node scripts/merge-pr.mjs --check` all pass.
 
 ## Not in this slice
 
@@ -66,4 +67,5 @@ Round 1 (2026-12-04): reviewed a85955c, changes needed, 4 important (Astra recei
 Round 2 (2026-12-04): reviewed b518820, approve, 0 important, 0 nit (Neon High only per Stephen's Neon-only review policy, LEVEL: deep, SECURITY: clear, src/injector.test.ts weakening allowed, R1.1-R1.5 fixed; all 3 GitHub CI jobs including Windows Rust + -SelfTest green; ready to merge once Stephen merges PR #153).
 
 Task 2 (`012-2`, PR #156):
-Round 1 (2026-12-04): reviewed 9583b44, approve, 0 important, 1 nit (Neon High only, LEVEL: standard, SECURITY: clear, all 7 weakenings allowed; all 3 GitHub CI jobs green; ready to merge after PR #153 and PR #150).
+Round 1 (2026-12-04): reviewed 9583b44, approve, 0 important, 1 nit (Neon High only, LEVEL: standard, SECURITY: clear, all 7 weakenings allowed; all 3 GitHub CI jobs green; merged at f6a3d5e).
+Review: approved by antigravity/gemini-4-neon on 2026-12-04
