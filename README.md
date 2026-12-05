@@ -124,7 +124,7 @@ Still to check by hand, once, in a **practice patient's** perio chart (about 30 
 
 ### Other shipped dental software profiles (all unverified)
 
-PerioKey also ships 9 starting profiles for other dental software, plus `generic` (any notepad or grid, for testing, where 10 to 15 types as two digits). None of the 9 dental software profiles below has been checked in the real software yet: every one omits `program_match`, sets `ten_to_fifteen` to `not_set`, and marks all 8 keys in `verified` (`window_match`, `program_match`, `ten_to_fifteen`, `after_each_depth`, `bleeding`, `undo`, `skip`, `prev_tooth`) as `false` (unverified). Live mode refuses to start until an office checks the executable name (`program_match`) and verifies keys in a practice patient.
+PerioKey also ships 9 starting profiles for other dental software, plus `generic` (any notepad or grid, for Practice testing, where 10 to 15 types as two digits and all 8 `verified` keys are `false` / unverified). None of the 9 dental software profiles below has been checked in the real software yet: every one omits `program_match`, sets `ten_to_fifteen` to `not_set`, and marks all 8 keys in `verified` (`window_match`, `program_match`, `ten_to_fifteen`, `after_each_depth`, `bleeding`, `undo`, `skip`, `prev_tooth`) as `false` (unverified). Live mode refuses to start until an office checks the executable name (`program_match`) and verifies keys in a practice patient.
 
 | Profile | Software | Starting `window_match` (unverified) | `program_match` | Verified keys |
 |---|---|---|---|---|
