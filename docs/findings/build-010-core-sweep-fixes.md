@@ -1,0 +1,8 @@
+- R1.1 Important: fixed: Live now refuses Start when TARGET_WINDOW is set and differs from the profile's checked window name; test "INV-6 live: a TARGET_WINDOW override that differs..." uses "Billing" and fails without the fix.
+- R1.2 Important: fixed: needsAiFilter returns false for any refused depth (out of range, strong 0, signed, decimal) unless it follows "tooth"; ai-filter and Live engine tests show 0 AI calls and 0 keys for "buccal three two three sixteen".
+- R1.3 Important: fixed: a "no"/"not" after a depth run with a later number rejects the phrase whole and routes it to the AI; engine test covers "Three two three, no, four" with AI off (0 keys) and on (one AI call).
+- R1.4 Important: fixed: server sets the capture owner before Start and ignores non-owner micBlocked; page closes its mic (even one still opening) on captureOwner false; server and mic-sync tests fail without each part.
+- R1.5 Important: fixed: correction and edit cues now need a strong number (digit or number word, not to/for/won/ate) or a tooth word; "I need to change my appointment" makes 0 AI calls in the ai-filter test.
+- R1.6 Important: fixed: the collector reports a failure at once, drops all waiting phrases, and returns nothing after; the provider closes its socket; collector, provider, and Live engine tests cover both bugs.
+- R1.7 Important: fixed: createLocalServer exposes its WebSocketServer and the test emits a real "error" on the server-side socket; removing the error handler throws and fails the test; a second tab keeps working.
+- R1.8 Nit: fixed: chatterHazard rejects a bleeding not right after a depth, so "buccal bleeding three two three" is refused like the plain path; parser test fails without the fix.
