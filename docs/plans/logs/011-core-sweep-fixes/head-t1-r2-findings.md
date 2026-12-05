@@ -1,0 +1,32 @@
+# Slice 011 Task 1 Round 2 Findings (`build/011-core-sweep-fixes` at `30c7a2a`)
+
+Codex Astra (`docs/receipts/011-1-6121aa06.json`, `LEVEL: deep`, all 11 weakenings allowed, `CL-1: ok`) found 2 important items. Gemini 4 Neon High approved `30c7a2a` (`0 important, 1 nit`, `SECURITY: clear`, all 11 weakenings allowed, `CL-1: ok`), independently noting the same `createMicSwitch.recover` Stop race as Astra R2.1.
+
+First merge `origin/main` into `build/011-core-sweep-fixes` (via a local `-r2` branch pushed to `origin/build/011-core-sweep-fixes` if the branch is checked out in another worktree) so the branch has `docs/receipts/011-1-6121aa06.json` and this findings file. Fix both findings below, prove every new test fails before its fix and passes after (CORE-9), answer both findings in `docs/findings/build-011-core-sweep-fixes.md` (`- R2.1 Important: fixed: ...` and `- R2.2 Important: fixed: ...`, keeping R1.1-R1.3 intact, 10-300 char notes), update `docs/weakenings/build-011-core-sweep-fixes.md` if `node scripts/test-changes.mjs` reports any new weakening lines (every line <= 300 chars), run `pnpm test`, `pnpm run build:desktop`, `pnpm run check:version`, `node scripts/merge-pr.mjs --check --fast`, and `docs/verify.md` practice check, stamp the product commit `Verified: ran, tests, checks`, and push to `origin/build/011-core-sweep-fixes` (PR #141).
+
+## Findings
+
+1. **R2.1 Important (`src/desktop/mic-sync.ts:207-220`, `src/desktop/mic-sync.ts:373`, `public/app.js`)**: Microphone recovery can open the default fallback microphone (and fire `onFallback`/`onBlocked`) after Stop arrives.
+   - Problem: When USB unplug triggers `createMicSwitch.recover(chosen)`, Stop (`listening: false`) arrives while `open(chosen)` is pending, and then `open(chosen)` rejects (the normal unplugged-USB failure), `createPageCapture.onState` does not call `deps.close()` and `recover` has no live-check, so `recover` proceeds to call `open("")` (the system default mic) and fire `onFallback()` or `blocked()` while `listening` is `false`. The existing `fakePage` tests mocked `recover` as a single successful open and missed this fallback request path.
+   - Fix:
+     - Pass a cancellation predicate `live?: () => boolean` into `createMicSwitch.recover(chosen, live)` (and into `open` / `deviceChange` if helpful, or use `createStartGate` / `live` inside `createPageCapture.recover` and `createPageCapture.deviceChange` bound to BOTH `starts.begin()` AND `owned.begin()` AND `owns() && listening()`).
+     - Inside `createMicSwitch.recover`: after `await open(chosen)` returns or throws, if `live && !live()` (or `token` changed), stop immediately with ZERO fallback `open("")` call, ZERO `onFallback()`, and ZERO `blocked()`. Also guard `if (live && !live())` after `await open("")` before `deps.onFallback()` (closing the late handle if opened) and before `blocked()`.
+     - Wire `public/app.js` `capture` callbacks so `deps.recover` passes `live` straight to `mics.recover(chosenMic, live)` (and `deps.switchBack` passes `live` or cancels cleanly if Stop/capture-loss arrived).
+   - Tests (CORE-9): Add real `createMicSwitch` + `createPageCapture` integration tests in `src/desktop/mic-sync.test.ts` covering:
+     1. USB unplug triggers `capture.recover()`, Stop (`listening: false`) arrives while `open(chosen)` is pending, then `open(chosen)` rejects -> assert `open("")` fallback is NEVER requested (total `open` calls === 1), `onFallback` is NEVER called, `onBlocked` is NEVER called, and 0 tracks are open.
+     2. Same when capture is lost (`captureOwner: false`) while `open(chosen)` is pending and then rejects -> 0 fallback requests, 0 `onFallback`, 0 `onBlocked`, 0 open tracks.
+     3. Stop arriving while `open("")` fallback itself is already in-flight and then resolves (or rejects) -> closes late fallback track, 0 `onFallback`, 0 `onBlocked`, 0 open tracks.
+
+2. **R2.2 Important (`src/parser.ts:292`, `src/ai-filter.ts:99,149`)**: Parser and AI filter disagree about `"tooth number"` (and fillers after `"tooth"`/`"teeth"`).
+   - Problem: `ai-filter.ts` `namedTooth()` skipped fillers and `"number"` after `"tooth"`/`"teeth"`, while `parser.ts` only checked `TOOTH_NAMES.has(words[i - 1]?.text ?? "")` AND `ai-filter.ts` `badDepth` only checked `afterToothWord(tokens[i - 1])`. As a result:
+     - `"tooth number sixteen buccal three two three"` was rejected by `badDepth` (treating `16` as a bad depth) so the valid edit was dropped with 0 AI calls.
+     - `"tooth number minus two buccal three two three"` was NOT caught by `spokenSignedOrDecimalAt` in `parser.ts`, so `parsePhrase` accepted `3 2 3` at the current position AND `needsAiFilter` allowed an AI call.
+   - Fix: Use ONE shared tooth-prefix rule for BOTH `src/parser.ts` and `src/ai-filter.ts` so they can never disagree:
+     - In `src/parser.ts`, define a helper matching `"tooth"` / `"teeth"` followed by optional fillers (`FILLERS`) and at most one optional `"number"` (plus optional fillers) immediately before index `i`. Use it in `tokenize()` for BOTH `spokenSignedOrDecimalAt` and `wholeNumberAt`.
+     - Mark valid whole tooth numbers (`1..MAX_TOOTH`) produced by that branch on the token itself (for example `{ kind: "number", value: whole.value, strong: true, tooth: true }`), OR export the shared tooth-token check from `src/parser.ts` and use it in BOTH `badDepth` AND `namedTooth` in `src/ai-filter.ts`!
+     - Double-check all cases:
+       - `"tooth number sixteen buccal three two three"` -> `parsePhrase` does not type depths with AI off; `needsAiFilter` returns `true` (routes to AI!).
+       - `"tooth number minus two buccal three two three"`, `"tooth number minus too buccal three two three"`, `"tooth number three point five buccal three two three"`, `"tooth number 33 buccal three two three"` -> `out_of_range` -> 0 AI calls and 0 keys (AI off and AI on!).
+       - `"My teeth hurt for three days"` and `"My teeth are not too sensitive"` -> 0 AI calls and 0 keys!
+       - `"tooth 16 buccal three two three"`, `"tooth three buccal four three four"`, `"tooth 14 three two three"` -> still route to AI!
+   - Tests (CORE-9): Add parser (`src/parser.test.ts`), AI filter (`src/ai-filter.test.ts`), and Live engine (`src/engine.test.ts`, AI off and AI on) tests covering `"tooth number sixteen buccal three two three"` (routes to AI when AI is on, types 0 keys when AI is off) and `"tooth number minus two buccal three two three"` + `"tooth number 33 buccal three two three"` (0 AI calls and 0 keys with AI off and AI on).
