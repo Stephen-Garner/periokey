@@ -2,7 +2,6 @@ import {
   MAX_DEPTH,
   MAX_DEPTHS_PER_PHRASE,
   MIN_DEPTH,
-  negatedDepths,
   tokenize,
   type Action,
   type ParseResult,
@@ -91,14 +90,14 @@ export function needsAiFilter(text: string, parseResult: ParseResult): boolean {
     .split(/\s+/)
     .filter((word) => word.length > 0);
   const has = (set: Set<string>): boolean => words.some((w) => set.has(w));
-  // why: a depth the fixed rules refused (16, 0, -2, 3.5) stays refused; the AI must never turn it into keys. A tooth number ("tooth sixteen") is not a depth.
+  // why: a depth the fixed rules refused (16, 0, -2, 3.5) stays refused; the AI must never turn it into keys. Only a whole tooth number 1 to 32 after "tooth" ("tooth sixteen") is not a depth.
   const badDepth = tokens.some(
     (token, i) =>
       (token.kind === "out_of_range" ||
         (token.kind === "number" &&
-          token.strong &&
+          (token.strong || afterNumber(tokens, i)) &&
           (token.value < MIN_DEPTH || token.value > MAX_DEPTH))) &&
-      !afterToothWord(tokens[i - 1]),
+      !(afterToothWord(tokens[i - 1]) && isTooth(toothNumber(token))),
   );
   if (badDepth) return false;
   const hasNumber = tokens.some(
@@ -113,7 +112,7 @@ export function needsAiFilter(text: string, parseResult: ParseResult): boolean {
   const hasTooth = has(TOOTH_WORDS);
   const goBack = words.some((w, i) => w === "go" && words[i + 1] === "back");
   if (goBack) return true;
-  if (negatedDepths(tokens)) return true;
+  if (clearNegation(tokens)) return true;
   if (has(EDIT_CUES) && (hasStrongNumber || hasTooth || has(POINTER_WORDS)))
     return true;
   if (has(CORRECTION_CUES) && (hasStrongNumber || hasTooth)) return true;
@@ -126,11 +125,55 @@ export function needsAiFilter(text: string, parseResult: ParseResult): boolean {
   return depths === 1 && parseResult.actions.length === 1 && weak && !unknown;
 }
 
-const afterToothWord = (
-  token: ReturnType<typeof tokenize>[number] | undefined,
-): boolean =>
+const afterToothWord = (token: Token | undefined): boolean =>
   token?.kind === "unknown" &&
   (token.word === "tooth" || token.word === "teeth");
+
+type Token = ReturnType<typeof tokenize>[number];
+
+// why: "oh" after spoken depths ("three two three oh") is a zero in a depth spot, not the start of a correction like "oh undo that".
+const afterNumber = (tokens: Token[], i: number): boolean => {
+  for (let j = i - 1; j >= 0; j--) {
+    const token = tokens[j];
+    if (token?.kind === "filler") continue;
+    return token?.kind === "number" || token?.kind === "out_of_range";
+  }
+  return false;
+};
+
+const TOOTH_NUMBER_WORDS: Record<string, number> = {
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  twenty: 20,
+  thirty: 30,
+};
+
+// why: the value a token after "tooth" names; signed or decimal text ("-2", "3.5") gives NaN, so it is never a tooth.
+function toothNumber(token: Token | undefined): number {
+  if (token?.kind === "number") return token.value;
+  if (token?.kind !== "out_of_range") return Number.NaN;
+  if (/^\d+$/.test(token.word)) return Number(token.word);
+  return Object.hasOwn(TOOTH_NUMBER_WORDS, token.word)
+    ? (TOOTH_NUMBER_WORDS[token.word] ?? Number.NaN)
+    : Number.NaN;
+}
+
+const strongSide = (token: Token): boolean =>
+  (token.kind === "number" && token.strong) ||
+  (token.kind === "unknown" && TOOTH_WORDS.has(token.word));
+
+// why: "three two three, no, four" is a spoken edit; sound-alikes ("to", "for") around "not" in "I have to leave, not stay for lunch" are talk, so both sides need a strong number or tooth word.
+function clearNegation(tokens: Token[]): boolean {
+  return tokens.some(
+    (token, i) =>
+      token.kind === "unknown" &&
+      (token.word === "no" || token.word === "not") &&
+      tokens.slice(0, i).some(strongSide) &&
+      tokens.slice(i + 1).some(strongSide),
+  );
+}
 
 const isDepth = (value: unknown): value is number =>
   typeof value === "number" &&

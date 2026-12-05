@@ -4,6 +4,8 @@ import {
   createLatestRunner,
   createMicSwitch,
   createMicSync,
+  createStartGate,
+  startThenSend,
   type MicHandle,
 } from "./mic-sync.ts";
 
@@ -538,4 +540,67 @@ test("page: close shuts the open mic, and a mic that opens after close is shut a
   assert.equal(requests[1]?.closed(), true);
   assert.equal(mics.current(), null);
   assert.deepEqual(notes, []);
+});
+
+function pendingStart() {
+  const gate = createStartGate();
+  const log: string[] = [];
+  let finishResume: (() => void) | undefined;
+  let finishOpen: (() => void) | undefined;
+  const done = startThenSend({
+    live: gate.begin(),
+    resume: () =>
+      new Promise<void>((resolve) => {
+        finishResume = resolve;
+      }),
+    open: () => {
+      log.push("open");
+      return new Promise<void>((resolve) => {
+        finishOpen = () => {
+          log.push("opened");
+          resolve();
+        };
+      });
+    },
+    close: () => log.push("close"),
+    send: () => log.push("toggle"),
+  });
+  return {
+    gate,
+    log,
+    done,
+    resume: () => finishResume?.(),
+    opened: () => finishOpen?.(),
+  };
+}
+
+test("page: a Start whose tab loses capture while audio resumes opens no mic and sends no toggle", async () => {
+  const start = pendingStart();
+  start.gate.cancel();
+  start.resume();
+  assert.equal(await start.done, false);
+  assert.deepEqual(start.log, []);
+});
+
+test("page: a Start whose tab loses capture while the mic opens closes that mic and sends no toggle", async () => {
+  const start = pendingStart();
+  start.resume();
+  await settle();
+  assert.deepEqual(start.log, ["open"]);
+  start.gate.cancel();
+  start.opened();
+  assert.equal(await start.done, false);
+  assert.deepEqual(start.log, ["open", "opened", "close"]);
+});
+
+test("page: a Start left alone opens the mic, keeps it, then sends the toggle once", async () => {
+  const start = pendingStart();
+  start.resume();
+  await settle();
+  start.opened();
+  assert.equal(await start.done, true);
+  assert.deepEqual(start.log, ["open", "opened", "toggle"]);
+  // why: a cancel after the toggle went out changes nothing already sent.
+  start.gate.cancel();
+  assert.deepEqual(start.log, ["open", "opened", "toggle"]);
 });

@@ -179,6 +179,41 @@ test("live: a phrase with a refused depth never reaches the AI and types nothing
   }
 });
 
+test("live: a trailing 'oh', a bad tooth number, or talk around 'not' never reaches the AI and types nothing", async () => {
+  const speech = fakeSpeech();
+  const typed: Keystroke[][] = [];
+  const asked: string[] = [];
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, AI_FILTER: "on" }),
+    profiles,
+    emit() {},
+    makeInjector: () => fakeInjector(typed),
+    openAiConnect: speech.connect,
+    filter: async (_key, _model, text): Promise<ParseResult> => {
+      asked.push(text);
+      return { status: "accept", actions: [{ type: "depth", value: 3 }] };
+    },
+  });
+  try {
+    engine.toggle();
+    await until(() => engine.isListening());
+    speech.say("buccal three two three oh");
+    speech.say("tooth -2 buccal three two three");
+    speech.say("I have to leave, not stay for lunch");
+    speech.say("try to not open too wide");
+    speech.say("four");
+    await until(() => typed.length === 1);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(typed, [[{ key: "4", mods: [] }]]);
+    // why: a real tooth number still goes to the AI, so the block above is not just the AI being off.
+    speech.say("tooth 16 buccal three two three");
+    await until(() => typed.length === 2);
+    assert.deepEqual(asked, ["tooth 16 buccal three two three"]);
+  } finally {
+    engine.close();
+  }
+});
+
 test("live: a spoken 'no' correction after a depth run types nothing with AI off, and goes whole to the AI with AI on", async () => {
   for (const aiFilter of ["off", "on"]) {
     const speech = fakeSpeech();

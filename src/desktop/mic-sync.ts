@@ -242,3 +242,38 @@ export function createMicSwitch<M extends PageMic>(deps: {
 
   return { open, recover, deviceChange, current: () => mic, close };
 }
+
+// why: a Start still opening the mic is cancelled when another tab takes capture or listening changes, so it never sends a stale toggle.
+export type StartGate = { begin(): () => boolean; cancel(): void };
+
+export function createStartGate(): StartGate {
+  let generation = 0;
+  return {
+    begin() {
+      const mine = generation;
+      return () => mine === generation;
+    },
+    cancel() {
+      generation += 1;
+    },
+  };
+}
+
+// why: checked after every wait, so a cancelled Start opens no mic, keeps none it opened, and sends nothing.
+export async function startThenSend(deps: {
+  live(): boolean;
+  resume(): Promise<void>;
+  open(): Promise<void>;
+  close(): void;
+  send(): void;
+}): Promise<boolean> {
+  await deps.resume();
+  if (!deps.live()) return false;
+  await deps.open();
+  if (!deps.live()) {
+    deps.close();
+    return false;
+  }
+  deps.send();
+  return true;
+}

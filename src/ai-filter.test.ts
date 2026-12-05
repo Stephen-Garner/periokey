@@ -74,8 +74,36 @@ test("a phrase holding a depth the fixed rules refused never calls the AI, even 
     "buccal three two three 3.5",
     "actually make that sixteen",
     "lingual 3 2 302",
+    "buccal three two three oh",
+    "buccal three two three, um, o",
+    "tooth -2 buccal three two three",
+    "tooth 0 buccal three two three",
+    "tooth 3.5 buccal three two three",
+    "tooth forty buccal three two three",
   ])
     assert.equal(routes(text), false, text);
+  // why: the tooth exception and a leading "oh" still reach the AI.
+  for (const text of [
+    "tooth 16 buccal three two three",
+    "tooth thirty two buccal three two three",
+    "oh undo that and put four",
+  ])
+    assert.equal(routes(text), true, text);
+});
+
+test("sound-alikes around no or not in ordinary talk never call the AI; a clear spoken 'no' edit still does", () => {
+  for (const text of [
+    "I have to leave, not stay for lunch",
+    "try to not open too wide",
+    "remember to not rinse for an hour",
+  ])
+    assert.equal(routes(text), false, text);
+  for (const text of [
+    "Three two three, no, four",
+    "three, no, four",
+    "buccal no four",
+  ])
+    assert.equal(routes(text), true, text);
 });
 
 test("a filter input longer than the cap is dropped without calling OpenAI", async () => {
