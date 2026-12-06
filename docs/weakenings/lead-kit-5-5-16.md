@@ -1,0 +1,2 @@
+- scripts/merge-pr.test.mjs: synced starter kit 5.5.14 to 5.5.16 from commit f209875; updates merge-pr review-cap tests for shared round-cap counting, exact "NNN:R" single-round grants, and retiring whole-slice waivers in receipt make while preserving merge compatibility.
+- scripts/receipt.test.mjs: synced starter kit 5.5.14 to 5.5.16 from commit f209875; updates receipt circuit-breaker and slice-wide brake tests to require exact "NNN:R" single-round entries in make instead of whole-slice waivers, and adds regression tests for 5.5.14 to 5.5.16.
