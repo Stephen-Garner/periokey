@@ -2682,3 +2682,17 @@ test('git: a lead branch cannot grow a plan on base', () => {
   const noBase = runChecker(root);
   assert.ok(noBase.ok, noBase.out);
 });
+
+// ---------- Kit 5.5.15: one exact extra review round ("NNN:R") ----------
+
+test('5.5.15 settings: extraReviewRoundSlices takes whole slice ids and exact "NNN:R" rounds, and refuses anything else', () => {
+  assert.deepEqual(mergeConfig({ extraReviewRoundSlices: [3, '003:13'] }).extraReviewRoundSlices, [3, '003:13']);
+  assert.deepEqual(mergeConfig({ extraReviewRoundSlices: ['120:1', '019:400'] }).extraReviewRoundSlices, ['120:1', '019:400']);
+  for (const bad of ['3:13', '003:0', '003:013', '003:', '003:13 ', 1.5, null]) {
+    assert.throws(
+      () => mergeConfig({ extraReviewRoundSlices: [bad] }),
+      /"extraReviewRoundSlices" must list slice ids \(whole numbers\) or exact rounds like "003:13"/,
+      `extraReviewRoundSlices entry ${JSON.stringify(bad)}`,
+    );
+  }
+});

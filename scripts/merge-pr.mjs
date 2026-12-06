@@ -263,7 +263,6 @@ const DEFAULT_MAX_TASKS_PER_THREAD = 2;
 const DEFAULT_MAX_REVIEW_ROUNDS = 12;
 const DEFAULT_MAX_TASK_REVIEW_ROUNDS = 4;
 const DEFAULT_GRACE_REVIEW_ROUND = true;
-const RECEIPT_DIR = 'docs/receipts/';
 export const API_MARKER = 'CHECKER_API';
 export const INCOMING = 'incoming commits';
 export const RESERVED_NAMES = ['rules', 'kit tests', 'script tests', INCOMING];
@@ -1138,394 +1137,46 @@ export function reviewCapsFromBase(baseRaw = {}, { maxRoundsDefault = DEFAULT_MA
   return { maxReviewRounds, maxTaskReviewRounds, graceReviewRound, extraReviewRoundSlices };
 }
 
-function receiptRoundKey(receipt, path, roundKeyFn) {
-  if (roundKeyFn) {
-    const k = roundKeyFn(receipt);
-    if (k) return k;
-  }
-  if (receipt && typeof receipt.task === 'string' && receipt.task) {
-    if (typeof receipt.at === 'string' && receipt.at) {
-      return `round:${receipt.task}|${receipt.at}|${typeof receipt.model === 'string' ? receipt.model : ''}`;
-    }
-    return `task:${receipt.task}`;
-  }
-  return `path:${path}`;
-}
-
-function normalizeTaskKey(task, normalizeFn) {
-  if (typeof task !== 'string') return '';
-  if (normalizeFn) {
-    const n = normalizeFn(task);
-    return typeof n === 'string' ? n : '';
-  }
-  const trimmed = task.trim();
-  if (!trimmed) return '';
-  const stripped = trimmed.replace(/(?:[-_.]r(?:ound)?[-_]?\d+)+$/i, '');
-  return stripped || trimmed;
-}
-
-function resolveReceiptSlice(parsed, receiptSliceOfFn) {
-  if (typeof receiptSliceOfFn === 'function') return receiptSliceOfFn(parsed);
-  if (!parsed || typeof parsed !== 'object') return null;
-  if (Number.isInteger(parsed.slice)) return parsed.slice;
-  if (typeof parsed.branch === 'string') {
-    const m = parsed.branch.match(/(?:^|\/)(\d{3})(?=-|$)/);
-    if (m) return Number(m[1]);
-  }
-  if (typeof parsed.task === 'string') {
-    const m = parsed.task.match(/(?:^|[-/])(\d{3})(?=-|$)/);
-    if (m) return Number(m[1]);
-  }
-  return null;
-}
-
-// Reads every receipt file added on this branch since baseRef (at HEAD).
-// Returns { entries: [{ path, receipt }] } or { fail }.
-function readBranchAddedReceipts(baseRef, ctx) {
-  const fork = ctx.git(['merge-base', baseRef, 'HEAD']);
-  if (fork.code !== 0 || !fork.stdout.trim()) {
-    return { fail: `cannot find where HEAD left ${baseRef}: ${(fork.stderr || 'no common commit').trim()}` };
-  }
-  const added = ctx.git(['diff', '--name-only', '-z', '--no-renames', '--diff-filter=A', fork.stdout.trim(), 'HEAD', '--', RECEIPT_DIR]);
-  if (added.code !== 0) {
-    return { fail: `cannot list receipts after ${baseRef}: ${added.stderr.trim()}` };
-  }
-  const entries = [];
-  for (const p of splitZ(added.stdout).filter((f) => f.endsWith('.json'))) {
-    const shown = ctx.git(['show', `HEAD:${p}`]);
-    if (shown.code !== 0) return { fail: `cannot read receipt ${p}: ${(shown.stderr || 'git show failed').trim()}` };
-    let parsed;
-    try {
-      parsed = JSON.parse(shown.stdout);
-    } catch (e) {
-      return { fail: `receipt ${p} is not valid JSON: ${e.message}` };
-    }
-    entries.push({ path: p, receipt: parsed });
-  }
-  return { entries };
-}
-
-// Lists tasks touched by receipts added on this branch since baseRef (at HEAD) and counts their
-// distinct review rounds across this branch and same-slice receipts on baseRef so parallel
-// branches reviewing the same task (including round-suffixed task ids like -r1/-r2) cannot exceed
-// maxTaskReviewRounds while unrelated slices' bare task ids (like "1") never mix. Buckets are
-// keyed per (slice, task) so multi-slice non-slice branches never pool bare task ids across slices.
-// Un-sliced receipts (slice === null) count only un-sliced receipts on this branch.
-function readTaskRoundsForCap(baseRef, { branchSlice: targetBranchSlice = null, entries = null, waivedSlices = [] } = {}, ctx) {
-  let addedEntries = entries;
-  if (!addedEntries) {
-    const read = readBranchAddedReceipts(baseRef, ctx);
-    if (read.fail) return { fail: read.fail };
-    addedEntries = read.entries;
-  }
-  const waived = new Set(waivedSlices);
-  const byTask = new Map(); // "<slice|none>:<lowercase normalized task>" -> { label, slice, rounds: Set, receipts: Map, branchRoundKeys: Set }
-  const allTasksBySlice = new Map(); // slice -> Map<lowercase norm, bucket>
-  const getSliceMap = (s) => {
-    if (!allTasksBySlice.has(s)) allTasksBySlice.set(s, new Map());
-    return allTasksBySlice.get(s);
-  };
-  const wantedSlices = new Set();
-  for (const { path: p, receipt: parsed } of addedEntries) {
-    const norm = normalizeTaskKey(parsed?.task, ctx.normalizeTaskId);
-    if (!norm) continue;
-    const receiptSlice = targetBranchSlice !== null ? targetBranchSlice : resolveReceiptSlice(parsed, ctx.receiptSliceOf);
-    if (receiptSlice !== null && waived.has(receiptSlice)) continue;
-    const normKey = norm.toLowerCase();
-    const key = `${receiptSlice ?? 'none'}:${normKey}`;
-    if (!byTask.has(key)) byTask.set(key, { label: norm, slice: receiptSlice, rounds: new Set(), receipts: new Map(), receiptCopies: new Map(), branchRoundKeys: new Set() });
-    const bucket = byTask.get(key);
-    const rk = receiptRoundKey(parsed, p, ctx.roundKey);
-    bucket.rounds.add(rk);
-    bucket.branchRoundKeys.add(rk);
-    if (!bucket.receipts.has(rk)) bucket.receipts.set(rk, parsed);
-    if (!bucket.receiptCopies.has(rk)) bucket.receiptCopies.set(rk, []);
-    bucket.receiptCopies.get(rk).push(parsed);
-    if (receiptSlice !== null) {
-      wantedSlices.add(receiptSlice);
-      getSliceMap(receiptSlice).set(normKey, bucket);
-    }
-  }
-  const hasUnsliced = [...byTask.values()].some((b) => b.slice === null);
-  if (byTask.size > 0 && (wantedSlices.size > 0 || hasUnsliced)) {
-    const listed = ctx.git(['ls-tree', '-r', '-z', '--name-only', baseRef, '--', RECEIPT_DIR]);
-    if (listed.code !== 0) {
-      return { fail: `cannot list ${RECEIPT_DIR} on ${baseRef}: ${listed.stderr.trim()}` };
-    }
-    const basePaths = splitZ(listed.stdout).filter((f) => f.endsWith('.json'));
-    const historySlices = basePaths.length && typeof ctx.baseReceiptSlicesFromGit === 'function'
-      ? ctx.baseReceiptSlicesFromGit(baseRef, ctx.git, basePaths)
-      : new Map();
-    for (const p of basePaths) {
-      const historySlice = historySlices.has(p) ? historySlices.get(p) : null;
-      if (historySlice !== null && !wantedSlices.has(historySlice)) continue;
-      if (historySlice === null && wantedSlices.size === 0 && !hasUnsliced) continue;
-      const shown = ctx.git(['show', `${baseRef}:${p}`]);
-      if (shown.code !== 0) return { fail: `cannot read receipt ${p} on ${baseRef}: ${(shown.stderr || 'git show failed').trim()}` };
-      let parsed;
-      try {
-        parsed = JSON.parse(shown.stdout);
-      } catch (e) {
-        return { fail: `receipt ${p} on ${baseRef} is not valid JSON: ${e.message}` };
-      }
-      const baseSlice = historySlice !== null ? historySlice : resolveReceiptSlice(parsed, ctx.receiptSliceOf);
-      const norm = normalizeTaskKey(parsed?.task, ctx.normalizeTaskId);
-      if (!norm) continue;
-      const normKey = norm.toLowerCase();
-      const rk = receiptRoundKey(parsed, p, ctx.roundKey);
-      if (baseSlice === null) {
-        const unslicedBucket = byTask.get(`none:${normKey}`);
-        if (unslicedBucket) unslicedBucket.branchRoundKeys.delete(rk);
-        continue;
-      }
-      if (!wantedSlices.has(baseSlice)) continue;
-      const sliceMap = getSliceMap(baseSlice);
-      let bucket = sliceMap.get(normKey);
-      if (!bucket) {
-        bucket = { label: norm, slice: baseSlice, rounds: new Set(), receipts: new Map(), receiptCopies: new Map(), branchRoundKeys: new Set() };
-        sliceMap.set(normKey, bucket);
-      }
-      bucket.rounds.add(rk);
-      // A round already present on baseRef is NOT new to this branch even if a refreshed copy was added here.
-      bucket.branchRoundKeys.delete(rk);
-      if (!bucket.receipts.has(rk)) bucket.receipts.set(rk, parsed);
-      if (!bucket.receiptCopies.has(rk)) bucket.receiptCopies.set(rk, []);
-      bucket.receiptCopies.get(rk).push(parsed);
-    }
-  }
-  return { byTask, allTasksBySlice };
-}
-
 // Merge-time REV-6 review-round brake: catches parallel branches that each stayed within the cap
 // at receipt.mjs make time, but exceed maxReviewRounds or maxTaskReviewRounds once combined with
-// baseRef at merge time. Skips gracefully when receipt counting helpers are absent in stubbed ctx.
+// baseRef at merge time. The count is checkReviewRoundCaps from scripts/receipt.mjs, the same one
+// make runs, read from the committed receipts at HEAD. Skips when a stubbed ctx leaves it out.
 function checkReviewCaps({ baseRef, branch, buildPrefix, baseRaw }, ctx) {
-  const hasSliceCounter = typeof ctx.countSliceReceipts === 'function';
-  const hasBranchCounter = typeof ctx.countBranchReceipts === 'function';
-  const hasTaskCounter = typeof ctx.countTaskReceipts === 'function';
-  if (!hasSliceCounter && !hasBranchCounter && !hasTaskCounter) return null;
-
+  if (typeof ctx.checkReviewRoundCaps !== 'function') return null;
   const caps = reviewCapsFromBase(baseRaw, {
     maxRoundsDefault: ctx.defaultMaxReviewRounds ?? DEFAULT_MAX_REVIEW_ROUNDS,
     maxTaskRoundsDefault: ctx.defaultMaxTaskReviewRounds ?? DEFAULT_MAX_TASK_REVIEW_ROUNDS,
     graceDefault: ctx.defaultGraceReviewRound ?? DEFAULT_GRACE_REVIEW_ROUND,
   });
-  const checkSliceCap = caps.maxReviewRounds > 0 && (hasSliceCounter || hasBranchCounter);
-  const checkTaskCap = caps.maxTaskReviewRounds !== null && caps.maxTaskReviewRounds > 0 && hasTaskCounter;
-  if (!checkSliceCap && !checkTaskCap) return null;
-
-  const waived = new Set(caps.extraReviewRoundSlices);
-  const branchSliceNum = mergeBranchSlice(branch, buildPrefix, ctx.branchSlice);
-  if (branchSliceNum !== null && waived.has(branchSliceNum)) return null;
-
-  let cachedEntries = null;
-  const getBranchEntries = () => {
-    if (cachedEntries === null) cachedEntries = readBranchAddedReceipts(baseRef, ctx);
-    return cachedEntries;
-  };
-  let cachedTaskRounds = null;
-  const getTaskRounds = () => {
-    if (cachedTaskRounds === null) {
-      const read = getBranchEntries();
-      if (read.fail) cachedTaskRounds = { fail: read.fail };
-      else {
-        cachedTaskRounds = readTaskRoundsForCap(
-          baseRef,
-          { branchSlice: branchSliceNum, entries: read.entries, waivedSlices: caps.extraReviewRoundSlices },
-          ctx,
-        );
-      }
-    }
-    return cachedTaskRounds;
-  };
-  const taskPassedGrace = (bucket, { effectiveSliceCount = null, priorGraceUsed = false } = {}) => {
-    if (!caps.graceReviewRound || typeof ctx.evaluateGraceRound !== 'function') return false;
-    const entries = [...bucket.receipts.entries()]
-      .map(([rk, r], i) => ({ rk, r, i, ts: Date.parse(r?.at) || 0 }))
-      .sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.i - b.i));
-    if (entries.length < 2) return false;
-    const last = entries[entries.length - 1];
-    if (last.r?.verdict !== 'approve') return false;
-    // Only a round actually added on this branch may spend grace (never an old merged approval).
-    if (!bucket.branchRoundKeys?.has(last.rk)) return false;
-    // When session verification is available (real merges), pick and evaluate the verified copy
-    // for every round so filename sort order cannot change the verdict or let a tampered copy pass.
-    let list;
-    if (typeof ctx.verifyReceiptRecord === 'function') {
-      list = [];
-      for (const { rk, r } of entries) {
-        const copies = bucket.receiptCopies?.get(rk) ?? [r];
-        const verified = copies.find((copy) => ctx.verifyReceiptRecord(copy));
-        if (!verified) return false;
-        list.push(verified);
-      }
-      if (list[list.length - 1]?.verdict !== 'approve') return false;
-    } else {
-      list = entries.map((x) => x.r);
-    }
-    return ctx.evaluateGraceRound(list.slice(0, -1), {
-      maxTaskRounds: caps.maxTaskReviewRounds,
-      maxRounds: caps.maxReviewRounds,
-      taskRound: list.length,
-      effectiveRound: effectiveSliceCount ?? list.length,
-      priorGraceUsed,
-    }).allowed;
-  };
-  const otherTaskUsedGrace = (tr, bucket) => {
-    if (caps.maxTaskReviewRounds === null) return false;
-    const peers = bucket.slice !== null && tr.allTasksBySlice?.has(bucket.slice)
-      ? [...tr.allTasksBySlice.get(bucket.slice).values()]
-      : [...tr.byTask.values()].filter((b) => b.slice === null);
-    return peers.some((p) => p !== bucket && p.rounds.size > caps.maxTaskReviewRounds);
-  };
-  const extraRoundBucketForSlice = (tr, targetSlice) => {
-    const peers = targetSlice !== null && tr.allTasksBySlice?.has(targetSlice)
-      ? [...tr.allTasksBySlice.get(targetSlice).values()]
-      : [...tr.byTask.values()];
-    if (!peers.length) return { ok: false };
-    const overTask = caps.maxTaskReviewRounds !== null
-      ? peers.filter((b) => b.rounds.size > caps.maxTaskReviewRounds)
-      : [];
-    if (overTask.length > 1) return { ok: false };
-    // Find the chronologically latest receipt across the slice (the actual extra round).
-    let latest = null;
-    for (const b of peers) {
-      for (const [rk, r] of b.receipts.entries()) {
-        const ts = Date.parse(r?.at) || 0;
-        const onBranch = b.branchRoundKeys?.has(rk) ? 1 : 0;
-        if (!latest || ts > latest.ts || (ts === latest.ts && onBranch > latest.onBranch)) {
-          latest = { bucket: b, rk, ts, onBranch };
-        }
-      }
-    }
-    if (!latest || !latest.onBranch) return { ok: false };
-    if (overTask.length === 1 && overTask[0] !== latest.bucket) return { ok: false };
-    return { ok: true, bucket: latest.bucket };
-  };
-
-  let slices = branchSliceNum !== null ? [branchSliceNum] : [];
-  if (branchSliceNum === null) {
-    const read = getBranchEntries();
-    if (read.fail) return { code: EXIT.failed, text: `FAIL  receipts: cannot count review rounds: ${read.fail}` };
-    const inferred = new Set();
-    for (const { receipt } of read.entries) {
-      const s = resolveReceiptSlice(receipt, ctx.receiptSliceOf);
-      if (s !== null) inferred.add(s);
-    }
-    slices = [...inferred].sort((a, b) => a - b);
-  }
-
-  if (checkSliceCap) {
-    let branchCount = 0;
-    if (hasBranchCounter) {
-      if (branchSliceNum !== null) {
-        const counted = ctx.countBranchReceipts({ baseRef, tip: 'HEAD', git: ctx.git, root: ctx.root, includeWorkingTree: false });
-        if (counted?.fail) return { code: EXIT.failed, text: `FAIL  receipts: cannot count review rounds: ${counted.fail}` };
-        branchCount = counted?.count ?? 0;
-      } else {
-        const read = getBranchEntries();
-        if (read.fail) return { code: EXIT.failed, text: `FAIL  receipts: cannot count review rounds: ${read.fail}` };
-        const nonExemptRounds = new Set();
-        for (const { path: p, receipt } of read.entries) {
-          const s = resolveReceiptSlice(receipt, ctx.receiptSliceOf);
-          if (s !== null && waived.has(s)) continue;
-          nonExemptRounds.add(receiptRoundKey(receipt, p, ctx.roundKey));
-        }
-        branchCount = nonExemptRounds.size;
-      }
-    }
-    const overSlices = [];
-    if (hasSliceCounter) {
-      const filterBranchBySlice = branchSliceNum === null;
-      for (const s of slices) {
-        if (waived.has(s)) continue;
-        const counted = ctx.countSliceReceipts({ baseRef, tip: 'HEAD', slice: s, git: ctx.git, root: ctx.root, includeWorkingTree: false, filterBranchBySlice });
-        if (counted?.fail) return { code: EXIT.failed, text: `FAIL  receipts: cannot count review rounds: ${counted.fail}` };
-        const c = counted?.count ?? 0;
-        if (c > caps.maxReviewRounds) overSlices.push({ slice: s, count: c });
-      }
-    }
-    for (const { slice: s, count: c } of overSlices) {
-      let ok = false;
-      if (caps.graceReviewRound && c === caps.maxReviewRounds + 1 && typeof ctx.evaluateGraceRound === 'function') {
-        const tr = getTaskRounds();
-        if (!tr.fail && tr.byTask) {
-          const picked = extraRoundBucketForSlice(tr, s);
-          if (picked.ok) {
-            ok = taskPassedGrace(picked.bucket, {
-              effectiveSliceCount: c,
-              priorGraceUsed: otherTaskUsedGrace(tr, picked.bucket),
-            });
-          }
-        }
-      }
-      if (!ok) {
-        return {
-          code: EXIT.failed,
-          refused: true,
-          text: [
-            `FAIL  receipts: review round count (${c}) exceeds maxReviewRounds (${caps.maxReviewRounds}) across slice ${String(s).padStart(3, '0')} (REV-6).`,
-            'Park this branch or add the slice to extraReviewRoundSlices on the base branch, then run this again.',
-          ].join('\n'),
-        };
-      }
-    }
-    if (branchCount > caps.maxReviewRounds) {
-      let ok = false;
-      if (caps.graceReviewRound && branchCount === caps.maxReviewRounds + 1 && typeof ctx.evaluateGraceRound === 'function') {
-        const tr = getTaskRounds();
-        if (!tr.fail && tr.byTask) {
-          const picked = extraRoundBucketForSlice(tr, branchSliceNum);
-          if (picked.ok) {
-            ok = taskPassedGrace(picked.bucket, {
-              effectiveSliceCount: branchCount,
-              priorGraceUsed: otherTaskUsedGrace(tr, picked.bucket),
-            });
-          }
-        }
-      }
-      if (!ok) {
-        const scopeText = branchSliceNum !== null
-          ? `across slice ${String(branchSliceNum).padStart(3, '0')}`
-          : 'on this branch';
-        return {
-          code: EXIT.failed,
-          refused: true,
-          text: [
-            `FAIL  receipts: review round count (${branchCount}) exceeds maxReviewRounds (${caps.maxReviewRounds}) ${scopeText} (REV-6).`,
-            'Park this branch or add the slice to extraReviewRoundSlices on the base branch, then run this again.',
-          ].join('\n'),
-        };
-      }
-    }
-  }
-
-  if (checkTaskCap) {
-    const taskRounds = getTaskRounds();
-    if (taskRounds.fail) return { code: EXIT.failed, text: `FAIL  receipts: cannot count task review rounds: ${taskRounds.fail}` };
-    for (const key of [...taskRounds.byTask.keys()].sort()) {
-      const bucket = taskRounds.byTask.get(key);
-      const { label: task, rounds } = bucket;
-      const effectiveTaskCount = rounds.size;
-      if (effectiveTaskCount > caps.maxTaskReviewRounds) {
-        const taskGraceOk = caps.graceReviewRound
-          && effectiveTaskCount === caps.maxTaskReviewRounds + 1
-          && taskPassedGrace(bucket, { priorGraceUsed: otherTaskUsedGrace(taskRounds, bucket) });
-        if (!taskGraceOk) {
-          return {
-            code: EXIT.failed,
-            refused: true,
-            text: [
-              `FAIL  receipts: review round count (${effectiveTaskCount}) for task ${task} exceeds maxTaskReviewRounds (${caps.maxTaskReviewRounds}) (REV-6).`,
-              'Rethink or split this task, or add the slice to extraReviewRoundSlices on the base branch, then run this again.',
-            ].join('\n'),
-          };
-        }
-      }
-    }
-  }
-
-  return null;
+  if (caps.maxReviewRounds <= 0 && caps.maxTaskReviewRounds === null) return null;
+  const r = ctx.checkReviewRoundCaps({
+    baseRef,
+    tip: 'HEAD',
+    git: ctx.git,
+    includeWorkingTree: false,
+    branchSlice: mergeBranchSlice(branch, buildPrefix, ctx.branchSlice),
+    maxRounds: caps.maxReviewRounds,
+    maxTaskRounds: caps.maxTaskReviewRounds,
+    graceAllowed: caps.graceReviewRound,
+    extraSlices: caps.extraReviewRoundSlices,
+    verifyReceiptRecord: ctx.verifyReceiptRecord,
+  });
+  if (r.fail) return { code: EXIT.failed, text: `FAIL  receipts: cannot count review rounds: ${r.fail}` };
+  const v = r.violation;
+  if (!v) return null;
+  // r.entry is the exact "NNN:R" that allows only the refused round; null when it has no slice number.
+  const allowOne = r.entry ? `add "${r.entry}" to extraReviewRoundSlices in scripts/kit.config.json on the base branch to allow only that round, then run this again.` : null;
+  const noEntry = r.noEntry ?? 'No one-round entry can apply, because this receipt has no slice number.';
+  const text = v.kind === 'task'
+    ? [
+      `FAIL  receipts: review round count (${v.count}) for task ${v.task} exceeds maxTaskReviewRounds (${v.max}) (REV-6).`,
+      allowOne ? `Rethink or split this task, or ${allowOne}` : `Rethink or split this task. ${noEntry}`,
+    ]
+    : [
+      `FAIL  receipts: review round count (${v.count}) exceeds maxReviewRounds (${v.max}) ${v.slice !== null ? `across slice ${String(v.slice).padStart(3, '0')}` : 'on this branch'} (REV-6).`,
+      allowOne ? `Park this branch or ${allowOne}` : `Park this branch. ${noEntry}`,
+    ];
+  return { code: EXIT.failed, refused: true, text: text.join('\n') };
 }
 
 // With reviewReceipts on: checkReceipts from scripts/receipt.mjs (loaded by the command line), run with
@@ -2836,17 +2487,10 @@ async function cli(argv) {
     neededCommits: receipts?.neededCommits,
     checkWeakenings: receipts?.checkWeakenings,
     approvals: receipts?.approvals,
-    countBranchReceipts: receipts?.countBranchReceipts,
-    countSliceReceipts: receipts?.countSliceReceipts,
-    countTaskReceipts: receipts?.countTaskReceipts,
-    baseReceiptSlicesFromGit: receipts?.baseReceiptSlicesFromGit,
-    receiptSliceOf: receipts?.receiptSliceOf,
-    normalizeTaskId: receipts?.normalizeTaskId,
-    roundKey: receipts?.roundKey,
+    checkReviewRoundCaps: receipts?.checkReviewRoundCaps,
     defaultMaxReviewRounds: receipts?.DEFAULT_MAX_REVIEW_ROUNDS,
     defaultMaxTaskReviewRounds: receipts?.DEFAULT_MAX_TASK_REVIEW_ROUNDS,
     defaultGraceReviewRound: receipts?.DEFAULT_GRACE_REVIEW_ROUND,
-    evaluateGraceRound: receipts?.evaluateGraceRound,
     verifyReceiptRecord: receipts?.verifyReceiptRecord,
     receiptsError,
     collectWeakenings: sorter?.collect,

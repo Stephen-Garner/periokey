@@ -11,8 +11,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_GRACE_REVIEW_ROUND, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_TASK_REVIEW_ROUNDS, OPTIONAL_FIELDS, RECEIPT_DIR, RECHECK_HEAD, REV6_WARN_ROUND, approvals, archivedSessionPath, baseReceiptSlicesFromGit, branchSlice, buildReceipt, checkReceipts, checkWeakenings, countBranchReceipts, countSliceReceipts, countTaskReceipts, evaluateGraceRound, formatFingerprints, neededCommits, normalizeTaskId, parseSession, receiptMatches, receiptPath, readSessionFile, recheckLinks, roundKey, subjectSlice, verifyReceiptRecord } from './receipt.mjs';
+import { DEFAULT_GRACE_REVIEW_ROUND, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_TASK_REVIEW_ROUNDS, OPTIONAL_FIELDS, RECEIPT_DIR, RECHECK_HEAD, REV6_WARN_ROUND, approvals, archivedSessionPath, baseReceiptSlicesFromGit, branchSlice, buildReceipt, checkReceipts, checkReviewRoundCaps, checkWeakenings, countBranchReceipts, countSliceReceipts, countTaskReceipts, evaluateGraceRound, formatFingerprints, neededCommits, normalizeTaskId, parseSession, receiptMatches, receiptPath, readSessionFile, recheckLinks, formatRoundException, reviewCapAsk, roundKey, sliceRounds, splitRoundExceptions, subjectSlice, verifyReceiptRecord } from './receipt.mjs';
 import { findingsFor } from './findings.mjs';
+import { listAsks } from './ask.mjs';
+import { readEvents } from './events.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'receipt.mjs');
 const TS = '2026-11-14T10:00:00.000Z';
@@ -1192,10 +1194,20 @@ test('REV-6 circuit breaker: warns at round 7, stops past 10, ignores local over
     assert.equal(repeatStop.status, 1);
     assert.match(repeatStop.stderr, /An ask for Stephen is already filed \(id [0-9a-f]+\)/, 'only one open ask is filed per branch');
 
-    // Only adding the slice on the base branch (Stephen's action) unlocks round 13.
+    // An old whole-slice number on the base branch no longer gives make an extra round (5.5.16).
     rmSync(join(r.work, 'scripts', 'kit.config.json'));
     git(r.work, 'switch', '-q', 'main');
-    commitFile(r.work, 'scripts/kit.config.json', JSON.stringify({ maxReviewRounds: 12, extraReviewRoundSlices: [84] }), 'Stephen allows slice 84 extra rounds');
+    commitFile(r.work, 'scripts/kit.config.json', JSON.stringify({ maxReviewRounds: 12, extraReviewRoundSlices: [84] }), 'Old whole-slice waiver for slice 84');
+    git(r.work, 'push', '-q', 'origin', 'main');
+    git(r.work, 'switch', '-q', 'build/084-welcome');
+    const r13Whole = cli(r.work, 'make', r13.session);
+    assert.equal(r13Whole.status, 1, 'an old whole-slice number gives no extra round in make');
+    assert.match(r13Whole.stderr, /STOP: Review round 13 exceeds maxReviewRounds \(12\)/);
+    assert.match(r13Whole.stderr, /add "084:13" to extraReviewRoundSlices in scripts\/kit\.config\.json on the base branch/);
+
+    // Only the exact "084:13" entry on the base branch (Stephen's action) unlocks round 13.
+    git(r.work, 'switch', '-q', 'main');
+    commitFile(r.work, 'scripts/kit.config.json', JSON.stringify({ maxReviewRounds: 12, extraReviewRoundSlices: [84, '084:13'] }), 'Stephen allows slice 84 round 13');
     git(r.work, 'push', '-q', 'origin', 'main');
     git(r.work, 'switch', '-q', 'build/084-welcome');
     const r13Allowed = cli(r.work, 'make', r13.session);
@@ -1464,9 +1476,20 @@ test('REV-6 slice-wide brake: counts merged branches on baseRef + current branch
     assert.match(b3r4.stderr, /STOP: Review round 11 exceeds maxReviewRounds \(10\) across slice 084 \(REV-6; slice total 11\/10, branch 4, task 4\/4\)/);
     assert.equal(readdirSync(join(r.work, RECEIPT_DIR)).length, beforeFiles, 'no receipt written on slice STOP');
 
-    // Base-branch extraReviewRoundSlices lifts BOTH the slice-wide cap (round 11) and per-task cap (round 5).
+    // An old whole-slice number on the base branch no longer lifts the cap in make (5.5.16): it names "084:11".
     git(r.work, 'switch', '-q', 'main');
-    commitFile(r.work, 'scripts/kit.config.json', JSON.stringify({ maxReviewRounds: 10, extraReviewRoundSlices: [84] }), 'Allow slice 84 extra rounds');
+    commitFile(r.work, 'scripts/kit.config.json', JSON.stringify({ maxReviewRounds: 10, extraReviewRoundSlices: [84] }), 'Old whole-slice waiver for slice 84');
+    git(r.work, 'push', '-q', 'origin', 'main');
+    git(r.work, 'switch', '-q', 'build/084-task-3');
+    const b3r4Whole = cli(r.work, 'make', b3r4Session);
+    assert.equal(b3r4Whole.status, 1, 'an old whole-slice number gives no extra round in make');
+    assert.match(b3r4Whole.stderr, /STOP: Review round 11 exceeds maxReviewRounds \(10\) across slice 084/);
+    assert.match(b3r4Whole.stderr, /add "084:11" to extraReviewRoundSlices in scripts\/kit\.config\.json on the base branch/);
+    assert.equal(readdirSync(join(r.work, RECEIPT_DIR)).length, beforeFiles, 'no receipt written on slice STOP');
+
+    // The exact "084:11" entry on the base branch allows slice round 11.
+    git(r.work, 'switch', '-q', 'main');
+    commitFile(r.work, 'scripts/kit.config.json', JSON.stringify({ maxReviewRounds: 10, extraReviewRoundSlices: [84, '084:11'] }), 'Allow slice 84 round 11');
     git(r.work, 'push', '-q', 'origin', 'main');
     git(r.work, 'switch', '-q', 'build/084-task-3');
 
@@ -1475,7 +1498,15 @@ test('REV-6 slice-wide brake: counts merged branches on baseRef + current branch
     git(r.work, 'add', '-A');
     git(r.work, 'commit', '-q', '-m', 'B3 receipt 4');
 
-    const { res: b3r5Allowed } = makeReview('build/084-task-3', 'b3-r5', { task: 't3', verdict: 'approve', ts: '2026-11-21T13:05:00.000Z' });
+    // Round 12 needs its own exact entry too: "084:11" and the old [84] do not cover it.
+    const { session: b3r5Session, res: b3r5Whole } = makeReview('build/084-task-3', 'b3-r5', { task: 't3', verdict: 'approve', ts: '2026-11-21T13:05:00.000Z' });
+    assert.equal(b3r5Whole.status, 1);
+    assert.match(b3r5Whole.stderr, /add "084:12" to extraReviewRoundSlices in scripts\/kit\.config\.json on the base branch/);
+    git(r.work, 'switch', '-q', 'main');
+    commitFile(r.work, 'scripts/kit.config.json', JSON.stringify({ maxReviewRounds: 10, extraReviewRoundSlices: [84, '084:11', '084:12'] }), 'Allow slice 84 round 12');
+    git(r.work, 'push', '-q', 'origin', 'main');
+    git(r.work, 'switch', '-q', 'build/084-task-3');
+    const b3r5Allowed = cli(r.work, 'make', b3r5Session);
     assert.equal(b3r5Allowed.status, 0, b3r5Allowed.stderr);
   } finally { r.cleanup(); }
 });
@@ -1920,6 +1951,197 @@ test('Kit 5.3.1 receipt make: converging task earns 1 grace round (R5), hard-sto
   } finally { r.cleanup(); }
 });
 
+// ---------- Kit 5.5.5: one round count for make and the merge script ----------
+
+test('Kit 5.5.5 R4.1: on a branch with no slice number, make counts bare task "1" per slice and never pools slices', () => {
+  const r = repo();
+  try {
+    git(r.work, 'switch', '-q', '-c', 'lead/multi-fix', 'main');
+    const sha = commitFile(r.work, 'src/app.js', 'export const one = 41;\n', 'Fix two slices');
+    const fp = need(r, 'origin/main').list[0].fingerprint;
+    const round = (slice, n) => ({ task: '1', slice, verdict: 'changes needed', model: 'gpt-6.1-sol', tool: 'codex', at: `2026-12-04T10:0${n}:00.000Z`, session: `/old/${n}.jsonl`, fingerprints: [], protectedTests: [] });
+    for (const [slice, n] of [[5, 1], [5, 2], [5, 3], [6, 4]]) {
+      commitFile(r.work, `${RECEIPT_DIR}s${slice}-1-r${n}.json`, `${JSON.stringify(round(slice, n), null, 2)}\n`, `Receipt ${n}`);
+    }
+
+    // make on the command line: a bare task "1" with no slice is its own task, so it is not round 5 of anything.
+    const session = join(r.dir, 'bare.jsonl');
+    writeFileSync(session, claudeRecord({
+      fps: [{ fingerprint: fp, commit: sha }],
+      model: 'gpt-6.1-sol',
+      text: reply({ verdict: 'changes needed', task: '1', rulings: [] }),
+    }).replaceAll(TS, '2026-12-04T10:06:00.000Z'));
+    const made = cli(r.work, 'make', session);
+    assert.equal(made.status, 0, made.stderr);
+    assert.doesNotMatch(made.stderr, /STOP/);
+
+    // The shared count, called as make calls it, for a second slice 6 round of task "1", the latest
+    // round. The branch holds 6 rounds now (the unsliced one above is in the working tree), but
+    // slice 6 holds only 2.
+    const second6 = round(6, 7);
+    const counted = checkReviewRoundCaps({ baseRef: 'origin/main', git: r.run, root: r.work, candidate: { path: receiptPath(second6), receipt: second6 } });
+    assert.deepEqual(
+      [counted.ok, counted.slice, counted.taskRound, counted.candidateTaskRound, counted.sliceRound, counted.branchRound],
+      [true, 6, 2, 2, 2, 6],
+      'slice 6 task "1" is on its own round 2, not a round pooled with slice 5',
+    );
+    assert.equal(counted.countsSummary, 'slice total 2/12, branch 6, task 2/4');
+  } finally { r.cleanup(); }
+});
+
+// Runs the shared count as make does (candidate, working tree), then commits that receipt and runs
+// it as the merge script does (committed HEAD only, no candidate), from the same receipts.
+function capsBothWays({ branch, base = [], onBranch = [], candidate, caps }) {
+  const r = repo();
+  try {
+    git(r.work, 'switch', '-q', 'main');
+    for (const [file, body] of base) commitFile(r.work, `${RECEIPT_DIR}${file}`, `${JSON.stringify(body, null, 2)}\n`, `Base ${file}`);
+    git(r.work, 'push', '-q', 'origin', 'main');
+    git(r.work, 'switch', '-q', '-c', branch, 'main');
+    for (const [file, body] of onBranch) commitFile(r.work, `${RECEIPT_DIR}${file}`, `${JSON.stringify(body, null, 2)}\n`, `Branch ${file}`);
+    const shared = { baseRef: 'origin/main', git: r.run, branchSlice: branchSlice(branch), ...caps };
+    const path = `${RECEIPT_DIR}${candidate[0]}`;
+    const made = checkReviewRoundCaps({ ...shared, root: r.work, candidate: { path, receipt: candidate[1] } });
+    commitFile(r.work, path, `${JSON.stringify(candidate[1], null, 2)}\n`, 'Candidate');
+    const merged = checkReviewRoundCaps({ ...shared, includeWorkingTree: false });
+    return { made, merged };
+  } finally { r.cleanup(); }
+}
+
+test('Kit 5.5.5 R1: make and the merge script pick the same grace round, key rounds by slice, and both report counts', () => {
+  const rc = (task, slice, minute, verdict = 'approve', important = 0, model = 'gpt-6.1-sol') => ({
+    task, slice, verdict, model, tool: 'codex', at: `2026-12-04T10:0${minute}:00.000Z`, session: `/old/${slice}-${task}-${minute}.jsonl`,
+    fingerprints: [], protectedTests: [], counts: { important, nit: 0, preExisting: 0 },
+  });
+
+  // R1.1a: the extra round is the latest one in time. A base approval at 10:03 is later than this
+  // branch's 10:02 approval, so 10:02 cannot spend the grace round in either caller.
+  const late = capsBothWays({
+    branch: 'build/105-late',
+    base: [['105-a1.json', rc('105-t', 105, 1)], ['105-a3.json', rc('105-t', 105, 3)]],
+    candidate: ['105-a2.json', rc('105-t', 105, 2)],
+    caps: { maxRounds: 10, maxTaskRounds: 2 },
+  });
+  const lateViolation = { kind: 'task', count: 3, max: 2, slice: 105, task: '105-t' };
+  assert.deepEqual([late.made.ok, late.made.usedGrace, late.made.violation], [false, null, lateViolation]);
+  assert.deepEqual([late.merged.ok, late.merged.usedGrace, late.merged.violation], [false, null, lateViolation]);
+
+  // R1.1b: on a branch with no slice number, slice 5's task 1 already spent its grace round, so
+  // slice 6 cannot spend another one to pass the branch cap (5 of 4) in either caller.
+  const twice = capsBothWays({
+    branch: 'lead/multi-fix',
+    onBranch: [
+      ['s5-1.json', rc('1', 5, 1, 'changes needed', 1)],
+      ['s5-2.json', rc('1', 5, 2)],
+      ['s5-3.json', rc('1', 5, 3)],
+      ['s6-4.json', rc('1', 6, 4)],
+    ],
+    candidate: ['s6-5.json', rc('1', 6, 5)],
+    caps: { maxRounds: 4, maxTaskRounds: 2 },
+  });
+  const branchViolation = { kind: 'rounds', count: 5, max: 4, slice: null };
+  assert.deepEqual([twice.made.ok, twice.made.branchRound, twice.made.usedGrace, twice.made.violation], [false, 5, null, branchViolation]);
+  assert.deepEqual([twice.merged.ok, twice.merged.branchRound, twice.merged.usedGrace, twice.merged.violation], [false, 5, null, branchViolation]);
+
+  // R1.2: slice 6's second review shares its at and model with slice 5's review. It is a new round
+  // of slice 6's task 1, not a copy of slice 5's: 3 branch rounds, task round 2 of 1, no grace.
+  // The two rounds tie in time, so both callers report slice 6's task (the larger round key) as
+  // the latest, and the violation counts it too.
+  const same = capsBothWays({
+    branch: 'lead/multi-fix',
+    onBranch: [['s5-5.json', rc('1', 5, 5, 'changes needed', 1, 'gpt-6.2-astra')], ['s6-1.json', rc('1', 6, 1, 'changes needed', 1)]],
+    candidate: ['s6-5.json', rc('1', 6, 5, 'changes needed', 1, 'gpt-6.2-astra')],
+    caps: { maxRounds: 10, maxTaskRounds: 1, graceAllowed: false },
+  });
+  const taskViolation = { kind: 'task', count: 2, max: 1, slice: 6, task: '1' };
+  assert.deepEqual(
+    [same.made.ok, same.made.alreadyCounted, same.made.branchRound, same.made.taskRound, same.made.violation],
+    [false, false, 3, 2, taskViolation],
+  );
+  assert.deepEqual([same.merged.ok, same.merged.alreadyCounted, same.merged.branchRound, same.merged.taskRound, same.merged.violation], [false, false, 3, 2, taskViolation]);
+
+  // R1.3: two approvals in time order with a 1-round task limit. Both callers allow round 2 as the
+  // grace round and report the same counts and the same grace reason.
+  const fix = capsBothWays({
+    branch: 'build/105-fix',
+    onBranch: [['105-f1.json', rc('105-f', 105, 1)]],
+    candidate: ['105-f2.json', rc('105-f', 105, 2)],
+    caps: { maxRounds: 10, maxTaskRounds: 1 },
+  });
+  const pick = (x) => [x.ok, x.slice, x.branchRound, x.sliceRound, x.effectiveRound, x.taskRound, x.countsSummary, x.usedGrace, x.violation];
+  assert.deepEqual(pick(fix.made), [true, 105, 2, 2, 2, 2, 'slice total 2/10, branch 2, task 2/1', 'prior round approved with 0 important (post-approval check fix)', null]);
+  assert.deepEqual(pick(fix.merged), pick(fix.made));
+});
+
+test('Kit 5.5.5 R2.1: a tie in review time is broken by round key, so make and the merge script agree whatever order the receipts are read in', () => {
+  const rc = (task, minute, verdict = 'approve', important = 0, model = 'gpt-6.1-sol') => ({
+    task, slice: 105, verdict, model, tool: 'codex', at: `2026-12-04T10:0${minute}:00.000Z`, session: `/old/${task}-${minute}-${model}.jsonl`,
+    fingerprints: [], protectedTests: [], counts: { important, nit: 0, preExisting: 0 },
+  });
+  const pick = (x) => [x.ok, x.slice, x.branchRound, x.sliceRound, x.effectiveRound, x.taskRound, x.countsSummary, x.usedGrace, x.violation];
+
+  // Task A has approvals at 10:01 and 10:02; task B's first approval has the same 10:02 time.
+  // The slice cap is 2, so this is round 3. The file names flip which receipt is read first.
+  const tie = (names) => capsBothWays({
+    branch: 'build/105-tie',
+    onBranch: [[names.b1, rc('105-a', 1)], [names.b2, rc('105-a', 2)]],
+    candidate: [names.a, rc('105-b', 2)],
+    caps: { maxRounds: 2 },
+  });
+  // Task B's round has the larger round key, so it is the latest (the order sliceRounds numbers
+  // rounds in); it has no prior round, so no grace.
+  // Only the violation's kind, count, and cap are compared: make names no slice when the slice and
+  // branch counts are equal, while the merge script names the slice it checked first.
+  const tiePick = (x) => [...pick(x).slice(0, -1), x.violation && [x.violation.kind, x.violation.count, x.violation.max]];
+  const tieWant = [false, 105, 3, 3, 3, 1, 'slice total 3/2, branch 3, task 1/4', null, ['rounds', 3, 2]];
+  for (const names of [{ b1: 'b1.json', b2: 'b2.json', a: 'a.json' }, { b1: 'x1.json', b2: 'x2.json', a: 'z.json' }]) {
+    const { made, merged } = tie(names);
+    assert.deepEqual(tiePick(made), tieWant, `make, files ${JSON.stringify(names)}`);
+    assert.deepEqual(tiePick(merged), tieWant, `merge, files ${JSON.stringify(names)}`);
+  }
+
+  // Two earlier rounds of one task share a time. The later one by round key (model gpt-6.2-astra,
+  // 3 important) is the prior round grace judges, whichever file is read first.
+  const prior = (names) => capsBothWays({
+    branch: 'build/105-prior',
+    onBranch: [[names.sol, rc('105-t', 1)], [names.astra, rc('105-t', 1, 'changes needed', 3, 'gpt-6.2-astra')]],
+    candidate: ['t3.json', rc('105-t', 2)],
+    caps: { maxRounds: 10, maxTaskRounds: 2 },
+  });
+  const priorViolation = { kind: 'task', count: 3, max: 2, slice: 105, task: '105-t' };
+  const priorWant = [false, 105, 3, 3, 3, 3, 'slice total 3/10, branch 3, task 3/2', null, priorViolation];
+  for (const names of [{ sol: 't1.json', astra: 't2.json' }, { sol: 't2.json', astra: 't1.json' }]) {
+    const { made, merged } = prior(names);
+    assert.deepEqual(pick(made), priorWant, `make, files ${JSON.stringify(names)}`);
+    assert.deepEqual(pick(merged), priorWant, `merge, files ${JSON.stringify(names)}`);
+  }
+});
+
+test('Kit 5.5.5 R3.1: when make\'s new task loses a time tie, make and the merge script report the same task counts', () => {
+  const rc = (task, minute) => ({
+    task, slice: 105, verdict: 'approve', model: 'gpt-6.1-sol', tool: 'codex', at: `2026-12-04T10:0${minute}:00.000Z`, session: `/old/${task}-${minute}.jsonl`,
+    fingerprints: [], protectedTests: [], counts: { important: 0, nit: 0, preExisting: 0 },
+  });
+  // Task B has approvals at 10:01 and 10:02. Task A's first approval is also at 10:02, and its round
+  // key sorts before B's, so B's 10:02 round is the latest. The slice cap is 2, so this is round 3.
+  const { made, merged } = capsBothWays({
+    branch: 'build/105-tie-last',
+    onBranch: [['a1.json', rc('105-b', 1)], ['a2.json', rc('105-b', 2)]],
+    candidate: ['b1.json', rc('105-a', 2)],
+    caps: { maxRounds: 2 },
+  });
+  const pick = (x) => [x.ok, x.taskRound, x.sliceRound, x.branchRound, x.effectiveRound, x.countsSummary, x.usedGrace];
+  // B's 10:02 approval follows B's 10:01 approval with 0 important, so both grant round 3 as grace,
+  // and both report task B's 2 rounds.
+  assert.deepEqual(pick(made), [true, 2, 3, 3, 3, 'slice total 3/2, branch 3, task 2/4', 'prior round approved with 0 important (post-approval check fix)']);
+  assert.deepEqual(pick(merged), pick(made));
+  // make still judges its own task's cap: task A is on its own round 1.
+  assert.deepEqual([made.candidateTaskRound, merged.candidateTaskRound], [1, null]);
+  // make prints its own round's counts (task A), while the shared countsSummary stays task B's.
+  assert.deepEqual([made.candidateCountsSummary, made.candidateEffectiveRound], ['slice total 3/2, branch 3, task 1/4', 3]);
+  assert.deepEqual([merged.candidateCountsSummary, merged.candidateEffectiveRound], [null, null]);
+});
+
 // ---------- Recheck links (slice 005) ----------
 
 const S1 = '1'.repeat(40);
@@ -2196,4 +2418,483 @@ test('command line: make given a Codex path that was archived reads the archived
     rmSync(s.archived);
     assert.match(cli(r.work, 'make', s.session).stderr, /No receipt: .*sessions\/2026\/12\/03\/rollout-abc\.jsonl does not exist/);
   } finally { r.cleanup(); }
+});
+
+// ---------- Kit 5.5.15: one exact extra review round ("NNN:R") ----------
+
+test('5.5.15 splitRoundExceptions: whole numbers waive a slice, "NNN:R" grants one round, anything else is ignored', () => {
+  assert.deepEqual(splitRoundExceptions([3, '003:13']), { slices: [3], grants: [{ slice: 3, round: 13 }] });
+  assert.deepEqual(splitRoundExceptions(['120:1', 7, '019:400']), { slices: [7], grants: [{ slice: 120, round: 1 }, { slice: 19, round: 400 }] });
+  for (const notList of [null, undefined, '003:13', 3, { 0: '003:13' }]) {
+    assert.deepEqual(splitRoundExceptions(notList), { slices: [], grants: [] }, `not a list: ${JSON.stringify(notList)}`);
+  }
+  for (const bad of ['3:13', '003:0', '003:013', '003:', '003:13 ', 1.5, null, '3', true]) {
+    assert.deepEqual(splitRoundExceptions([bad]), { slices: [], grants: [] }, `bad entry: ${JSON.stringify(bad)}`);
+  }
+});
+
+test('5.5.15 sliceRounds: one number per distinct round, by time (missing or bad times first), ties by round key, and a grant marks one round of one slice', () => {
+  const rc = (task, at, model = 'gpt-6.1-sol') => ({ task, at, model, verdict: 'changes needed' });
+  const late = rc('003-t', '2026-12-01T10:02:00.000Z');
+  const early = rc('003-t', '2026-12-01T10:01:00.000Z');
+  const noTime = { task: '003-x', model: 'gpt-6.1-sol' };
+  const badTime = rc('003-y', 'not a time');
+  const tieB = rc('003-b', '2026-12-01T10:03:00.000Z');
+  const tieA = rc('003-a', '2026-12-01T10:03:00.000Z');
+  const input = [late, early, { ...late }, tieB, noTime, tieA, badTime];
+  const want = [
+    [roundKey(badTime), 1], [roundKey(noTime), 2], [roundKey(early), 3], [roundKey(late), 4], [roundKey(tieA), 5], [roundKey(tieB), 6],
+  ];
+  const shape = (list) => list.map((x) => [x.key, x.number]);
+  const numbered = sliceRounds(input, { slice: 3 });
+  assert.deepEqual(shape(numbered), want, 'a copy of the same round counts once');
+  assert.equal(numbered[2].receipt, early);
+  assert.ok(numbered.every((x) => x.granted === false), 'no grants, nothing granted');
+  for (const order of [[...input].reverse(), [tieA, badTime, late, noTime, early, tieB, { ...late }]]) {
+    assert.deepEqual(shape(sliceRounds(order, { slice: 3 })), want, 'the read order never changes the numbers');
+  }
+  const grants = [{ slice: 3, round: 2 }];
+  assert.deepEqual(sliceRounds(input, { slice: 3, grants }).map((x) => x.granted), [false, true, false, false, false, false]);
+  assert.ok(sliceRounds(input, { slice: 4, grants }).every((x) => !x.granted), 'a grant for slice 3 does nothing for slice 4');
+  assert.ok(sliceRounds(input, { slice: null, grants }).every((x) => !x.granted), 'no grant applies without a slice number');
+});
+
+test('5.5.15 reviewCapAsk: option C names the exact "NNN:R" entry, or says none can apply without a slice number', () => {
+  const named = reviewCapAsk({ branch: 'build/003-grant', round: 13, maxRounds: 12, entry: '003:14', baseBranch: 'main' });
+  assert.equal(named.options[2], 'C: Add "003:14" to extraReviewRoundSlices in scripts/kit.config.json on main and continue');
+  const none = reviewCapAsk({ branch: 'lead/misc', round: 5, maxRounds: 4, task: 'misc', entry: null });
+  assert.equal(none.options[2], 'C: None: no one-round entry can apply, because this receipt has no slice number');
+});
+
+// A slice branch whose earlier review rounds are already committed as receipts, on top of base settings.
+// make(n) writes and runs a real reviewer session for round n (at minute n), as `make` does.
+function grantRepo({ baseConfig, earlier = 0, branch = 'build/003-grant', slice = 3, taskOf = (n) => `003-t${Math.ceil(n / 2)}`, prior = () => ({}) }) {
+  const r = repo();
+  const at = (n) => `2026-11-14T10:${String(n).padStart(2, '0')}:00.000Z`;
+  git(r.work, 'switch', '-q', 'main');
+  commitFile(r.work, 'scripts/kit.config.json', JSON.stringify(baseConfig), 'Base settings');
+  git(r.work, 'push', '-q', 'origin', 'main');
+  git(r.work, 'switch', '-q', '-c', branch);
+  const sha = commitFile(r.work, 'src/app.js', 'export const one = 3;\n', 'Change app');
+  const fp = need(r, 'origin/main').list[0].fingerprint;
+  for (let n = 1; n <= earlier; n++) {
+    const body = { task: taskOf(n), verdict: 'changes needed', model: 'gpt-6.1-sol', tool: 'claude', at: at(n), session: `/old/r${n}.jsonl`, fingerprints: [], protectedTests: [], ...prior(n) };
+    if (slice !== null) body.slice = slice;
+    commitFile(r.work, `${RECEIPT_DIR}earlier-${n}.json`, `${JSON.stringify(body, null, 2)}\n`, `Receipt ${n}`);
+  }
+  const make = (n, { task = taskOf(n), verdict = 'changes needed' } = {}) => {
+    const session = join(r.dir, `r${n}.jsonl`);
+    writeFileSync(session, claudeRecord({ fps: [{ fingerprint: fp, commit: sha }], model: 'gpt-6.1-sol', text: reply({ verdict, task, rulings: [] }) }).replaceAll(TS, at(n)));
+    return { session, res: cli(r.work, 'make', session) };
+  };
+  const setBase = (config) => {
+    git(r.work, 'switch', '-q', 'main');
+    commitFile(r.work, 'scripts/kit.config.json', JSON.stringify(config), 'Stephen changes base settings');
+    git(r.work, 'push', '-q', 'origin', 'main');
+    git(r.work, 'switch', '-q', branch);
+  };
+  const commit = (message) => {
+    git(r.work, 'add', '-A');
+    git(r.work, 'commit', '-q', '-m', message);
+  };
+  const receipts = () => readdirSync(join(r.work, RECEIPT_DIR)).length;
+  return { r, make, setBase, commit, receipts };
+}
+
+test('5.5.15 make: "003:13" on base allows slice round 13 only; round 14 stops naming "003:14", and re-making the granted round adds nothing', () => {
+  const cfg = { maxReviewRounds: 12, graceReviewRound: false };
+  const g = grantRepo({ baseConfig: cfg, earlier: 12 });
+  try {
+    const r13 = g.make(13);
+    assert.equal(r13.res.status, 1);
+    assert.match(r13.res.stderr, /STOP: Review round 13 exceeds maxReviewRounds \(12\) on this branch \(REV-6; slice total 13\/12, branch 13, task 1\/4\)/);
+    assert.match(r13.res.stderr, /add "003:13" to extraReviewRoundSlices in scripts\/kit\.config\.json on the base branch/);
+
+    g.setBase({ ...cfg, extraReviewRoundSlices: ['003:13'] });
+    const before = g.receipts();
+    const granted = g.make(13);
+    assert.equal(granted.res.status, 0, granted.res.stderr);
+    assert.doesNotMatch(granted.res.stdout, /Grace round used/);
+    assert.equal(g.receipts(), before + 1);
+    // The same granted round made again: already there, no second file, no extra count.
+    const again = cli(g.r.work, 'make', granted.session);
+    assert.equal(again.status, 0, again.stderr);
+    assert.match(again.stdout, /^Already there /m);
+    assert.equal(g.receipts(), before + 1);
+    g.commit('Receipt 13');
+
+    const r14 = g.make(14);
+    assert.equal(r14.res.status, 1);
+    assert.match(r14.res.stderr, /STOP: Review round 13 exceeds maxReviewRounds \(12\) on this branch \(REV-6; slice total 13\/12, branch 13, task 1\/4\)/);
+    assert.match(r14.res.stderr, /add "003:14" to extraReviewRoundSlices in scripts\/kit\.config\.json on the base branch/);
+    assert.equal(g.receipts(), before + 1, 'no receipt written on STOP');
+  } finally { g.r.cleanup(); }
+});
+
+test('5.5.15 make: a task-limit stop names the slice round ("003:9" for task round 5), and that entry on base allows it', () => {
+  const cfg = { maxReviewRounds: 12, maxTaskReviewRounds: 4, graceReviewRound: false };
+  const g = grantRepo({ baseConfig: cfg, earlier: 8, taskOf: (n) => (n % 2 ? '003-a' : '003-b') });
+  try {
+    const r9 = g.make(9, { task: '003-b' });
+    assert.equal(r9.res.status, 1);
+    assert.match(r9.res.stderr, /STOP: Review round 5 for task 003-b exceeds maxTaskReviewRounds \(4\)/);
+    assert.match(r9.res.stderr, /add "003:9" to extraReviewRoundSlices in scripts\/kit\.config\.json on the base branch/);
+    g.setBase({ ...cfg, extraReviewRoundSlices: ['003:9'] });
+    const allowed = cli(g.r.work, 'make', r9.session);
+    assert.equal(allowed.status, 0, allowed.stderr);
+  } finally { g.r.cleanup(); }
+});
+
+test('5.5.15 make: an earlier granted round uses up no limit, so round 13 passes and round 14 stops naming "003:14"', () => {
+  const g = grantRepo({ baseConfig: { maxReviewRounds: 12, graceReviewRound: false, extraReviewRoundSlices: ['003:5'] }, earlier: 12 });
+  try {
+    const r13 = g.make(13);
+    assert.equal(r13.res.status, 0, r13.res.stderr);
+    g.commit('Receipt 13');
+    const r14 = g.make(14);
+    assert.equal(r14.res.status, 1);
+    assert.match(r14.res.stderr, /\(REV-6; slice total 13\/12, branch 13, task 2\/4\)/);
+    assert.match(r14.res.stderr, /add "003:14" to extraReviewRoundSlices/);
+  } finally { g.r.cleanup(); }
+});
+
+test('5.5.15 make: a "NNN:R" entry only on the build branch is ignored', () => {
+  const cfg = { maxReviewRounds: 12, graceReviewRound: false };
+  const g = grantRepo({ baseConfig: cfg, earlier: 12 });
+  try {
+    commitFile(g.r.work, 'scripts/kit.config.json', JSON.stringify({ ...cfg, extraReviewRoundSlices: ['003:13'] }), 'Branch grants itself round 13');
+    const r13 = g.make(13);
+    assert.equal(r13.res.status, 1, r13.res.stderr);
+    assert.match(r13.res.stderr, /STOP: Review round 13 exceeds maxReviewRounds \(12\) on this branch/);
+    assert.match(r13.res.stderr, /add "003:13" to extraReviewRoundSlices/);
+  } finally { g.r.cleanup(); }
+});
+
+test('5.5.15 make: a receipt with no slice number stops saying no one-round entry can apply', () => {
+  const g = grantRepo({ baseConfig: { maxReviewRounds: 12, maxTaskReviewRounds: 4, graceReviewRound: false }, earlier: 4, branch: 'lead/misc-fix', slice: null, taskOf: () => 'misc' });
+  try {
+    const r5 = g.make(5);
+    assert.equal(r5.res.status, 1);
+    assert.match(r5.res.stderr, /STOP: Review round 5 for task misc exceeds maxTaskReviewRounds \(4\)/);
+    assert.match(r5.res.stderr, /No one-round entry can apply, because this receipt has no slice number\./);
+    assert.doesNotMatch(r5.res.stderr, /"\d{3}:\d+"/);
+  } finally { g.r.cleanup(); }
+});
+
+// ---------- Kit 5.5.15 round 2 ----------
+
+test('5.5.16: old whole-slice integer gives no extra round at make, allows newly granted round over an already-over-limit base or branch, and still waives at merge', () => {
+  const cfg = { maxReviewRounds: 12, graceReviewRound: false };
+  const mergeCheck = (g, extraSlices) => checkReviewRoundCaps({ baseRef: 'origin/main', git: g.r.run, root: g.r.work, branchSlice: 3, maxRounds: 12, graceAllowed: false, extraSlices });
+
+  // (a) [3] alone refuses round 13 at make and names "003:13".
+  const a = grantRepo({ baseConfig: { ...cfg, extraReviewRoundSlices: [3] }, earlier: 12 });
+  try {
+    const r13 = a.make(13);
+    assert.equal(r13.res.status, 1, 'an old whole-slice number gives no extra round in make');
+    assert.match(r13.res.stderr, /STOP: Review round 13 exceeds maxReviewRounds \(12\)/);
+    assert.match(r13.res.stderr, /add "003:13" to extraReviewRoundSlices in scripts\/kit\.config\.json on the base branch/);
+  } finally { a.r.cleanup(); }
+
+  // (b) 15 base rounds (already over the cap of 12, merged under [3]): [3] alone refuses round 16
+  // naming "003:16", and [3, "003:16"] allows it, though earlier base rounds are over the cap.
+  const b = grantRepo({ baseConfig: { ...cfg, extraReviewRoundSlices: [3] } });
+  try {
+    git(b.r.work, 'switch', '-q', 'main');
+    for (let n = 1; n <= 15; n++) {
+      const body = { task: `003-t${Math.ceil(n / 2)}`, slice: 3, verdict: 'changes needed', model: 'gpt-6.1-sol', tool: 'claude', at: `2026-11-13T10:${String(n).padStart(2, '0')}:00.000Z`, session: `/base/r${n}.jsonl`, fingerprints: [], protectedTests: [] };
+      commitFile(b.r.work, `${RECEIPT_DIR}base-${n}.json`, `${JSON.stringify(body, null, 2)}\n`, `Base receipt ${n}`);
+    }
+    git(b.r.work, 'push', '-q', 'origin', 'main');
+    git(b.r.work, 'switch', '-q', 'build/003-grant');
+    const r16 = b.make(16);
+    assert.equal(r16.res.status, 1, 'earlier over-limit base rounds do not open a new round');
+    assert.match(r16.res.stderr, /add "003:16" to extraReviewRoundSlices in scripts\/kit\.config\.json on the base branch/);
+    b.setBase({ ...cfg, extraReviewRoundSlices: [3, '003:16'] });
+    const granted = cli(b.r.work, 'make', r16.session);
+    assert.equal(granted.status, 0, granted.stderr);
+  } finally { b.r.cleanup(); }
+
+  // (c) 14 ungranted branch rounds (an in-flight branch already over the cap under [3]): [3] alone
+  // refuses round 15 naming "003:15", and [3, "003:15"] allows it.
+  const c = grantRepo({ baseConfig: { ...cfg, extraReviewRoundSlices: [3] }, earlier: 14 });
+  try {
+    const r15 = c.make(15);
+    assert.equal(r15.res.status, 1, 'earlier over-limit branch rounds do not open a new round');
+    assert.match(r15.res.stderr, /add "003:15" to extraReviewRoundSlices in scripts\/kit\.config\.json on the base branch/);
+    c.setBase({ ...cfg, extraReviewRoundSlices: [3, '003:15'] });
+    const granted = cli(c.r.work, 'make', r15.session);
+    assert.equal(granted.status, 0, granted.stderr);
+    c.commit('Receipt 15');
+
+    // (d) At merge time (no candidate), [3] alone still waives slice 3; without it the merge check fails.
+    assert.deepEqual([mergeCheck(c, [3]).ok, mergeCheck(c, [3]).violation], [true, null]);
+    assert.equal(mergeCheck(c, []).ok, false);
+  } finally { c.r.cleanup(); }
+
+  // (d) [3] never waives slice 4 at merge.
+  const d = grantRepo({ baseConfig: { ...cfg, extraReviewRoundSlices: [3] }, earlier: 13, branch: 'build/004-other', slice: 4, taskOf: (n) => `004-t${Math.ceil(n / 2)}` });
+  try {
+    const merged = checkReviewRoundCaps({ baseRef: 'origin/main', git: d.r.run, root: d.r.work, branchSlice: 4, maxRounds: 12, graceAllowed: false, extraSlices: [3] });
+    assert.deepEqual([merged.ok, merged.violation, merged.entry], [false, { kind: 'rounds', count: 13, max: 12, slice: 4 }, '004:13']);
+  } finally { d.r.cleanup(); }
+});
+
+test('5.5.15 R1.6: reviewCapAsk option C names the configured base branch, or "the base branch" when none is given', () => {
+  const on = (baseBranch) => reviewCapAsk({ branch: 'build/003-grant', round: 13, maxRounds: 12, entry: '003:13', baseBranch }).options[2];
+  assert.equal(on('develop'), 'C: Add "003:13" to extraReviewRoundSlices in scripts/kit.config.json on develop and continue');
+  assert.equal(on(undefined), 'C: Add "003:13" to extraReviewRoundSlices in scripts/kit.config.json on the base branch and continue');
+  const big = reviewCapAsk({ branch: 'lead/big', round: 3, maxRounds: 2, entry: null, slice: 1000 });
+  assert.equal(big.options[2], 'C: None: no one-round entry can apply for slice 1000, because an entry names a 3-digit slice (000 to 999)');
+});
+
+test('5.5.15 R1.7: formatRoundException gives "NNN:R" only for slices 000 to 999 and rounds from 1', () => {
+  assert.equal(formatRoundException(3, 13), '003:13');
+  assert.equal(formatRoundException(0, 1), '000:1');
+  assert.equal(formatRoundException(999, 2), '999:2');
+  for (const [slice, round] of [[1000, 3], [-1, 3], [null, 3], [3.5, 3], [3, 0], [3, 1.5], [3, null]]) {
+    assert.equal(formatRoundException(slice, round), null, `${slice}:${round}`);
+  }
+});
+
+test('5.5.15 R1.5 and R1.6: make files a new ask when the open one names a round already granted, and option C names the base branch', () => {
+  const cfg = { maxReviewRounds: 2, graceReviewRound: false, features: { events: true } };
+  const g = grantRepo({ baseConfig: cfg, earlier: 2 });
+  try {
+    const r3 = g.make(3);
+    assert.equal(r3.res.status, 1);
+    assert.match(r3.res.stderr, /An ask for Stephen was filed \(id [0-9a-f]+\)/);
+    // Stephen grants round 3 but leaves its ask open.
+    g.setBase({ ...cfg, extraReviewRoundSlices: ['003:3'] });
+    const granted = g.make(3);
+    assert.equal(granted.res.status, 0, granted.res.stderr);
+    g.commit('Receipt 3');
+    const r4 = g.make(4);
+    assert.equal(r4.res.status, 1);
+    assert.match(r4.res.stderr, /add "003:4" to extraReviewRoundSlices/);
+    assert.match(r4.res.stderr, /An ask for Stephen was filed \(id [0-9a-f]+\)/, 'a new ask, not the open one for "003:3"');
+    const open = listAsks(g.r.work).filter((a) => a.status === 'open').map((a) => `${a.options[2].key}: ${a.options[2].text}`);
+    assert.deepEqual(open, [
+      'C: Add "003:3" to extraReviewRoundSlices in scripts/kit.config.json on main and continue',
+      'C: Add "003:4" to extraReviewRoundSlices in scripts/kit.config.json on main and continue',
+    ]);
+    // The same stop again reuses the open ask that names "003:4".
+    assert.match(g.make(4).res.stderr, /An ask for Stephen is already filed \(id [0-9a-f]+\)/);
+  } finally { g.r.cleanup(); }
+});
+
+// ---------- Kit 5.5.15 round 3 ----------
+
+test('5.5.15 R2.3: evaluateGraceRound puts an undated round before any dated one, even a 1969 one, as sliceRounds does', () => {
+  const undated = { task: '003-a', verdict: 'approve', counts: { important: 0, nit: 0, preExisting: 0 } };
+  const old = { task: '003-a', verdict: 'changes needed', at: '1969-12-31T23:59:59Z', counts: { important: 4, nit: 0, preExisting: 0 } };
+  assert.deepEqual(sliceRounds([old, undated], { keyOf: (r) => r.at ?? 'none' }).map((x) => x.receipt), [undated, old]);
+  for (const order of [[undated, old], [old, undated]]) {
+    const g = evaluateGraceRound(order, { maxTaskRounds: 2, maxRounds: 12, taskRound: 3, effectiveRound: 3 });
+    assert.deepEqual(g, { allowed: false, reason: '4 important findings remain (grace requires <= 2)' });
+  }
+});
+
+// ---------- Kit 5.5.15 round 4 ----------
+
+// A slice 003 build branch with base receipts (task, minute); make writes and commits a receipt for a review reply.
+function peerRepo({ baseConfig, base = [] }) {
+  const r = repo();
+  const at = (n) => `2026-11-14T10:${String(n).padStart(2, '0')}:00.000Z`;
+  git(r.work, 'switch', '-q', 'main');
+  commitFile(r.work, 'scripts/kit.config.json', JSON.stringify(baseConfig), 'Base settings');
+  for (const [task, n] of base) {
+    const body = { task, slice: 3, verdict: 'changes needed', model: 'gpt-6.1-sol', tool: 'claude', at: at(n), session: `/old/${task}-${n}.jsonl`, fingerprints: [], protectedTests: [] };
+    commitFile(r.work, `${RECEIPT_DIR}base-${task}-${n}.json`, `${JSON.stringify(body, null, 2)}\n`, `Base receipt ${task} ${n}`);
+  }
+  git(r.work, 'push', '-q', 'origin', 'main');
+  git(r.work, 'switch', '-q', '-c', 'build/003-peers');
+  const sha = commitFile(r.work, 'src/app.js', 'export const one = 3;\n', 'Change app');
+  const fp = need(r, 'origin/main').list[0].fingerprint;
+  const make = (n, { task, verdict = 'changes needed', important = 1 }) => {
+    const session = join(r.dir, `${task}-${n}.jsonl`);
+    const body = `VERDICT: ${verdict}\nREVIEWED: abc1234\nTASK: ${task}\nCOUNT: ${important} important, 0 nit, 0 pre-existing\n\nFINDINGS\nnone\n\nPROTECTED TESTS\nnone\n`;
+    writeFileSync(session, claudeRecord({ fps: [{ fingerprint: fp, commit: sha }], model: 'gpt-6.1-sol', text: body }).replaceAll(TS, at(n)));
+    const res = cli(r.work, 'make', session);
+    if (res.status === 0) {
+      git(r.work, 'add', '-A');
+      git(r.work, 'commit', '-q', '-m', `Receipt ${task} ${n}`);
+    }
+    return res;
+  };
+  return { r, make };
+}
+
+test('5.5.15 R3.1: when make stops on another task\'s limit, the STOP line and the filed ask name that task, its count, and its entry', () => {
+  // Base alone: task 003-a at minutes 1, 3, 5 is rounds 1, 2 (granted), 3, so task 003-a counts 2.
+  // This branch's task 003-b round at minute 2 becomes round 2 and takes the grant: 003-a counts 3.
+  const cfg = { maxTaskReviewRounds: 2, graceReviewRound: false, extraReviewRoundSlices: ['003:2'], features: { events: true } };
+  const p = peerRepo({ baseConfig: cfg, base: [['003-a', 1], ['003-a', 3], ['003-a', 5]] });
+  try {
+    const res = p.make(2, { task: '003-b' });
+    assert.equal(res.status, 1, res.stdout);
+    assert.match(res.stderr, /STOP: Review round 3 for task 003-a exceeds maxTaskReviewRounds \(2\) \(REV-6; slice total 3\/12, branch 0, task 3\/2\)/);
+    assert.match(res.stderr, /add "003:4" to extraReviewRoundSlices in scripts\/kit\.config\.json on the base branch/);
+    assert.doesNotMatch(res.stderr, /003-b|task 0\/2/);
+    const open = listAsks(p.r.work).filter((a) => a.status === 'open');
+    assert.equal(open.length, 1);
+    assert.match(open[0].why, /Review round 3 passed the 2-round limit \(REV-6\) for task 003-a on build\/003-peers/);
+    assert.equal(`${open[0].options[2].key}: ${open[0].options[2].text}`, 'C: Add "003:4" to extraReviewRoundSlices in scripts/kit.config.json on main and continue');
+  } finally { p.r.cleanup(); }
+});
+
+test('5.5.15 R3.2: another task\'s approved grace round makes no grace warning or grace event for a later task\'s first round', () => {
+  const cfg = { maxTaskReviewRounds: 2, graceReviewRound: true, features: { events: true } };
+  const p = peerRepo({ baseConfig: cfg });
+  try {
+    assert.equal(p.make(1, { task: '003-a' }).status, 0);
+    assert.equal(p.make(2, { task: '003-a', verdict: 'approve', important: 0 }).status, 0);
+    const grace = p.make(3, { task: '003-a', verdict: 'approve', important: 0 });
+    assert.equal(grace.status, 0, grace.stderr);
+    assert.match(grace.stdout, /Grace round used \(REV-6\): prior round approved with 0 important/);
+
+    // Task 003-b round 1 of 2, slice round 4 of 12.
+    const b1 = p.make(4, { task: '003-b' });
+    assert.equal(b1.status, 0, b1.stderr);
+    assert.doesNotMatch(`${b1.stdout}${b1.stderr}`, /Grace round used|STOP and park/);
+    const events = readEvents(p.r.work, { types: ['review-grace'] }).events;
+    assert.deepEqual(events.map((e) => [e.data.task, e.data.taskRound]), [['003-a', 3]]);
+  } finally { p.r.cleanup(); }
+});
+
+// ---------- Kit 5.5.16 round 2: an old whole-slice number in make ----------
+
+// A slice receipt at a time of day ("10:12:30"), for the shared count run both ways (capsBothWays).
+const at20 = (n) => `10:${String(n).padStart(2, '0')}:00`;
+const rc20 = (task, hms, slice = 3) => ({
+  task, slice, verdict: 'changes needed', model: 'gpt-6.1-sol', tool: 'codex', at: `2026-12-04T${hms}.000Z`, session: `/old/${slice}-${task}-${hms}.jsonl`,
+  fingerprints: [], protectedTests: [], counts: { important: 1, nit: 0, preExisting: 0 },
+});
+
+test('5.5.16 R1.1a: under [3, "003:13"], a review made earlier in time cannot take round 13 from the one already granted; it stops naming "003:14"', () => {
+  const g = grantRepo({ baseConfig: { maxReviewRounds: 12, graceReviewRound: false, extraReviewRoundSlices: [3, '003:13'] }, earlier: 12 });
+  try {
+    const r15 = g.make(15);
+    assert.equal(r15.res.status, 0, r15.res.stderr);
+    g.commit('Receipt at minute 15');
+    const before = g.receipts();
+    const r14 = g.make(14);
+    assert.equal(r14.res.status, 1, 'one grant allows one round, not two');
+    assert.match(r14.res.stderr, /STOP: Review round 13 exceeds maxReviewRounds \(12\)/);
+    assert.match(r14.res.stderr, /add "003:14" to extraReviewRoundSlices in scripts\/kit\.config\.json on the base branch/);
+    assert.equal(g.receipts(), before, 'no receipt written on STOP');
+  } finally { g.r.cleanup(); }
+});
+
+test('5.5.16 R1.1b: under [3, "003:13"], a parallel branch round that takes round 13 from a merged granted round stops naming "003:14"', () => {
+  const base = [];
+  for (let n = 1; n <= 13; n++) base.push([`b${n}.json`, rc20(`003-t${Math.ceil(n / 2)}`, at20(n))]);
+  const { made, merged } = capsBothWays({
+    branch: 'build/003-parallel',
+    base,
+    candidate: ['z.json', rc20('003-z', '10:12:30')],
+    caps: { maxRounds: 12, graceAllowed: false, extraSlices: [3, '003:13'] },
+  });
+  assert.deepEqual([made.ok, made.violation, made.entry], [false, { kind: 'rounds', count: 13, max: 12, slice: 3 }, '003:14']);
+  assert.equal(merged.ok, true, 'the old whole-slice number still waives slice 3 at merge');
+});
+
+test('5.5.16 R1.1c: under [3, "003:2"], a round that takes a task grant from another task stops on that task, naming "003:4"', () => {
+  const { made } = capsBothWays({
+    branch: 'build/003-peer-grant',
+    base: [['a1.json', rc20('003-a', '10:01:00')], ['a2.json', rc20('003-a', '10:02:00')], ['a3.json', rc20('003-a', '10:03:00')]],
+    candidate: ['b.json', rc20('003-b', '10:01:30')],
+    caps: { maxTaskRounds: 2, graceAllowed: false, extraSlices: [3, '003:2'] },
+  });
+  assert.deepEqual([made.ok, made.violation, made.entry], [false, { kind: 'task', count: 3, max: 2, slice: 3, task: '003-a' }, '003:4']);
+});
+
+test('5.5.16 R1.2a: under [3], a branch already past the caps stops round 16 of a new task naming "003:16", and "003:16" allows it', () => {
+  const tasks = ['003-a', '003-a', '003-a', '003-a', '003-a', '003-a', '003-c', '003-c', '003-c', '003-c', '003-d', '003-d', '003-d', '003-d', '003-e'];
+  const onBranch = tasks.map((task, i) => [`r${i + 1}.json`, rc20(task, at20(i + 1))]);
+  const run = (extraSlices) => capsBothWays({
+    branch: 'build/003-over',
+    onBranch,
+    candidate: ['r16.json', rc20('003-b', at20(16))],
+    caps: { maxRounds: 12, maxTaskRounds: 4, graceAllowed: false, extraSlices },
+  }).made;
+  const stopped = run([3]);
+  assert.deepEqual([stopped.ok, stopped.violation, stopped.entry], [false, { kind: 'rounds', count: 16, max: 12, slice: null }, '003:16']);
+  const granted = run([3, '003:16']);
+  assert.deepEqual([granted.ok, granted.violation, granted.entry], [true, null, null]);
+});
+
+test('5.5.16 R1.2b: under [3], a new task\'s first round passes beside a task already past its own limit', () => {
+  const onBranch = [1, 2, 3, 4, 5, 6].map((n) => [`t1-${n}.json`, rc20('003-t1', at20(n))]);
+  const { made } = capsBothWays({
+    branch: 'build/003-t2',
+    onBranch,
+    candidate: ['t2-1.json', rc20('003-t2', at20(7))],
+    caps: { maxRounds: 12, maxTaskRounds: 4, graceAllowed: false, extraSlices: [3] },
+  });
+  assert.deepEqual([made.ok, made.violation, made.candidateCountsSummary], [true, null, 'slice total 7/12, branch 7, task 1/4']);
+});
+
+test('5.5.16 R1.3: on a branch with no slice number, make leaves an old whole-slice number\'s rounds out of the branch count, as merge does', () => {
+  const onBranch = [];
+  for (let n = 1; n <= 12; n++) onBranch.push([`s3-${n}.json`, rc20(`003-t${Math.ceil(n / 2)}`, at20(n))]);
+  onBranch.push(['s4-13.json', rc20('004-a', at20(13), 4)], ['s4-14.json', rc20('004-a', at20(14), 4)]);
+  const run = (candidate) => capsBothWays({ branch: 'lead/multi-fix', onBranch, candidate, caps: { maxRounds: 12, graceAllowed: false, extraSlices: [3] } });
+  const four = run(['s4-15.json', rc20('004-a', at20(15), 4)]);
+  assert.deepEqual([four.made.ok, four.made.branchRound], [true, 3]);
+  assert.deepEqual([four.merged.ok, four.merged.branchRound], [true, 3]);
+  // Slice 3's own cap still holds in make.
+  const three = run(['s3-15.json', rc20('003-t7', at20(15))]);
+  assert.deepEqual([three.made.ok, three.made.violation, three.made.entry], [false, { kind: 'rounds', count: 13, max: 12, slice: 3 }, '003:13']);
+});
+
+// ---------- Kit 5.5.16 round 3: caps make's round does not raise, and the mixed branch report ----------
+
+test('5.5.16 R2.1a: under [3, "003:15", "003:16"], make passes a round that shifts a later "changes needed" round onto the second grant; "003:15" alone stops naming "003:16"', () => {
+  const onBranch = [];
+  for (let n = 1; n <= 14; n++) onBranch.push([`r${n}.json`, rc20(`003-t${Math.ceil(n / 2)}`, at20(n))]);
+  onBranch.push(['r15.json', rc20('003-y', at20(15))]);
+  const run = (extraSlices) => capsBothWays({
+    branch: 'build/003-later',
+    onBranch,
+    candidate: ['z.json', rc20('003-z', '10:14:30')],
+    caps: { maxRounds: 12, graceAllowed: false, extraSlices },
+  }).made;
+  const both = run([3, '003:15', '003:16']);
+  assert.deepEqual([both.ok, both.violation], [true, null]);
+  const one = run([3, '003:15']);
+  // Slice and branch counts are equal on a slice branch, so the stop names the branch, as in R1.2a.
+  assert.deepEqual([one.ok, one.violation, one.entry], [false, { kind: 'rounds', count: 15, max: 12, slice: null }, '003:16']);
+});
+
+test('5.5.16 R2.1b: under [3, "003:6", "003:7"], make passes a task round that shifts a later "changes needed" round onto the second grant; "003:6" alone stops naming "003:7"', () => {
+  const onBranch = [1, 2, 3, 4, 5].map((n) => [`a${n}.json`, rc20('003-a', at20(n))]);
+  onBranch.push(['a7.json', rc20('003-a', at20(7))]);
+  const run = (extraSlices) => capsBothWays({
+    branch: 'build/003-task-later',
+    onBranch,
+    candidate: ['a6.json', rc20('003-a', at20(6))],
+    caps: { maxTaskRounds: 4, graceAllowed: false, extraSlices },
+  }).made;
+  const both = run([3, '003:6', '003:7']);
+  assert.deepEqual([both.ok, both.violation], [true, null]);
+  const one = run([3, '003:6']);
+  assert.deepEqual([one.ok, one.violation, one.entry], [false, { kind: 'task', count: 6, max: 4, slice: 3, task: '003-a' }, '003:7']);
+});
+
+test('5.5.16 R2.2: on a branch with no slice number, make reports slice 3\'s own count when its cap stops, not the larger branch count', () => {
+  const onBranch = [];
+  for (let n = 1; n <= 12; n++) onBranch.push([`s3-${n}.json`, rc20(`003-t${Math.ceil(n / 2)}`, at20(n))]);
+  for (let n = 13; n <= 26; n++) onBranch.push([`s4-${n}.json`, rc20(`004-t${Math.ceil(n / 2)}`, at20(n), 4)]);
+  const { made } = capsBothWays({
+    branch: 'lead/multi-fix',
+    onBranch,
+    candidate: ['s3-27.json', rc20('003-t9', at20(27))],
+    caps: { maxRounds: 12, graceAllowed: false, extraSlices: [3] },
+  });
+  assert.equal(made.branchRound, 14);
+  assert.deepEqual(
+    [made.ok, made.violation, made.entry, made.candidateEffectiveRound],
+    [false, { kind: 'rounds', count: 13, max: 12, slice: 3 }, '003:13', 13],
+  );
 });

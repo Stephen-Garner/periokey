@@ -57,7 +57,9 @@
 //                          (default 12, warning at round 8; 0 turns the cap off; REV-6)
 //   graceReviewRound       allow 1 convergence grace round past the cap when the prior round has
 //                          <= 2 important findings and converged (default true; REV-6)
-//   extraReviewRoundSlices slice ids the owner allowed past maxReviewRounds (read from the base branch)
+//   extraReviewRoundSlices what the owner allowed past the review round limits (read from the base branch):
+//                          a slice id (whole number) waives that slice; "NNN:R" (like "003:13") allows only
+//                          round R of slice NNN, counting every round of the slice in time order
 //   maxTasksPerSlice       most numbered tasks allowed in a plan (default 3; null turns the cap off)
 //   maxOwnsPerSlice        most paths allowed in a plan's "owns" list (default 10; null turns the cap off)
 //   forbidBroadOwns        refuse a plan whose "owns" claims a whole productPaths or screenPaths root, or a
@@ -167,6 +169,8 @@ export const CHECKLIST_FILE = 'docs/change-checklist.md';
 export const CHECKLIST_MARKER = 'Format: kit change checklist, version 1';
 export const CHECKLIST_COLUMNS = ['Id', 'When the change touches', 'Check this', 'Why'];
 const INVARIANT_ID = /^INV-\d+$/;
+// One exact extra review round in extraReviewRoundSlices: 3-digit slice, colon, round (scripts/receipt.mjs keeps its own copy).
+const ROUND_EXCEPTION = /^(\d{3}):([1-9]\d*)$/;
 
 export const CONFIG_FILE = 'scripts/kit.config.json';
 export const MANIFEST_FILE = 'scripts/kit.manifest.json';
@@ -309,7 +313,9 @@ export function mergeConfig(raw) {
     if (config[key].some((p) => !isText(p))) bad(`"${key}" must list paths (text, not empty)`);
   }
   if (config.sameModelReviewSlices.some((id) => !Number.isInteger(id))) bad('"sameModelReviewSlices" must list slice ids (whole numbers)');
-  if (config.extraReviewRoundSlices.some((id) => !Number.isInteger(id))) bad('"extraReviewRoundSlices" must list slice ids (whole numbers)');
+  if (config.extraReviewRoundSlices.some((id) => !Number.isInteger(id) && !(typeof id === 'string' && ROUND_EXCEPTION.test(id)))) {
+    bad('"extraReviewRoundSlices" must list slice ids (whole numbers) or exact rounds like "003:13" (3-digit slice, colon, round 1 or more)');
+  }
   if (config.extraTaskSlices.some((id) => !Number.isInteger(id) || id < 0)) bad('"extraTaskSlices" must list slice ids (whole numbers, 0 or more)');
   if (!Number.isFinite(config.staleMinutes) || config.staleMinutes < 0) bad('"staleMinutes" must be a number of minutes, 0 or more');
   if (!Number.isInteger(config.planMaxBytes) || config.planMaxBytes < 1) bad('"planMaxBytes" must be a whole number of bytes, 1 or more');
