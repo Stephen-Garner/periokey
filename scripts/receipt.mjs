@@ -106,7 +106,9 @@
 //       maxTaskReviewRounds (default 4 per task on the branch, warning at round 3; REV-6).
 //       With graceReviewRound on (default true), allows 1 final convergence grace round (+1) when
 //       the prior round approved or strictly converged to <= 2 important findings with no refused
-//       weakenings. Refuses past the cap unless allowed by grace or extraReviewRoundSlices on base.
+//       weakenings. Refuses past the cap unless allowed by grace or extraReviewRoundSlices on base:
+//       a slice id there waives the slice; "NNN:R" (like "003:13") allows only round R of slice NNN,
+//       and that round then counts toward no limit. A STOP names the exact "NNN:R" entry to add.
 //       When the current branch names a slice, writes an additive integer "slice" field.
 // Exit codes: 0 done, 1 the record makes no receipt (or git failed, or the checklist or the level
 // could not be read while its switch is on "enforce"; on "observe" that is one note and the lines
@@ -135,6 +137,8 @@ const FINGERPRINT_CALL = /receipt\.mjs\s+fingerprints\b/;
 const VERDICT = /^\s*VERDICT:\s*(approve|changes needed)\s*$/im;
 const TASK = /^\s*TASK:\s*([A-Za-z0-9][A-Za-z0-9._-]{0,63})\s*$/m;
 const WEAKENING = /kit-weakening ([0-9a-f]{12})\b/g;
+// One exact extra review round in extraReviewRoundSlices (scripts/check-plans.mjs keeps its own copy).
+const ROUND_EXCEPTION = /^(\d{3}):([1-9]\d*)$/;
 // One recheck link: task, receipt path, and the uncovered commits (or "none"). No line starts or ends,
 // so it also reads output whose line breaks are "\n" inside JSON text.
 const RECHECK = /kit-recheck ([A-Za-z0-9][A-Za-z0-9._-]*) (docs\/receipts\/[A-Za-z0-9._-]+\.json) ((?:[0-9a-f]{40,64})(?:,[0-9a-f]{40,64})*|none)(?![0-9A-Za-z,])/g;
@@ -701,10 +705,70 @@ export function sliceNumberOf(branch, task) {
   return fromTask ? Number(fromTask[1]) : null;
 }
 
+// Splits extraReviewRoundSlices into whole-slice waivers (slice ids) and one-round grants ("NNN:R").
+// Anything else is left out here; scripts/check-plans.mjs refuses it in the settings.
+export function splitRoundExceptions(list) {
+  const slices = [];
+  const grants = [];
+  if (!Array.isArray(list)) return { slices, grants };
+  for (const entry of list) {
+    if (Number.isInteger(entry)) {
+      slices.push(entry);
+      continue;
+    }
+    const m = typeof entry === 'string' ? entry.match(ROUND_EXCEPTION) : null;
+    if (m) grants.push({ slice: Number(m[1]), round: Number(m[2]) });
+  }
+  return { slices, grants };
+}
+
+const timeOrFirst = (receipt) => {
+  const t = Date.parse(receipt?.at);
+  return Number.isFinite(t) ? t : -Infinity;
+};
+
+// The one order of review rounds everywhere: by time (a missing or bad time first), then by round
+// key, the larger key later. It numbers a slice's rounds, picks the latest round, and orders the
+// rounds before a grace round, so a tie never depends on the order receipts are read.
+const byTimeThenKey = (a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+
+// Numbers the distinct review rounds of one slice from 1, by review time (a missing or bad time
+// first), then by round key, so the read order never changes a number. A round whose number a grant
+// names for this slice is granted; no grant applies without a slice number. keyOf gives a receipt's
+// round key (default roundKey, or the whole receipt when it has no task).
+// Returns [{ key, receipt, number, granted }].
+export function sliceRounds(receipts, { slice = null, grants = [], keyOf = (r) => roundKey(r) ?? `receipt:${JSON.stringify(r)}` } = {}) {
+  const byKey = new Map();
+  for (const receipt of Array.isArray(receipts) ? receipts : []) {
+    const key = keyOf(receipt);
+    if (!byKey.has(key)) byKey.set(key, receipt);
+  }
+  const granted = new Set(slice === null ? [] : grants.filter((g) => g.slice === slice).map((g) => g.round));
+  return [...byKey]
+    .map(([key, receipt]) => ({ key, receipt, ts: timeOrFirst(receipt) }))
+    .sort(byTimeThenKey)
+    .map(({ key, receipt }, i) => ({ key, receipt, number: i + 1, granted: granted.has(i + 1) }));
+}
+
+// The exact "NNN:R" entry that allows one round of a slice, or null when none can: no slice number,
+// a slice past 999 (an entry names a 3-digit slice), or no round number from 1.
+export function formatRoundException(slice, round) {
+  if (!Number.isInteger(slice) || slice < 0 || slice > 999 || !Number.isInteger(round) || round < 1) return null;
+  return `${String(slice).padStart(3, '0')}:${round}`;
+}
+const NO_ROUND_ENTRY = 'No one-round entry can apply, because this receipt has no slice number.';
+// Why no "NNN:R" entry can allow a round of this slice.
+export const noRoundEntry = (slice) => (Number.isInteger(slice) && (slice < 0 || slice > 999)
+  ? `No one-round entry can apply for slice ${slice}, because an entry names a 3-digit slice (000 to 999).`
+  : NO_ROUND_ENTRY);
+
 const cut = (s, n) => { const t = String(s ?? ''); return t.length <= n ? t : `${t.slice(0, n - 3)}...`; };
 
 // The ask auto-filed when a branch or task hits a review round cap (same shape as merge-pr's parkedAsk).
-export function reviewCapAsk({ branch, round, maxRounds, task = null }) {
+// entry is the exact "NNN:R" round to allow, or null when none can (see noRoundEntry for slice).
+// baseBranch is the configured base branch, where the entry goes.
+export function reviewCapAsk({ branch, round, maxRounds, task = null, entry = null, baseBranch = null, slice = null }) {
+  const none = noRoundEntry(slice);
   const where = cut(branch || 'current branch', 100);
   const scope = task ? `for task ${cut(task, 60)} on ${where}` : `on ${where}`;
   return {
@@ -714,7 +778,9 @@ export function reviewCapAsk({ branch, round, maxRounds, task = null }) {
     options: [
       'A: Simplify the design and restart on a clean branch',
       'B: Split the task into smaller pull requests',
-      'C: Add the slice to extraReviewRoundSlices on main and continue',
+      entry
+        ? `C: Add "${entry}" to extraReviewRoundSlices in scripts/kit.config.json on ${baseBranch || 'the base branch'} and continue`
+        : `C: None: ${none.charAt(0).toLowerCase()}${none.slice(1, -1)}`,
     ],
   };
 }
@@ -862,8 +928,8 @@ export function evaluateGraceRound(
     return { allowed: false, reason: 'grace round already used for this slice' };
   }
   const sorted = priorReceipts
-    .map((r, i) => ({ r, i, ts: Date.parse(r?.at) || 0 }))
-    .sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.i - b.i))
+    .map((r, i) => ({ r, i, ts: timeOrFirst(r) }))
+    .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.i - b.i))
     .map((x) => x.r);
   const prev = sorted[sorted.length - 1];
   if (Array.isArray(prev?.protectedTests) && prev.protectedTests.some((t) => t?.ruling === 'refused' || t?.ruling === 'weakened')) {
@@ -979,6 +1045,385 @@ export function countSliceReceipts({ baseRef, tip = 'HEAD', slice, git, root = n
     : { count: rounds.size, hasRound };
 }
 
+// ---------- Review round caps (REV-6): one count for make and the merge script ----------
+
+// Every review round that bears on the caps. On a slice branch each branch round belongs to the
+// branch's slice; elsewhere to the slice its receipt names. Rounds go in (slice, task) buckets, so
+// a bare task id like "1" never pools across slices. Base receipts count only for slices the branch
+// touched; an unsliced base receipt never counts, it only marks that round as not new to the branch.
+// A round's key carries its slice, so two slices' reviews that share task, at, and model are two rounds.
+// Off a slice branch, a round of a slice with an old whole-slice number (isWaived) is left out of the
+// branch rounds, in make and at merge time alike.
+function collectReviewRounds({ baseRef, tip, git, root, includeWorkingTree, onSlice, candidate, isWaived }) {
+  const read = readBranchReceipts({ baseRef, tip, git, root, excludePath: candidate?.path ?? null, includeWorkingTree });
+  if (read.fail) return { fail: read.fail };
+  const roundsBySlice = new Map(); // slice -> Map of round key -> its first receipt, branch and base
+  const branchRounds = new Set(); // round keys added on this branch (off a slice branch, waived slices left out)
+  const baseKeys = new Set(); // round keys on the base branch
+  const buckets = new Map(); // "<slice|none>:<task>" -> { id, label, slice, rounds: Map<key, receipt[]>, onBranch: Set, onBase: Set }
+  const seen = new Set();
+  const keyOf = (path, receipt, slice) => `${slice ?? 'none'}#${roundKey(receipt) ?? `path:${path}`}`;
+  const bucketOf = (receipt, slice, create) => {
+    const label = normalizeTaskId(receipt?.task);
+    if (!label) return null;
+    const id = `${slice ?? 'none'}:${label.toLowerCase()}`;
+    if (!buckets.has(id) && create) buckets.set(id, { id, label, slice, rounds: new Map(), onBranch: new Set(), onBase: new Set() });
+    return buckets.get(id) ?? null;
+  };
+  const add = (path, receipt, slice, fromBranch) => {
+    const key = keyOf(path, receipt, slice);
+    seen.add(key);
+    if (slice !== null) {
+      if (!roundsBySlice.has(slice)) roundsBySlice.set(slice, new Map());
+      if (!roundsBySlice.get(slice).has(key)) roundsBySlice.get(slice).set(key, receipt);
+    }
+    if (fromBranch && (onSlice !== null || !isWaived(slice))) branchRounds.add(key);
+    if (!fromBranch) baseKeys.add(key);
+    const bucket = bucketOf(receipt, slice, true);
+    if (!bucket) return { key, bucket };
+    if (!bucket.rounds.has(key)) bucket.rounds.set(key, []);
+    bucket.rounds.get(key).push(receipt);
+    (fromBranch ? bucket.onBranch : bucket.onBase).add(key);
+    return { key, bucket };
+  };
+  const wanted = new Set(onSlice !== null ? [onSlice] : []);
+  let hasUnsliced = false;
+  for (const { path, receipt } of read.entries) {
+    const slice = onSlice ?? receiptSliceOf(receipt);
+    if (slice === null) hasUnsliced = true;
+    else wanted.add(slice);
+    add(path, receipt, slice, true);
+  }
+  let cand = null;
+  let alreadyCounted = false;
+  if (candidate) {
+    const slice = onSlice ?? receiptSliceOf(candidate.receipt);
+    if (slice === null) hasUnsliced = true;
+    else wanted.add(slice);
+    alreadyCounted = seen.has(keyOf(candidate.path, candidate.receipt, slice));
+    cand = { slice, ...add(candidate.path, candidate.receipt, slice, true) };
+  }
+  if (wanted.size || hasUnsliced) {
+    const listed = git(['ls-tree', '-r', '-z', '--name-only', baseRef, '--', RECEIPT_DIR]);
+    if (listed.code !== 0) return { fail: `cannot list ${RECEIPT_DIR} on ${baseRef}: ${listed.stderr.trim()}` };
+    const basePaths = splitZ(listed.stdout).filter((p) => p.endsWith('.json'));
+    const history = basePaths.length ? baseReceiptSlicesFromGit(baseRef, git, basePaths) : new Map();
+    for (const p of basePaths) {
+      if (candidate && p === candidate.path) {
+        alreadyCounted = true;
+        continue;
+      }
+      const historySlice = history.get(p) ?? null;
+      if (historySlice !== null && !wanted.has(historySlice)) continue;
+      const shown = git(['show', `${baseRef}:${p}`]);
+      if (shown.code !== 0) return { fail: `cannot read receipt ${p} on ${baseRef}: ${(shown.stderr || 'git show failed').trim()}` };
+      let parsed;
+      try {
+        parsed = JSON.parse(shown.stdout);
+      } catch (e) {
+        return { fail: `receipt ${p} on ${baseRef} is not valid JSON: ${e.message}` };
+      }
+      const slice = historySlice ?? receiptSliceOf(parsed);
+      if (slice === null) {
+        bucketOf(parsed, null, false)?.onBase.add(keyOf(p, parsed, null));
+        continue;
+      }
+      if (!wanted.has(slice)) continue;
+      const { key } = add(p, parsed, slice, false);
+      if (candidate && key === cand.key) alreadyCounted = true;
+    }
+  }
+  return { roundsBySlice, branchRounds, baseKeys, buckets, wanted, cand, alreadyCounted };
+}
+
+// A round's time, as sliceRounds reads it (copies of one round share it).
+const roundTime = (copies) => timeOrFirst(copies[0]);
+
+// Whether round x comes after round best, in the one order (byTimeThenKey).
+const beats = (x, best) => !best || byTimeThenKey(x, best) > 0;
+
+// The latest round across some buckets (see beats). onlyNew skips rounds that are not new to this
+// branch; skip is a set of round keys to leave out.
+function latestRound(buckets, onlyNew = false, skip = null) {
+  let best = null;
+  for (const bucket of buckets) {
+    for (const [key, copies] of bucket.rounds) {
+      if (skip?.has(key)) continue;
+      const ts = roundTime(copies);
+      const isNew = bucket.onBranch.has(key) && !bucket.onBase.has(key);
+      if (onlyNew && !isNew) continue;
+      if (beats({ ts, isNew, key }, best)) best = { bucket, key, ts, isNew };
+    }
+  }
+  return best;
+}
+
+// The one review round count and cap check (REV-6), shared by `make` and scripts/merge-pr.mjs.
+// make passes candidate: { path, receipt } (the receipt about to be written) and checks only the
+// caps that receipt adds to: its task, any task of its slice whose count rose, its slice, and the
+// branch. The merge script passes no candidate and checks every task the branch touched or whose
+// count rose, every slice, and the branch. Both check task limits first.
+// extraSlices is the base branch's extraReviewRoundSlices: a slice id waives that slice at merge
+// time only, never in make; off a slice branch its rounds are no branch rounds in either caller.
+// "NNN:R" grants round R of slice NNN. In make, on a slice with an old slice id, each cap is judged
+// against its count without make's round (the slice numbered again without it), so rounds made
+// under the old id that are already over a cap do not block make, while a round that raises a count
+// (a new round, or one that takes a grant from another round) is judged as usual.
+// sliceRounds numbers every round of the slice (base, branch, and make's candidate). A granted round counts toward no limit: not its slice, its task, or
+// the branch. Both callers judge a cap the same way: a count one past it passes only as a grace
+// round, which is the latest counted round in that cap's scope, new to this branch, in the only task
+// over its own cap. Grace judges it on every earlier round of its task, granted ones too, and the
+// latest round of all in the scope (the grace round, or a granted round after it) must be an
+// approval unless it is make's candidate. At merge time those receipts must match their records
+// (verifyReceiptRecord). A scope where this branch does not raise the count the base branch had
+// alone (numbered alone, with the same grants) keeps that count, judged when it merged; only its
+// latest round, when this branch added it, must still be an approval that matches its record.
+// Counts are for the latest round added on this branch, the same in make and merge (make's
+// candidate when none is new); a violation's count is for the cap it broke. The candidate* fields
+// are make's own round (its slice, the branch, its task), for the lines make prints; null at merge time.
+// When make stops on another task's limit, candidateCountsSummary has that task's count instead.
+// In make, usedGrace is only for a cap make's own round adds to, never another task's grace round.
+// Returns { ok, slice, branchRound, sliceRound, effectiveRound, taskRound, candidateTaskRound,
+// candidateEffectiveRound, candidateCountsSummary, alreadyCounted, usedGrace, violation, entry,
+// countsSummary } or { fail }. violation is null or
+// { kind: 'task' | 'rounds', count, max, slice, task? }; slice null there means "on this branch".
+// entry is the exact "NNN:R" that allows the refused round (make's candidate unless already granted,
+// else the latest counted round in the broken cap's scope, for the branch limit one this branch
+// added), or null with no violation or when none can apply; noEntry then says why.
+export function checkReviewRoundCaps({
+  baseRef,
+  tip = 'HEAD',
+  git,
+  root = null,
+  includeWorkingTree = true,
+  branchSlice: onSlice = null,
+  candidate = null,
+  maxRounds = DEFAULT_MAX_REVIEW_ROUNDS,
+  maxTaskRounds = DEFAULT_MAX_TASK_REVIEW_ROUNDS,
+  graceAllowed = DEFAULT_GRACE_REVIEW_ROUND,
+  extraSlices = [],
+  verifyReceiptRecord = null,
+}) {
+  const { slices: waivedSlices, grants } = splitRoundExceptions(extraSlices);
+  const waived = new Set(waivedSlices);
+  const isWaived = (slice) => slice !== null && waived.has(slice);
+  const exempt = (slice) => !candidate && isWaived(slice);
+  const taskCap = maxTaskRounds > 0 ? maxTaskRounds : null;
+  const roundCap = maxRounds > 0 ? maxRounds : null;
+  const c = collectReviewRounds({ baseRef, tip, git, root, includeWorkingTree, onSlice, candidate, isWaived });
+  if (c.fail) return { fail: c.fail };
+
+  // Number every round of each slice; the rounds a grant names count toward no limit. Numbering the
+  // base branch's rounds alone the same way gives the counts the base branch had before this branch.
+  const numbers = new Map(); // round key -> its "NNN:R" entry, or null when none can apply
+  const granted = new Set(); // round keys
+  const baseGranted = new Set(); // round keys granted when the base branch's rounds are numbered alone
+  for (const [s, rounds] of c.roundsBySlice) {
+    if (exempt(s)) continue;
+    const keyFor = new Map([...rounds].map(([key, receipt]) => [receipt, key]));
+    const keyOf = (r) => keyFor.get(r);
+    for (const x of sliceRounds([...rounds.values()], { slice: s, grants, keyOf })) {
+      numbers.set(x.key, formatRoundException(s, x.number));
+      if (x.granted) granted.add(x.key);
+    }
+    const onBase = [...rounds].filter(([key]) => c.baseKeys.has(key)).map(([, receipt]) => receipt);
+    for (const x of sliceRounds(onBase, { slice: s, grants, keyOf })) if (x.granted) baseGranted.add(x.key);
+  }
+  const counted = (keys, skip = granted) => {
+    let n = 0;
+    for (const key of keys) if (!skip.has(key)) n++;
+    return n;
+  };
+  const taskCount = (bucket) => counted(bucket.rounds.keys());
+  // The counts on the base branch alone, for a slice and for a task. The branch limit counts only
+  // this branch's rounds, so its base count is 0.
+  const baseSliceCount = (s) => counted([...(c.roundsBySlice.get(s)?.keys() ?? [])].filter((key) => c.baseKeys.has(key)), baseGranted);
+  const baseTaskCount = (bucket) => counted([...bucket.rounds.keys()].filter((key) => bucket.onBase.has(key)), baseGranted);
+
+  const all = [...c.buckets.values()];
+  const inSlice = (slice) => all.filter((b) => b.slice === slice);
+  // The branch limit's tasks off a slice branch: an old whole-slice number's rounds are not branch rounds.
+  const touched = all.filter((b) => b.onBranch.size > 0 && !isWaived(b.slice));
+  // Every task whose limit this branch can break: one it added a round to, or one whose count rose
+  // because a branch round took a grant from it (a task with rounds only on the base branch, too).
+  const byId = (x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
+  const tasksToCheck = (peers) => peers.filter((b) => !exempt(b.slice) && (b.onBranch.size > 0 || taskCount(b) > baseTaskCount(b))).sort(byId);
+  const branchPeers = onSlice !== null ? inSlice(onSlice) : touched;
+  const otherOver = (bucket) => taskCap !== null && inSlice(bucket.slice).some((b) => b !== bucket && taskCount(b) > taskCap);
+  const no = (reason) => ({ allowed: false, reason });
+  const pickOf = (copies) => (verifyReceiptRecord ? copies.find((r) => verifyReceiptRecord(r)) : copies[0]);
+  // The latest round of all in a cap's scope must match its record and be an approval, unless it is
+  // make's candidate: make writes its own receipt whatever the verdict.
+  const finalCheck = (last) => {
+    const pick = pickOf(last.bucket.rounds.get(last.key));
+    if (!pick) return no('a receipt does not match its review record');
+    if (last.key !== c.cand?.key && pick.verdict !== 'approve') return no('the latest round is not an approval');
+    return null;
+  };
+
+  // Grace for one extra round (latest) in its bucket, judged on the rounds before it; last is the
+  // latest round of all in the cap's scope, which may be a granted round after it.
+  const grace = (latest, last, count) => {
+    if (!graceAllowed) return no('graceReviewRound is disabled');
+    const priors = [];
+    for (const [key, copies] of latest.bucket.rounds) {
+      const pick = pickOf(copies);
+      if (!pick) return no('a receipt does not match its review record');
+      if (key === latest.key) continue;
+      const ts = roundTime(copies);
+      // Only a granted round can come after the latest counted round; it is not an earlier round.
+      if (granted.has(key) && beats({ ts, isNew: latest.bucket.onBranch.has(key) && !latest.bucket.onBase.has(key), key }, latest)) continue;
+      priors.push({ key, ts, pick });
+    }
+    const lastFails = finalCheck(last);
+    if (lastFails) return lastFails;
+    // evaluateGraceRound keeps the given order on a time tie, so give it rounds in the one order.
+    const ordered = priors.sort(byTimeThenKey).map((x) => x.pick);
+    return evaluateGraceRound(ordered, { maxTaskRounds: taskCap, maxRounds, taskRound: taskCount(latest.bucket), effectiveRound: count, priorGraceUsed: otherOver(latest.bucket) });
+  };
+  // One cap over some buckets: null when within it, else the grace decision for one round past it.
+  // baseCount is the count the base branch had alone in this scope.
+  const judge = (count, cap, peers, baseCount = 0) => {
+    if (cap === null || count <= cap) return null;
+    const live = peers.filter((b) => !exempt(b.slice));
+    if (count <= baseCount) {
+      // This branch adds no counted round here: the count is the base branch's, judged when it
+      // merged. A latest round this branch added (a granted one) must still pass finalCheck.
+      const last = latestRound(live);
+      return last?.isNew ? finalCheck(last) : null;
+    }
+    if (count > cap + 1) return no('more than one round past the cap');
+    const latest = latestRound(live, false, granted);
+    if (!latest?.isNew) return no('the latest round was not added on this branch');
+    if (taskCap !== null && live.some((b) => b !== latest.bucket && taskCount(b) > taskCap)) return no('a grace round was already used here');
+    return grace(latest, latestRound(live), count);
+  };
+  let usedGrace = null;
+  const passes = (g) => {
+    if (g?.allowed) usedGrace ??= g.reason;
+    return !g || g.allowed;
+  };
+  // The entry for the latest counted round in a broken cap's scope (merge time).
+  const entryIn = (peers) => numbers.get(latestRound(peers.filter((b) => !exempt(b.slice)), false, granted)?.key) ?? null;
+  // The entry for the latest counted round this branch added: only those count toward the branch limit.
+  const branchEntry = () => {
+    let best = null;
+    for (const rounds of c.roundsBySlice.values()) {
+      for (const [key, receipt] of rounds) {
+        if (!c.branchRounds.has(key) || granted.has(key) || !numbers.get(key)) continue;
+        const x = { key, ts: timeOrFirst(receipt) };
+        if (beats(x, best)) best = x;
+      }
+    }
+    return best ? numbers.get(best.key) : null;
+  };
+
+  // The counts reported are for the latest round new to this branch, the same pick in make and
+  // merge (make's candidate is in the buckets too). make falls back to its candidate when no round is new.
+  const focus = latestRound(all, true) ?? (candidate ? c.cand : null);
+  const slice = candidate && focus === c.cand ? c.cand.slice : (focus?.bucket.slice ?? onSlice);
+  const branchRound = counted(c.branchRounds);
+  const roundsIn = (s) => (s !== null ? counted(c.roundsBySlice.get(s)?.keys() ?? []) : branchRound);
+  const sliceRound = roundsIn(slice);
+  const effectiveRound = Math.max(branchRound, sliceRound);
+  const taskRound = focus?.bucket ? taskCount(focus.bucket) : 0;
+  const sliceLabel = roundCap !== null ? `/${roundCap}` : '';
+  const taskLabel = taskCap !== null ? `/${taskCap}` : '';
+  const summarize = (s, task) => (s !== null
+    ? `slice total ${roundsIn(s)}${sliceLabel}, branch ${branchRound}, task ${task}${taskLabel}`
+    : `branch ${branchRound}${sliceLabel}, task ${task}${taskLabel}`);
+  const countsSummary = summarize(slice, taskRound);
+  // make's own counts, for its lines about its round; null at merge time.
+  const candidateTaskRound = candidate ? (c.cand.bucket ? taskCount(c.cand.bucket) : 0) : null;
+  // Off a slice branch, a round of a slice with an old whole-slice number is no branch round.
+  const offBranch = candidate && onSlice === null && isWaived(c.cand.slice);
+  const candidateEffectiveRound = candidate ? (offBranch ? roundsIn(c.cand.slice) : Math.max(branchRound, roundsIn(c.cand.slice))) : null;
+  const candidateCountsSummary = candidate ? summarize(c.cand.slice, candidateTaskRound) : null;
+  // A granted candidate is no grace round, even when an earlier grace round is judged again.
+  const candidateGranted = Boolean(candidate && granted.has(c.cand.key));
+  // summary replaces make's own counts when the stop is another task's limit: its line names that task.
+  const done = (violation = null, entry = null, summary = candidateCountsSummary) => ({
+    ok: !violation, slice, branchRound, sliceRound, effectiveRound, taskRound,
+    candidateTaskRound, candidateEffectiveRound, candidateCountsSummary: summary,
+    alreadyCounted: c.alreadyCounted, usedGrace: violation || candidateGranted ? null : usedGrace, violation, entry,
+    noEntry: violation && !entry ? noRoundEntry(violation.slice ?? (candidate ? c.cand.slice : slice)) : null, countsSummary,
+  });
+
+  if (!candidate) {
+    if (exempt(onSlice)) return done();
+    // Task limits first, as in make: a task's latest counted round then clears its slice too.
+    for (const b of tasksToCheck(all)) {
+      const count = taskCount(b);
+      if (!passes(judge(count, taskCap, [b], baseTaskCount(b)))) return done({ kind: 'task', count, max: taskCap, slice: b.slice, task: b.label }, entryIn([b]));
+    }
+    for (const s of [...c.wanted].filter((x) => !exempt(x)).sort((x, y) => x - y)) {
+      const count = roundsIn(s);
+      if (!passes(judge(count, roundCap, inSlice(s), baseSliceCount(s)))) return done({ kind: 'rounds', count, max: maxRounds, slice: s }, entryIn(inSlice(s)));
+    }
+    if (!passes(judge(branchRound, roundCap, branchPeers))) return done({ kind: 'rounds', count: branchRound, max: maxRounds, slice: onSlice }, branchEntry());
+    return done();
+  }
+
+  // make checks the caps its candidate adds to: its own task, its own slice, and the branch.
+  const { slice: own, bucket: ownBucket } = c.cand;
+  if (c.alreadyCounted) return done();
+  // A slice with an old whole-slice number may already be past a cap from rounds made under that
+  // number. make then numbers each cap's rounds again without make's round (so a grant it takes from
+  // another round goes back to that round) and skips a cap whose count make's round does not raise;
+  // a cap whose count rises is judged as usual. A grant allows one round, never two.
+  const oldWaived = own !== null && waived.has(own);
+  let before = null; // counts some round keys as they stood without make's round
+  if (oldWaived) {
+    const rounds = c.roundsBySlice.get(own);
+    const others = [...rounds].filter(([key]) => key !== c.cand.key);
+    const keyFor = new Map(others.map(([key, receipt]) => [receipt, key]));
+    const preGranted = new Set([...granted].filter((key) => !rounds.has(key)));
+    for (const x of sliceRounds(others.map(([, receipt]) => receipt), { slice: own, grants, keyOf: (r) => keyFor.get(r) })) if (x.granted) preGranted.add(x.key);
+    before = (keys) => counted([...keys].filter((key) => key !== c.cand.key), preGranted);
+  }
+  // The entry is make's own round, unless a grant already allows it: then, as merge names it, the
+  // latest counted round in the broken cap's scope.
+  const ownEntry = (inScope) => (candidateGranted ? inScope() : (numbers.get(c.cand.key) ?? null));
+  const ownTaskPre = oldWaived && ownBucket ? before(ownBucket.rounds.keys()) : null;
+  const ownTaskRose = !(oldWaived && candidateTaskRound <= ownTaskPre);
+  if (ownBucket && ownTaskRose && !passes(judge(candidateTaskRound, taskCap, [ownBucket], oldWaived ? ownTaskPre : baseTaskCount(ownBucket)))) {
+    return done({ kind: 'task', count: candidateTaskRound, max: taskCap, slice: own, task: candidate.receipt.task }, ownEntry(() => entryIn([ownBucket])));
+  }
+  // Another task of make's slice whose count rose past its limit, as merge checks it: its own latest
+  // counted round is the entry, since make's round is not in that task. A grace round that task used
+  // is not make's round, so it is no grace for make to report. On a slice with an old whole-slice
+  // number, only a task whose count make's round raised (by taking its grant) is checked.
+  if (own !== null) {
+    const peers = oldWaived
+      ? inSlice(own).filter((b) => taskCount(b) > before(b.rounds.keys())).sort(byId)
+      : tasksToCheck(inSlice(own));
+    for (const b of peers) {
+      if (b === ownBucket) continue;
+      const count = taskCount(b);
+      const g = judge(count, taskCap, [b], oldWaived ? before(b.rounds.keys()) : baseTaskCount(b));
+      if (g && !g.allowed) return done({ kind: 'task', count, max: taskCap, slice: b.slice, task: b.label }, entryIn([b]), summarize(b.slice, count));
+    }
+  }
+  const ownSliceRound = roundsIn(own);
+  const slicePre = oldWaived ? before(c.roundsBySlice.get(own).keys()) : null;
+  const sliceOk = own === null || (oldWaived && ownSliceRound <= slicePre)
+    || passes(judge(ownSliceRound, roundCap, inSlice(own), oldWaived ? slicePre : baseSliceCount(own)));
+  // Off a slice branch, make's round of a slice with an old whole-slice number is no branch round.
+  const checkBranch = !offBranch;
+  const branchPre = oldWaived ? before(c.branchRounds) : null;
+  const branchOk = () => !checkBranch || (oldWaived && branchRound <= branchPre)
+    || passes(judge(branchRound, roundCap, branchPeers, oldWaived ? branchPre : 0));
+  if (!sliceOk || !branchOk()) {
+    // Report the cap that broke: the slice's own count when the branch is not checked, the branch
+    // count when only the branch cap broke, else the larger of the two.
+    const count = !checkBranch ? ownSliceRound : sliceOk ? branchRound : Math.max(branchRound, ownSliceRound);
+    const slice = !checkBranch ? own : sliceOk ? null : (own !== null && ownSliceRound > branchRound ? own : null);
+    const inScope = () => (sliceOk ? branchEntry() : entryIn(inSlice(own)));
+    return done({ kind: 'rounds', count, max: maxRounds, slice }, ownEntry(inScope));
+  }
+  return done();
+}
+
 function parseKitConfig(raw, cp) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     return cp.mergeConfig ? cp.mergeConfig(raw) : raw;
@@ -1080,6 +1525,7 @@ async function cli(argv) {
     let cands = [];
     let extraAllowed = [];
     let eventsOn = false;
+    let baseBranch = null;
     try {
       const cp = await import('./check-plans.mjs');
       const localCfgPath = join(root, 'scripts/kit.config.json');
@@ -1087,7 +1533,7 @@ async function cli(argv) {
       const rawLocal = hasLocalConfig ? JSON.parse(readFileSync(localCfgPath, 'utf8')) : null;
       const cfg = hasLocalConfig ? parseKitConfig(rawLocal, cp) : cp.loadConfig(root);
       const remote = cfg.remote || 'origin';
-      const baseBranch = cfg.baseBranch || 'main';
+      baseBranch = cfg.baseBranch || 'main';
       const exists = (ref) => git(['rev-parse', '-q', '--verify', `${ref}^{commit}`]).code === 0;
       cands = cp.baseCandidates && cfg.remote && cfg.baseBranch ? cp.baseCandidates(cfg) : [`${remote}/${baseBranch}`, baseBranch];
       baseRef = cands.find(exists) ?? null;
@@ -1136,66 +1582,26 @@ async function cli(argv) {
       console.error(`Cannot count review rounds: no base branch found (tried ${cands.join(' and ')}). Fetch first.`);
       return EXIT.failed;
     }
-    const slice = fromBranch ?? sliceNumberOf(null, receipt.task);
-    const sliceAllowed = slice !== null && extraAllowed.includes(slice);
-    const key = roundKey(receipt);
-    const branchCounted = needCounts
-      ? countBranchReceipts({ baseRef, git, root, excludePath: path, excludeKey: key, includeEntries: true })
-      : { count: 0, hasRound: false, entries: [] };
-    if (branchCounted.fail) {
-      console.error(`Cannot count review rounds: ${branchCounted.fail}`);
+    const slice = fromBranch ?? receiptSliceOf(receipt);
+    // The same count and cap check the merge script runs, with this receipt as the newest round.
+    const caps = needCounts
+      ? checkReviewRoundCaps({ baseRef, git, root, branchSlice: fromBranch, candidate: { path, receipt }, maxRounds, maxTaskRounds, graceAllowed, extraSlices: extraAllowed })
+      : { candidateEffectiveRound: 1, candidateTaskRound: 1, candidateCountsSummary: '', usedGrace: null, violation: null };
+    if (caps.fail) {
+      console.error(`Cannot count review rounds: ${caps.fail}`);
       return EXIT.failed;
     }
-    const sliceCounted = needCounts && slice !== null
-      ? countSliceReceipts({ baseRef, slice, git, root, excludePath: path, excludeKey: key, includeEntries: true })
-      : branchCounted;
-    if (sliceCounted.fail) {
-      console.error(`Cannot count review rounds: ${sliceCounted.fail}`);
-      return EXIT.failed;
-    }
-    const taskCounted = needCounts
-      ? countTaskReceipts({ baseRef, task: receipt.task, git, root, excludePath: path, excludeKey: key, includeEntries: true })
-      : { count: 0, hasRound: false, entries: [] };
-    if (taskCounted.fail) {
-      console.error(`Cannot count review rounds: ${taskCounted.fail}`);
-      return EXIT.failed;
-    }
-    const targetTaskNorm = normalizeTaskId(receipt.task).toLowerCase();
-    // Combine branch + same-slice base receipts for this task so make matches merge-pr.mjs,
-    // and check whether any task in this slice already spent a grace round.
-    const priorTaskByKey = new Map();
-    for (const r of taskCounted.entries ?? []) {
-      const rk = roundKey(r) ?? `${r?.task}|${r?.at}`;
-      if (!priorTaskByKey.has(rk)) priorTaskByKey.set(rk, r);
-    }
-    const sliceTaskCounts = new Map();
-    for (const r of sliceCounted.entries ?? []) {
-      const norm = normalizeTaskId(r?.task).toLowerCase();
-      if (!norm) continue;
-      const rk = roundKey(r) ?? `${r?.task}|${r?.at}`;
-      if (!sliceTaskCounts.has(norm)) sliceTaskCounts.set(norm, new Set());
-      sliceTaskCounts.get(norm).add(rk);
-      if (norm === targetTaskNorm && !priorTaskByKey.has(rk)) priorTaskByKey.set(rk, r);
-    }
-    const priorTaskEntries = [...priorTaskByKey.values()];
-    const priorGraceUsed = maxTaskRounds !== null && [...sliceTaskCounts.entries()]
-      .some(([norm, set]) => norm !== targetTaskNorm && set.size > maxTaskRounds);
-    const branchRound = branchCounted.count + 1;
-    const sliceRound = slice !== null ? sliceCounted.count + 1 : branchRound;
-    const effectiveRound = slice !== null ? Math.max(branchRound, sliceRound) : branchRound;
-    const taskRound = priorTaskEntries.length + 1;
-    const alreadyCounted = there || branchCounted.hasRound || sliceCounted.hasRound || taskCounted.hasRound;
-    const maxSliceLabel = maxRounds > 0 ? `/${maxRounds}` : '';
+    // make prints its own round's counts; the shared ones (countsSummary) are what the merge script reports.
+    const { candidateEffectiveRound: effectiveRound, candidateTaskRound: taskRound, candidateCountsSummary: countsSummary, violation, entry = null, noEntry = null } = caps;
     const maxTaskLabel = maxTaskRounds !== null ? `/${maxTaskRounds}` : '';
-    const countsSummary = slice !== null
-      ? `slice total ${effectiveRound}${maxSliceLabel}, branch ${branchRound}, task ${taskRound}${maxTaskLabel}`
-      : `branch ${branchRound}${maxSliceLabel}, task ${taskRound}${maxTaskLabel}`;
     const fileCapAsk = async ({ round, maxRounds: cap, task = null }) => {
       if (!eventsOn) return '';
       try {
-        const { listAsks, newAsk } = await import('./ask.mjs');
-        const body = reviewCapAsk({ branch: branch || receipt.task, round, maxRounds: cap, task });
-        const existing = listAsks(root).find((a) => a.status === 'open' && a.blocks === body.blocks && a.title === body.title);
+        const { checkAsk, listAsks, newAsk } = await import('./ask.mjs');
+        const body = reviewCapAsk({ branch: branch || receipt.task, round, maxRounds: cap, task, entry, baseBranch, slice });
+        // Reuse an open ask only while its option C still names this stop's exact entry (or none).
+        const optionC = JSON.stringify(checkAsk(body).options[2]);
+        const existing = listAsks(root).find((a) => a.status === 'open' && a.blocks === body.blocks && a.title === body.title && JSON.stringify(a.options[2]) === optionC);
         if (existing) return ` An ask for Stephen is already filed (id ${existing.id}).`;
         const filed = newAsk(root, { ...body, slice });
         return ` An ask for Stephen was filed (id ${filed.id}).`;
@@ -1204,26 +1610,24 @@ async function cli(argv) {
         return '';
       }
     };
-    const taskOver = !alreadyCounted && maxTaskRounds !== null && taskRound > maxTaskRounds && !sliceAllowed;
-    const sliceOver = !alreadyCounted && maxRounds > 0 && effectiveRound > maxRounds && !sliceAllowed;
-    let usedGrace = null;
-    if (taskOver || sliceOver) {
-      const grace = graceAllowed
-        ? evaluateGraceRound(priorTaskEntries, { maxTaskRounds, maxRounds, taskRound, effectiveRound, priorGraceUsed })
-        : { allowed: false, reason: 'graceReviewRound is disabled' };
-      if (grace.allowed) {
-        usedGrace = grace.reason;
-      } else if (taskOver) {
-        const askNote = await fileCapAsk({ round: taskRound, maxRounds: maxTaskRounds, task: receipt.task });
-        console.error(`STOP: Review round ${taskRound} for task ${receipt.task} exceeds maxTaskReviewRounds (${maxTaskRounds}) (REV-6; ${countsSummary}). Every completed review (including "changes needed" rounds) counts. Do not keep patching or override this cap.${askNote} Rethink or split this task, or park it until Stephen answers or adds the slice to extraReviewRoundSlices on the base branch.`);
-        return EXIT.failed;
-      } else {
-        const askNote = await fileCapAsk({ round: effectiveRound, maxRounds });
-        const scopeText = slice !== null && sliceRound > branchRound ? `across slice ${String(slice).padStart(3, '0')}` : 'on this branch';
-        console.error(`STOP: Review round ${effectiveRound} exceeds maxReviewRounds (${maxRounds}) ${scopeText} (REV-6; ${countsSummary}). Every completed review (including "changes needed" rounds) counts. Do not keep patching or override this cap.${askNote} Park this task and move to other work until Stephen answers or adds the slice to extraReviewRoundSlices on the base branch.`);
+    // The same receipt file already here means this round is on record: rewriting it is never a new round.
+    if (violation && !there) {
+      const allowOne = entry
+        ? `To allow only this round, Stephen can add "${entry}" to extraReviewRoundSlices in scripts/kit.config.json on the base branch.`
+        : (noEntry ?? NO_ROUND_ENTRY);
+      if (violation.kind === 'task') {
+        // The task whose limit broke: make's own, or another task of its slice.
+        const capTask = violation.task ?? receipt.task;
+        const askNote = await fileCapAsk({ round: violation.count, maxRounds: maxTaskRounds, task: capTask });
+        console.error(`STOP: Review round ${violation.count} for task ${capTask} exceeds maxTaskReviewRounds (${maxTaskRounds}) (REV-6; ${countsSummary}). Every completed review (including "changes needed" rounds) counts. Do not keep patching or override this cap.${askNote} Rethink or split this task, or park it until Stephen answers. ${allowOne}`);
         return EXIT.failed;
       }
+      const askNote = await fileCapAsk({ round: violation.count, maxRounds });
+      const scopeText = violation.slice !== null ? `across slice ${String(violation.slice).padStart(3, '0')}` : 'on this branch';
+      console.error(`STOP: Review round ${violation.count} exceeds maxReviewRounds (${maxRounds}) ${scopeText} (REV-6; ${countsSummary}). Every completed review (including "changes needed" rounds) counts. Do not keep patching or override this cap.${askNote} Park this task and move to other work until Stephen answers. ${allowOne}`);
+      return EXIT.failed;
     }
+    const usedGrace = there ? null : caps.usedGrace;
     mkdirSync(join(root, RECEIPT_DIR), { recursive: true });
     if (!there) writeFileSync(join(root, path), `${JSON.stringify(receipt, null, 2)}\n`);
     if (usedGrace) {
