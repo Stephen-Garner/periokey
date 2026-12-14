@@ -54,7 +54,7 @@ Skip a slice that fails a gate and take the next that passes.
 | Open | Open your thread record as a draft. Then one pull request, merged before any builder starts: the plan, the roadmap row, `in_progress`, and the models. | `docs/agents/procedures/plan-a-slice.md` |
 | Hand out | One fresh worker per task, in its own worktree, with a four-line message. | `docs/agents/procedures/hand-out-a-task.md` |
 | Check | When a builder reports done, run the fast checks yourself: `node scripts/merge-pr.mjs --check --fast`, plus the test files the plan lists. A report does not count. | `docs/agents/reviews.md` |
-| Review | Set `in_review`. Fresh reviewer on a different model. Fix small findings yourself; larger ones go to a new builder; every re-check is a new reviewer. | `docs/agents/reviews.md` |
+| Review | Set `in_review`. Fresh reviewer on a different model. Fix small findings yourself, unless the reviewer shares your model; larger ones go to a new builder; every re-check is a new reviewer. | `docs/agents/reviews.md` |
 | Merge | `node scripts/merge-pr.mjs <number> --wait 240` (a code change waits for a busy test slot in the same command). It merges the base in, runs the full checks once, posts the results, and merges. | `docs/agents/procedures/merge.md` |
 | Close | Review line, `done`, plan moved, handoff and inbox rewritten. One pull request. Then cleanup, the next thread, and your thread record last. | `docs/agents/procedures/close-a-slice.md` |
 

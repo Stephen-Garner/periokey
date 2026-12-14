@@ -101,7 +101,8 @@
 //                          comment so the reviewer rules on each file by name. It lists; it does not block.
 //                        reviewReceipts: refuse the merge unless every code commit and hand-resolved
 //                          merge after the base matches an approving review receipt from a model other
-//                          than models.builder and models.headAgent. The rules are in scripts/receipt.mjs.
+//                          than models.builder, and than models.headAgent unless it is also models.reviewer.
+//                          The rules are in scripts/receipt.mjs (bannedModels).
 //                        claimCheck: read by the rule checker (scripts/check-plans.mjs, checkClaims). A lead
 //                          branch whose own commit claims a slice the base branch already started fails, so
 //                          two identical claims that git merges cleanly never both land.
@@ -124,8 +125,8 @@
 //                          type, or test settings file). Each one that is a weakening needs (1) a reason
 //                          line from the builder in a file under docs/weakenings/, checked by both ways to
 //                          run, and (2) at a merge, a ruling of "allowed" on that exact change and reason,
-//                          by name, in a review receipt from a model that is neither models.builder nor a
-//                          models.headAgent (scripts/receipt.mjs). No reason, no ruling, a ruling by the
+//                          by name, in a review receipt from a model that is not models.builder, nor a
+//                          models.headAgent that is not models.reviewer (scripts/receipt.mjs). No reason, no ruling, a ruling by the
 //                          builder's own model, or a ruling of "refused": no merge. With events on, each
 //                          one is written as a `weakening` event.
 //                          A branch cannot loosen this gate for its own merge: testReasons and events stay
@@ -162,7 +163,7 @@
 //                          (scripts/checklist.mjs). Each needs "- CL-3: ok" or "- CL-3: does not apply, <why>"
 //                          in the CHECKLIST part of a review that counts: an approving receipt, still true
 //                          to its session record, that covers a commit of this change, from a model that is
-//                          neither models.builder nor a models.headAgent. "finding <n>" is not an answer that
+//                          not models.builder, nor a models.headAgent that is not models.reviewer. "finding <n>" is not an answer that
 //                          lets a merge through. The receipt must cover the newest commit that touches the
 //                          row's paths, so an answer given before a later edit does not cover that edit.
 //                          `merged` gains checklist: [the ids that fit].

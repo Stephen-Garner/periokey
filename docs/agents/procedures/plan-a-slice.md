@@ -15,7 +15,7 @@ The opening of a slice is one pull request on your `lead/` branch. It holds the 
 
 ## Claim it
 
-6. Set `status: in_progress` in the header, and fill `builder` and `reviewer` from `scripts/kit.config.json` (`models`). Write them as `tool/model-id`, with the model id exactly as your tool lists it. The reviewer must differ from the builder and from every head agent model; the checker compares model ids only, so the same model through another tool counts as the same. It also refuses the claim while another running slice owns one of the same paths (`owns`): wait for it, or narrow `owns`.
+6. Set `status: in_progress` in the header, and fill `builder` and `reviewer` from `scripts/kit.config.json` (`models`). Write them as `tool/model-id`, with the model id exactly as your tool lists it. The reviewer must differ from the builder. It may share a head agent model, and that head agent then edits no code (`docs/agents/reviews.md`, REV-2). The checker compares model ids only, so the same model through another tool counts as the same. It also refuses the claim while another running slice owns one of the same paths (`owns`): wait for it, or narrow `owns`.
 7. Outside the loop, if the settings name no models, ask Stephen which to use and suggest a pair. In the loop, a missing model is a stop condition (`docs/agents/loop.md`).
 
 ## Merge the opening
