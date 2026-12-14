@@ -813,13 +813,11 @@ test('settings: branch prefixes, the research folder, paths, and staleMinutes ar
 
 // ---------- The reviewer may share the head agent's model, never the builder's ----------
 
-test('a live slice may be reviewed by a head agent model, never by the builder\'s model at any thinking level', () => {
+test('a live slice may not be reviewed by a head agent model; finished and excepted slices are left alone', () => {
   const config = mergeConfig({ models: { headAgent: ['claude/claude-opus-5-5'] }, sameModelReviewSlices: [72] });
   const live = { builder: 'codex/gpt-6.1-sol', reviewer: 'cursor/claude-opus-5-5' };
   for (const status of ['in_progress', 'in_review']) {
-    assert.deepEqual(errorsFor(plan({ status, ...live }), '001-app-shell.md', 'active', config), [], status);
-    const own = errorsFor(plan({ status, builder: 'antigravity/gemini-4-neon-medium', reviewer: 'antigravity/gemini-4-neon-high' }), '001-app-shell.md', 'active', config);
-    assert.ok(has(own, 'are both the model "gemini-4-neon"'), `${status}: ${own}`);
+    assert.ok(has(errorsFor(plan({ status, ...live }), '001-app-shell.md', 'active', config), 'also a head agent model'), status);
   }
   assert.deepEqual(errorsFor(plan({ status: 'in_review', ...live }), '001-app-shell.md', 'active'), [], 'no head agent models set means no rule');
   assert.deepEqual(errorsFor(plan({ status: 'in_review', builder: 'codex/gpt-6.1-sol', reviewer: 'x/other-model' }), '001-app-shell.md', 'active', config), []);
@@ -827,6 +825,20 @@ test('a live slice may be reviewed by a head agent model, never by the builder\'
   const done = { ...DONE, ...live, review: 'Review: approved by cursor/claude-opus-5-5 on 2026-11-02' };
   assert.deepEqual(errorsFor(plan(done), '001-app-shell.md', 'completed', config), [], 'done plans are not re-judged');
   assert.deepEqual(errorsFor(plan({ id: 72, status: 'in_review', ...live }), '072-cleanup-pass.md', 'active', config), [], 'the owner allowed slice 72');
+});
+
+test('a live slice may be reviewed by a head agent model only when the settings name it the reviewer, never by the builder\'s model', () => {
+  const named = mergeConfig({ models: { headAgent: ['antigravity/gemini-4-neon', 'claude/claude-opus-5-5'], builder: 'claude/claude-opus-5-5', reviewer: 'antigravity/gemini-4-neon' } });
+  const other = mergeConfig({ models: { headAgent: ['antigravity/gemini-4-neon', 'claude/claude-opus-5-5'], builder: 'claude/claude-opus-5-5', reviewer: 'codex/gpt-6.1-sol' } });
+  for (const status of ['in_progress', 'in_review']) {
+    const neon = { status, builder: 'claude/claude-opus-5-5', reviewer: 'antigravity/gemini-4-neon-high' };
+    assert.deepEqual(errorsFor(plan(neon), '001-app-shell.md', 'active', named), [], `${status}: the named reviewer, at any thinking level`);
+    const unnamed = errorsFor(plan(neon), '001-app-shell.md', 'active', other);
+    assert.ok(has(unnamed, 'also a head agent model but not models.reviewer'), `${status}: a head agent model the settings do not name: ${unnamed}`);
+    assert.ok(has(errorsFor(plan({ status, builder: 'claude/claude-opus-5-5', reviewer: 'cursor/claude-opus-5-5' }), '001-app-shell.md', 'active', named), 'are both the model "claude-opus-5-5"'), `${status}: the builder's model`);
+    const own = errorsFor(plan({ status, builder: 'antigravity/gemini-4-neon-medium', reviewer: 'antigravity/gemini-4-neon-high' }), '001-app-shell.md', 'active', named);
+    assert.ok(has(own, 'are both the model "gemini-4-neon"'), `${status}: ${own}`);
+  }
 });
 
 // ---------- Branch classes: a branch the checker does not know gets limits ----------
