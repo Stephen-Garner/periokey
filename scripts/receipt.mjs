@@ -4,7 +4,9 @@
 // What it does, in plain English:
 //   A review receipt is a small JSON file that says: this reviewer model, on this task, read these
 //   commits and gave this verdict. It is built from the reviewer's session record (the JSONL file
-//   Claude Code or Codex writes for every thread), never from anything an agent types to the lead.
+//   Claude Code, Codex, or Antigravity writes for every thread), never from anything an agent types
+//   to the lead. Antigravity's record is .system_generated/logs/transcript.jsonl in its conversation
+//   folder; a step it cut short there is read from transcript_full.jsonl beside it.
 //
 //   Each commit is named by its fingerprint: `git patch-id --verbatim` of its change. The
 //   fingerprint stays the same when a commit is moved without edits (a rebase), and changes when
@@ -43,8 +45,9 @@
 //      Receipts are paperwork: a commit that only adds receipts never needs a receipt itself.
 //   4. With features.reviewReceipts on, scripts/merge-pr.mjs calls checkReceipts. Every code commit
 //      and every hand-resolved merge between the base and the tip must match an approving receipt
-//      whose model is neither models.builder nor any models.headAgent (scripts/kit.config.json,
-//      compared by model id), and that rules on each protected test that commit touched.
+//      whose model is not models.builder, and not a models.headAgent unless that model is also
+//      models.reviewer (scripts/kit.config.json, compared by model id; see bannedModels), and that
+//      rules on each protected test that commit touched.
 //   5. With features.testReasons on, scripts/merge-pr.mjs calls checkWeakenings. Each weakening
 //      must be ruled "allowed", by name, in a receipt whose reviewer saw that weakening's id (so
 //      the same kind, file, reason, and file contents) and whose model is neither the builder's nor a head
@@ -60,7 +63,9 @@
 //
 // What a receipt holds, and where each part comes from in the record:
 //   model         the model field the record wrote with the verdict reply (Claude: the reply's
-//                 message.model; Codex: the newest turn_context model). Never from reply text.
+//                 message.model; Codex: the newest turn_context model; Antigravity: the reply step's
+//                 model, such as "gemini-4-neon-high"). Never from reply text. Kept as written; the
+//                 gates compare it without Antigravity's thinking level (modelId).
 //   verdict, task the newest reply with a "VERDICT: approve" or "VERDICT: changes needed" line,
 //                 and its "TASK: <id>" line.
 //   fingerprints  the newest output of a tool call whose command ran "receipt.mjs fingerprints",
@@ -93,7 +98,11 @@
 //   - A reviewer that writes a level, "SECURITY: clear", or a checklist "ok" without doing that work.
 //     The merge script works out the level a change needs by itself; the rest is the reviewer's word.
 //   - The same model under another id or tool name (a dated id, an alias, a proxy). Models are
-//     compared by exact id.
+//     compared by exact id, except that a Gemini id's thinking level is dropped (modelId).
+//   - Antigravity tool calls carry no ids. Each response's calls are matched, in order, to the output
+//     steps after it, and only when the counts are equal. Antigravity also shortens a very long tool
+//     output in the middle; commits whose fingerprint lines were cut are not covered, so the merge
+//     refuses them.
 //   - A wrong TASK line. The task is what the reviewer wrote; the gate does not check it.
 //   - A record deleted after the merge. Old receipts are only checked when a new merge needs them.
 //   On a team, the real fix is a review from a separate GitHub account, which GitHub enforces.
@@ -124,6 +133,11 @@ import { fileURLToPath } from 'node:url';
 
 import { modelOf } from './check-plans.mjs';
 
+// A receipt's raw model id as the gates compare it: modelOf's rule (in scripts/check-plans.mjs, its one
+// home), so "gemini-4-neon-high" is "gemini-4-neon". Only modelOf is imported, so a copy of the checker
+// from before 5.5.17 still loads; it then compares exact ids.
+const modelId = (raw) => modelOf(`tool/${raw}`) ?? String(raw ?? '');
+
 export const RECEIPT_DIR = 'docs/receipts/';
 export const DEFAULT_MAX_REVIEW_ROUNDS = 12;
 export const DEFAULT_MAX_TASK_REVIEW_ROUNDS = 4;
@@ -134,6 +148,10 @@ const EXIT = { ok: 0, failed: 1, usage: 2 };
 const USAGE = 'Usage:\n  node scripts/receipt.mjs fingerprints [<branch>]   reviewer: list what this review covers and must rule on\n  node scripts/receipt.mjs make <session-file>       head agent: write the receipt from the reviewer\'s record';
 const FINGERPRINT = /kit-fingerprint ([0-9a-f]{40,64}) ([0-9a-f]{40,64})/g;
 const FINGERPRINT_CALL = /receipt\.mjs\s+fingerprints\b/;
+// A whole line that only the fingerprints command prints: a fingerprint line, its Base line, or its first
+// summary line. Matched on the output's own lines (outputText), so a search that prints these words
+// inside other text, or after a file name and line number, never matches.
+const FINGERPRINT_LINE = /^(?:kit-fingerprint [0-9a-f]{40,64} [0-9a-f]{40,64}(?: |\r?$)|Base [^\s,]+, tip \S+\.\r?$|Commits this review covers \(\d+\):\r?$|No code commits after the base branch: nothing for a receipt to cover\.\r?$)/m;
 const VERDICT = /^\s*VERDICT:\s*(approve|changes needed)\s*$/im;
 const TASK = /^\s*TASK:\s*([A-Za-z0-9][A-Za-z0-9._-]{0,63})\s*$/m;
 const WEAKENING = /kit-weakening ([0-9a-f]{12})\b/g;
@@ -209,6 +227,23 @@ const SET_MODELS = 'set "models.builder" and "models.headAgent" in scripts/kit.c
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 const splitZ = (text) => String(text).split('\0').filter(Boolean);
 const asText = (v) => (typeof v === 'string' ? v : JSON.stringify(v ?? ''));
+// A tool's output as plain text with real line breaks: Claude's list of text blocks, Codex's JSON with an
+// "output" field (alone or inside a list of text parts), or the text as it is.
+const outputText = (v) => {
+  if (Array.isArray(v)) return v.map((c) => outputText(typeof c === 'string' ? c : c?.text ?? c?.content ?? '')).join('\n');
+  if (typeof v !== 'string') return asText(v);
+  try {
+    const j = JSON.parse(v);
+    if (typeof j === 'string') return j;
+    if (typeof j?.output === 'string') return j.output;
+  } catch { /* plain text */ }
+  return v;
+};
+// transcript.jsonl writes each tool argument as JSON text ("\"git status\""); transcript_full.jsonl as is.
+const unquote = (v) => {
+  if (typeof v !== 'string') return v;
+  try { const u = JSON.parse(v); return typeof u === 'string' ? u : v; } catch { return v; }
+};
 
 // ---------- Reading a session record ----------
 
@@ -233,15 +268,57 @@ export function parseSession(text) {
   const onCall = (id, input) => { if (id) calls.set(id, FINGERPRINT_CALL.test(asText(input))); };
   const onOutput = (id, output) => {
     if (!calls.get(id)) return;
+    // A command that only names the fingerprints command (a search, a test script) prints neither line
+    // the real one always prints, so it does not replace the newest real list.
+    if (!FINGERPRINT_LINE.test(outputText(output))) return;
     seen = { fingerprints: [...asText(output).matchAll(FINGERPRINT)].map((m) => ({ fingerprint: m[1], commit: m[2] })), weakenings: [...new Set([...asText(output).matchAll(WEAKENING)].map((m) => m[1]))].sort(), rechecks: [...asText(output).split(RECHECK_HEAD).slice(1).pop()?.matchAll(RECHECK) ?? []] };
   };
-  const onReply = (body, replyModel, at) => {
-    if (VERDICT.test(body)) verdict = { body, model: replyModel, at: at ?? null, seen };
+  let cutReply = null; // Antigravity: the newest reply still cut short, with no whole verdict after it
+  let cutCalls = null; // Antigravity: the newest tool calls still cut short
+  const onReply = (body, replyModel, at, cut = null) => {
+    if (cut) cutReply = cut; // its VERDICT line may be past the cut, so no earlier verdict may stand in for it
+    else if (VERDICT.test(body)) cutReply = null;
+    if (VERDICT.test(body)) verdict = { body, model: replyModel, at: at ?? null, seen, cutCalls };
+  };
+  // Antigravity: tool calls have no ids. The output steps after one response answer its calls in
+  // order, and are matched only when there are as many as there are calls; a step still cut short
+  // (no transcript_full.jsonl) is kept, marked, so the receipt fails loud only if it rests on that step.
+  let group = null; // { calls: [true when it ran fingerprints], outputs: [step] }
+  const cutShort = (step, field) => Array.isArray(step.truncated_fields) && step.truncated_fields.includes(field);
+  const endGroup = () => {
+    if (group && group.outputs.length === group.calls.length) {
+      group.calls.forEach((ran, i) => {
+        const out = group.outputs[i];
+        if (!ran || out.status !== 'DONE') return;
+        // A fingerprints output still cut short: no list before it may stand in for it.
+        if (cutShort(out, 'content')) seen = { fingerprints: [], weakenings: [], rechecks: [], cut: `the fingerprints output (step ${out.step_index})` };
+        else {
+          calls.set(`ag:${out.step_index}`, true);
+          onOutput(`ag:${out.step_index}`, out.content);
+        }
+      });
+    }
+    group = null;
   };
   for (const line of String(text).split('\n')) {
     if (!line.trim()) continue;
     let j;
     try { j = JSON.parse(line); } catch { continue; } // a torn last line while the tool writes
+    if (Number.isInteger(j.step_index) && typeof j.type === 'string' && !j.payload && !j.message) {
+      tool = tool ?? 'antigravity';
+      if (j.type === 'PLANNER_RESPONSE') {
+        endGroup();
+        const list = Array.isArray(j.tool_calls) ? j.tool_calls : [];
+        const ranFingerprints = (call) => call?.name === 'run_command' && FINGERPRINT_CALL.test(asText(unquote(call?.args?.CommandLine)));
+        if (cutShort(j, 'tool_calls')) {
+          // The calls cannot be read whole: match none, and a fingerprints output before them is not the newest.
+          cutCalls = `the tool call list (step ${j.step_index})`;
+          if (seen) seen = { ...seen, cut: cutCalls };
+        } else if (list.length) group = { calls: list.map(ranFingerprints), outputs: [] };
+        if (typeof j.content === 'string' && j.content) onReply(j.content, j.model ?? null, j.created_at, cutShort(j, 'content') ? `the reply (step ${j.step_index})` : null);
+      } else if (j.type === 'GENERIC' && group) group.outputs.push(j);
+      continue;
+    }
     const p = j.payload;
     if (p && typeof p === 'object') {
       tool = tool ?? 'codex';
@@ -270,8 +347,13 @@ export function parseSession(text) {
       for (const c of m.content) if (c?.type === 'tool_result') onOutput(c.tool_use_id, c.content);
     }
   }
+  endGroup();
+  const cutNote = (what) => `${what} is cut short in transcript.jsonl, and no transcript_full.jsonl beside it holds it whole`;
+  if (cutReply) throw new Error(cutNote(cutReply));
   if (!verdict) throw new Error('the record has no "VERDICT: approve" or "VERDICT: changes needed" line in any reply of the reviewer');
+  if (!verdict.seen && verdict.cutCalls) throw new Error(cutNote(verdict.cutCalls));
   if (!verdict.seen) throw new Error('the reviewer did not run "node scripts/receipt.mjs fingerprints" before its verdict');
+  if (verdict.seen.cut) throw new Error(cutNote(verdict.seen.cut));
   if (!verdict.model) throw new Error('the record does not say which model wrote the verdict');
   const task = verdict.body.match(TASK)?.[1];
   if (!task) throw new Error('the verdict reply has no "TASK: <id>" line');
@@ -462,21 +544,31 @@ export function recheckLinks(receipts, neededList) {
 
 // ---------- The merge gate ----------
 
-// The model ids whose receipts never count: the builder's and every head agent's. models is the
-// settings' "models", or a list of them: the merge script hands in the branch's own and the base
-// branch's, and a builder or head agent named in either is banned, so a branch cannot rename the
-// builder and then have the old builder's model approve it. null when no version names both a
-// builder and a head agent, so the gate fails loud instead of trusting everyone.
+// The model ids whose receipts never count, compared by modelId. models is the settings' "models", or
+// a list of them: the merge script hands in the branch's own and the base branch's.
+//   - Every builder named in any version: a builder's model never approves, so a branch cannot rename
+//     the builder and then have the old builder's model approve it.
+//   - Every head agent named in any version, except a head agent model that is models.reviewer in
+//     every version handed in. That head agent never edits code on a branch it sends to review
+//     (REV-2), so its model may review. A branch cannot unban a head agent by naming it reviewer only
+//     in its own settings: the base branch's settings must name it too.
+// null when no version names both a builder and a head agent, so the gate fails loud instead of
+// trusting everyone.
 function bannedModels(models) {
-  const banned = new Set();
+  const versions = [models].flat();
+  const builders = new Set();
+  const heads = new Set();
   let named = false;
-  for (const m of [models].flat()) {
+  for (const m of versions) {
     const builder = modelOf(m?.builder ?? '');
-    const heads = (m?.headAgent ?? []).map(modelOf).filter(Boolean);
-    if (builder && heads.length) named = true;
-    for (const id of [builder, ...heads]) if (id) banned.add(id);
+    const theirHeads = (m?.headAgent ?? []).map(modelOf).filter(Boolean);
+    if (builder && theirHeads.length) named = true;
+    if (builder) builders.add(builder);
+    for (const id of theirHeads) heads.add(id);
   }
-  return named ? banned : null;
+  if (!named) return null;
+  const reviewerEverywhere = (id) => versions.every((m) => modelOf(m?.reviewer ?? '') === id);
+  return new Set([...builders, ...[...heads].filter((id) => !reviewerEverywhere(id))]);
 }
 
 // Compares a freshly rebuilt receipt against a written receipt JSON. Allows the additive
@@ -501,14 +593,53 @@ export function archivedSessionPath(sessionPath) {
   return m && !m[2].includes('..') ? `${m[1]}/archived_sessions/${m[2]}` : null;
 }
 
+// Antigravity cuts long fields short in transcript.jsonl, naming them in the step's truncated_fields,
+// and keeps them whole in transcript_full.jsonl beside it. Fills in only those fields, from the step
+// with the same step_index and type in fullText. Every other line and field stays exactly as it is.
+export function fillCutShortSteps(text, fullText) {
+  const whole = new Map();
+  for (const line of String(fullText ?? '').split('\n')) {
+    try {
+      const j = JSON.parse(line);
+      if (Number.isInteger(j?.step_index)) whole.set(j.step_index, j);
+    } catch { /* a torn line */ }
+  }
+  return String(text).split('\n').map((line) => {
+    let j;
+    try { j = JSON.parse(line); } catch { return line; }
+    if (!Array.isArray(j?.truncated_fields) || !j.truncated_fields.length || !Number.isInteger(j.step_index)) return line;
+    const w = whole.get(j.step_index);
+    if (!w || w.type !== j.type) return line;
+    // A field counts as whole only when the full step has it and does not mark it cut short too.
+    const isWhole = (f) => Object.hasOwn(w, f) && !(Array.isArray(w.truncated_fields) && w.truncated_fields.includes(f));
+    const out = { ...j };
+    for (const f of j.truncated_fields) if (isWhole(f)) out[f] = w[f];
+    const left = j.truncated_fields.filter((f) => !isWhole(f));
+    if (left.length) out.truncated_fields = left;
+    else delete out.truncated_fields;
+    return JSON.stringify(out);
+  }).join('\n');
+}
+
+const ANTIGRAVITY_TRANSCRIPT = /(^|\/)transcript\.jsonl$/;
+
 // Reads a session record at its path or, only when that is gone, at its archived path: { text, path }
 // with the path read. readFile(path) -> text; without it, the disk, where each path read must be a
-// plain file, never a symlink. When neither can be read, throws the first error.
+// plain file, never a symlink. When neither can be read, throws the first error. For an Antigravity
+// transcript.jsonl with steps cut short, fills them in from transcript_full.jsonl beside it, when that
+// can be read (fillCutShortSteps); when it cannot, parseSession says so if the receipt needs it.
 export function readSessionFile(sessionPath, readFile) {
   const read = readFile ?? ((p) => {
     if (!lstatSync(p).isFile()) throw new Error(`${p} is not a plain file`);
     return readFileSync(p, 'utf8');
   });
+  if (typeof sessionPath === 'string' && ANTIGRAVITY_TRANSCRIPT.test(sessionPath)) {
+    const text = read(sessionPath);
+    if (!text.includes('"truncated_fields"')) return { text, path: sessionPath };
+    let fullText = null;
+    try { fullText = read(sessionPath.replace(ANTIGRAVITY_TRANSCRIPT, '$1transcript_full.jsonl')); } catch { /* left cut short */ }
+    return { text: fullText === null ? text : fillCutShortSteps(text, fullText), path: sessionPath };
+  }
   try {
     return { text: read(sessionPath), path: sessionPath };
   } catch (first) {
@@ -585,7 +716,7 @@ function trueReceipts({ tip, git, readFile, notes, about, expectedSlice = undefi
 // text, for reading each record again.
 // Returns { needed, usable, notes } or { fail, notes }. needed: the commits a receipt must cover
 // (neededCommits). usable: the receipts that hold the fingerprint of at least one of them, still match
-// their session record, approve, and come from a model that is neither the builder's nor a head agent's.
+// their session record, approve, and come from a model bannedModels allows (never the builder's).
 // The merge script asks each of its review gates about these: the receipts gate (checkReceipts below),
 // the checklist answers, the review level, and the security pass.
 export function approvals({ baseRef, tip = 'HEAD', git, models, isPaperwork, protectedTests, readFile }) {
@@ -601,7 +732,7 @@ export function approvals({ baseRef, tip = 'HEAD', git, models, isPaperwork, pro
     if (read.fail) return { fail: read.fail, notes };
     for (const { path, receipt: r } of read.list) {
       if (r.verdict !== 'approve') continue; // a round of review, not a pass
-      if (banned.has(r.model)) {
+      if (banned.has(modelId(r.model))) {
         notes.push(`${path}: written by ${r.model}, the builder's or a head agent's model; not counted`);
         continue;
       }
@@ -624,7 +755,7 @@ export function checkReceipts(args) {
     if (hits.some((r) => !ruled(r).length)) continue;
     const why = c.why ?? (hits.length
       ? `the approving receipt does not rule on the protected test ${ruled(hits[0]).join(', ')}`
-      : "no approving receipt from a model other than the builder's and the head agent's");
+      : "no approving receipt from a model other than the builder's and the head agent's (a head agent model counts only as models.reviewer)");
     uncovered.push({ ...c, why });
   }
   return { uncovered, covered: needed.list.length - uncovered.length, notes };
@@ -633,7 +764,7 @@ export function checkReceipts(args) {
 // The rulings on weakenings. items: [{ file, id }] from scripts/test-changes.mjs, each with its reason.
 // A ruling counts when its receipt still matches its session record, the reviewer was shown that
 // item's id (the same kind, file, reason, and file contents), the reply rules on the file by name, and
-// the model is neither the builder's nor a head agent's. The verdict may be either one: a reviewer
+// bannedModels allows the model (never the builder's). The verdict may be either one: a reviewer
 // can allow a test change and still ask for other fixes. The newest ruling wins; at the same time,
 // "refused" wins.
 // Returns { rulings, notes } or { fail, notes }. rulings[i] goes with items[i]:
@@ -652,7 +783,7 @@ export function checkWeakenings({ items, tip = 'HEAD', git, models, readFile }) 
     if (!saw.length) return none('no reviewer has ruled on this exact change and reason');
     const named = saw.map((r) => ({ r, word: r.protectedTests.find((t) => t.file === item.file)?.ruling })).filter((x) => x.word);
     if (!named.length) return none('a reviewer was shown this change but did not rule on it by name');
-    const other = named.filter((x) => !banned.has(x.r.model));
+    const other = named.filter((x) => !banned.has(modelId(x.r.model)));
     if (!other.length) return none(`the only ruling is by ${named[0].r.model}, the model that built the change or a head agent's; a different model must rule`);
     other.sort((a, b) => when(b.r) - when(a.r) || Number(ALLOWS.includes(a.word)) - Number(ALLOWS.includes(b.word)));
     return { ruling: ALLOWS.includes(other[0].word) ? 'allowed' : 'refused', ruledBy: other[0].r.model, why: '' };

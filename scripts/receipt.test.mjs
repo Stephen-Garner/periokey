@@ -88,6 +88,185 @@ test('parseSession: a fingerprints run after the verdict does not count; no verd
   assert.equal(parseSession(again).verdict, 'changes needed');
 });
 
+// ---------- Antigravity transcripts (5.5.17) ----------
+
+// An Antigravity transcript.jsonl: numbered steps. A PLANNER_RESPONSE holds the model, the reply
+// text, and tool calls with no ids; the GENERIC steps after it are the calls' outputs, in order.
+// transcript.jsonl writes each tool argument as JSON text; transcript_full.jsonl writes it as is.
+const AT = '2026-12-09T23:47:12Z';
+const agCall = (command, quoted = true) => ({ name: 'run_command', args: { CommandLine: quoted ? JSON.stringify(command) : command, WaitMsBeforeAsync: quoted ? '5000' : 5000, toolSummary: quoted ? '"Run it"' : 'Run it' } });
+const agOut = (text, status = 'DONE') => ({ type: 'GENERIC', source: 'MODEL', status, content: `Created At: x\nCompleted At: y\nCommand exited with code 0.\n\nCommand output:\n${text}\r\n` });
+function agSteps({ fps = [{ fingerprint: FP, commit: SHA }], output = fpOutput(fps), model = 'gemini-4-neon-high', command = RUN, text = reply(), quoted = true, before = [], outputs = null } = {}) {
+  const steps = [
+    { type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', content: 'You are a reviewer.' },
+    ...before,
+    { type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', model, tool_calls: [{ name: 'read_file', args: { Path: quoted ? '"/w/REVIEW.md"' : '/w/REVIEW.md' } }, agCall(command, quoted)] },
+    ...(outputs ?? [{ type: 'GENERIC', source: 'MODEL', status: 'DONE', content: 'Showing lines 1-3 of 3\n1: # Review' }, agOut(output)]),
+    { type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', model, content: text },
+  ];
+  return steps.map((s, i) => ({ step_index: i, ...s, created_at: s.type === 'PLANNER_RESPONSE' && s.content ? AT : '2026-12-09T23:40:00Z' }));
+}
+const agRecord = (opts) => jsonl(agSteps(opts));
+// The same steps with some fields cut short, as transcript.jsonl writes them past its size limit.
+const cutShort = (steps, cuts) => steps.map((s) => (cuts[s.step_index] ? { ...s, ...Object.fromEntries(cuts[s.step_index].map((f) => [f, String(JSON.stringify(s[f])).slice(0, 20)])), truncated_fields: cuts[s.step_index] } : s));
+
+test('parseSession, Antigravity: model from the verdict reply\'s own step, fingerprints from the output step of the run_command that ran them', () => {
+  const want = {
+    tool: 'antigravity', task: '084', verdict: 'approve', model: 'gemini-4-neon-high', at: AT,
+    fingerprints: [{ fingerprint: FP, commit: SHA }],
+    protectedTests: [{ file: 'scripts/a.test.mjs', ruling: 'still guards' }],
+  };
+  assert.deepEqual(parseSession(agRecord()), want, 'transcript.jsonl: arguments written as JSON text');
+  assert.deepEqual(parseSession(agRecord({ quoted: false })), want, 'transcript_full.jsonl: arguments as they are');
+  assert.equal(parseSession(agRecord({ model: 'gemini-4-neon-medium' })).model, 'gemini-4-neon-medium', 'the receipt keeps the raw id');
+});
+
+test('parseSession, Antigravity: only a matched, finished run_command of the fingerprints command counts', () => {
+  const typed = `${reply()}\n${fpOutput([{ fingerprint: FP, commit: SHA }])}\n`;
+  assert.throws(() => parseSession(agRecord({ command: 'cat notes.txt', text: typed })), /did not run "node scripts\/receipt\.mjs fingerprints" before its verdict/);
+  // Only the command line counts, never the summary the model wrote for it.
+  const summary = agSteps({ command: 'cat notes.txt' });
+  summary[1].tool_calls[1].args.toolSummary = JSON.stringify('node scripts/receipt.mjs fingerprints');
+  assert.throws(() => parseSession(jsonl(summary)), /did not run/);
+  // Calls have no ids: with fewer output steps than calls, no output is matched to a call.
+  assert.throws(() => parseSession(agRecord({ outputs: [agOut(fpOutput([{ fingerprint: FP, commit: SHA }]))] })), /did not run/);
+  // A command still running in the background has no output yet.
+  assert.throws(() => parseSession(agRecord({ outputs: [agOut('Showing lines'), agOut(fpOutput([{ fingerprint: FP, commit: SHA }]), 'RUNNING')] })), /did not run/);
+  // The output step answers the call in its own place: the second call's output is the fingerprints.
+  const swapped = agSteps();
+  swapped[1].tool_calls.reverse();
+  assert.throws(() => parseSession(jsonl(swapped)), /did not run/, 'the fingerprints command is now answered by the read_file output, which is no fingerprints output');
+  // A fingerprints run after the verdict does not count.
+  const late = agSteps();
+  const [verdictStep] = late.splice(-1, 1);
+  assert.throws(() => parseSession(jsonl([late[0], { ...verdictStep, step_index: 1 }, ...late.slice(1).map((s) => ({ ...s, step_index: s.step_index + 1 }))])), /before its verdict/);
+});
+
+test('readSessionFile, Antigravity: steps cut short in transcript.jsonl are read whole from transcript_full.jsonl; without it, a receipt that rests on one fails loud', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'receipt-ag-'));
+  try {
+    const logs = join(dir, 'brain', 'c1', '.system_generated', 'logs');
+    mkdirSync(logs, { recursive: true });
+    const path = join(logs, 'transcript.jsonl');
+    const fps = [{ fingerprint: FP, commit: SHA }, { fingerprint: 'c'.repeat(40), commit: 'd'.repeat(40) }];
+    const full = agSteps({ fps, quoted: false });
+    const short = cutShort(agSteps({ fps }), { 1: ['tool_calls'], 3: ['content'], 4: ['content'] });
+    writeFileSync(path, jsonl(short));
+    // No transcript_full.jsonl: the cut-short fingerprints output, calls, and verdict cannot be read.
+    assert.throws(() => buildReceipt(readSessionFile(path).text, path), /the reply \(step 4\) is cut short/);
+    const onlyVerdict = cutShort(agSteps({ fps }), { 4: ['content'] });
+    writeFileSync(path, jsonl(onlyVerdict));
+    assert.throws(() => buildReceipt(readSessionFile(path).text, path), /the reply \(step 4\) is cut short in transcript\.jsonl, and no transcript_full\.jsonl beside it holds it whole/);
+    writeFileSync(path, jsonl(cutShort(agSteps({ fps }), { 1: ['tool_calls'] })));
+    assert.throws(() => buildReceipt(readSessionFile(path).text, path), /the tool call list \(step 1\) is cut short/);
+    const onlyOutput = cutShort(agSteps({ fps }), { 3: ['content'] });
+    writeFileSync(path, jsonl(onlyOutput));
+    assert.throws(() => buildReceipt(readSessionFile(path).text, path), /the fingerprints output \(step 3\) is cut short/);
+    // transcript_full.jsonl that marks the same field cut short does not make it whole (R1.2).
+    writeFileSync(path, jsonl(onlyVerdict));
+    writeFileSync(join(logs, 'transcript_full.jsonl'), jsonl(onlyVerdict));
+    assert.throws(() => buildReceipt(readSessionFile(path).text, path), /the reply \(step 4\) is cut short/);
+    writeFileSync(path, jsonl(onlyOutput));
+    writeFileSync(join(logs, 'transcript_full.jsonl'), jsonl(onlyOutput));
+    assert.throws(() => buildReceipt(readSessionFile(path).text, path), /the fingerprints output \(step 3\) is cut short/);
+    // With transcript_full.jsonl beside it, the receipt is the one the whole record makes.
+    writeFileSync(path, jsonl(short));
+    writeFileSync(join(logs, 'transcript_full.jsonl'), jsonl(full));
+    const made = buildReceipt(readSessionFile(path).text, path);
+    assert.deepEqual(made.fingerprints, fps);
+    assert.equal(made.tool, 'antigravity');
+    assert.equal(made.session, path);
+    assert.ok(verifyReceiptRecord(made), 'the merge gate reads it again the same way');
+    // Only the cut-short fields come from the full file: a different model there changes nothing.
+    writeFileSync(join(logs, 'transcript_full.jsonl'), jsonl(full.map((s) => (s.model ? { ...s, model: 'gemini-9-other' } : s))));
+    assert.equal(buildReceipt(readSessionFile(path).text, path).model, 'gemini-4-neon-high');
+    // A step whose type differs in the full file is left cut short.
+    writeFileSync(join(logs, 'transcript_full.jsonl'), jsonl(full.map((s) => (s.step_index === 4 ? { ...s, type: 'GENERIC' } : s))));
+    assert.throws(() => buildReceipt(readSessionFile(path).text, path), /the reply \(step 4\) is cut short/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('parseSession: a later command that only names the fingerprints command (a search) keeps the newest real list, in every tool (R1.1)', () => {
+  const fps = [{ fingerprint: FP, commit: SHA }];
+  const real = `Base origin/main, tip build/084-welcome.\nCommits this review covers (1):\n${fpOutput(fps)}\n`;
+  const search = "scripts/receipt.mjs:150:const FINGERPRINT_CALL = /receipt\\.mjs\\s+fingerprints\\b/;\nscripts/receipt.mjs:1864:  console.log(`Base ${baseRef}, tip ${tip}.`);\nlines += `Commits this review covers (${list.length}):`";
+  const SEARCH = "rg -F 'receipt.mjs fingerprints' scripts/receipt.mjs";
+  const claude = claudeRecord({ output: real, text: 'Running a search next.', after: [
+    { type: 'assistant', timestamp: TS, message: { id: 'm3', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 't2', name: 'Bash', input: { command: SEARCH } }] } },
+    { type: 'user', timestamp: TS, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2', content: search }] } },
+    { type: 'assistant', timestamp: TS, message: { id: 'm4', model: 'claude-opus-5-5', content: [{ type: 'text', text: reply() }] } },
+  ] });
+  assert.deepEqual(parseSession(claude).fingerprints, fps, 'Claude');
+  const codexRows = JSON.parse(`[${codexRecord({ output: real, text: 'Running a search next.' }).trim().split('\n').join(',')}]`);
+  const codex = jsonl([...codexRows,
+    { type: 'response_item', timestamp: TS, payload: { type: 'function_call', name: 'exec_command', call_id: 'c2', arguments: JSON.stringify({ cmd: SEARCH }) } },
+    { type: 'response_item', timestamp: TS, payload: { type: 'function_call_output', call_id: 'c2', output: JSON.stringify({ output: search, metadata: { exit_code: 0 } }) } },
+    { type: 'response_item', timestamp: TS, payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: reply() }] } },
+  ]);
+  assert.deepEqual(parseSession(codex).fingerprints, fps, 'Codex');
+  const steps = agSteps({ output: real, text: 'Running a search next.' });
+  const n = steps.length;
+  const ag = [...steps,
+    { step_index: n, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', model: 'gemini-4-neon-high', tool_calls: [agCall(SEARCH)] },
+    { step_index: n + 1, ...agOut(search) },
+    { step_index: n + 2, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', model: 'gemini-4-neon-high', content: reply(), created_at: AT },
+  ];
+  assert.deepEqual(parseSession(jsonl(ag)).fingerprints, fps, 'Antigravity');
+  // R2.1: the search the round 2 reviewer ran, rebuilt from receipt.mjs itself, as rg prints it with
+  // context and line numbers, and with neither. Its comments name the lines only the real command prints.
+  const source = readFileSync(SCRIPT, 'utf8').split('\n');
+  const hits = source.flatMap((line, i) => (line.includes('receipt.mjs fingerprints') ? [i] : []));
+  assert.ok(hits.length > 3, 'the source names the command');
+  const near = [...new Set(hits.flatMap((i) => [i - 4, i - 3, i - 2, i - 1, i, i + 1, i + 2, i + 3, i + 4]).filter((i) => i >= 0 && i < source.length))];
+  const numbered = near.map((i) => `scripts/receipt.mjs${hits.includes(i) ? ':' : '-'}${i + 1}${hits.includes(i) ? ':' : '-'}${source[i]}`).join('\n');
+  const bare = near.map((i) => source[i]).join('\n');
+  for (const [name, out] of [['numbered', numbered], ['bare', bare]]) {
+    const rows = JSON.parse(`[${claudeRecord({ output: real, text: 'Searching.' }).trim().split('\n').join(',')}]`);
+    const rec = jsonl([...rows,
+      { type: 'assistant', timestamp: TS, message: { id: 'm3', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 't2', name: 'Bash', input: { command: "rg -C 4 -F 'receipt.mjs fingerprints' scripts/receipt.mjs" } }] } },
+      { type: 'user', timestamp: TS, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2', content: out }] } },
+      { type: 'assistant', timestamp: TS, message: { id: 'm4', model: 'claude-opus-5-5', content: [{ type: 'text', text: reply() }] } },
+    ]);
+    assert.deepEqual(parseSession(rec).fingerprints, fps, name);
+  }
+  // R3.1: the exact search output from round 2, pinned: rg -C 4 over receipt.mjs at 8efdfbe, whose comments
+  // held the example lines. Rebuilding it from today's source would not catch the old rule coming back.
+  const pinned = [
+    "scripts/receipt.mjs-144-export const DEFAULT_GRACE_REVIEW_ROUND = true;",
+    "scripts/receipt.mjs-145-export const REV6_WARN_ROUND = 3;",
+    "scripts/receipt.mjs-146-export const BLOAT_COMMIT_WARNING = 10;",
+    "scripts/receipt.mjs-147-const EXIT = { ok: 0, failed: 1, usage: 2 };",
+    "scripts/receipt.mjs:148:const USAGE = 'Usage:\\n  node scripts/receipt.mjs fingerprints [<branch>]   reviewer: list what this review covers and must rule on\\n  node scripts/receipt.mjs make <session-file>       head agent: write the receipt from the reviewer\\'s record';",
+    "scripts/receipt.mjs-149-const FINGERPRINT = /kit-fingerprint ([0-9a-f]{40,64}) ([0-9a-f]{40,64})/g;",
+    "scripts/receipt.mjs:150:const FINGERPRINT_CALL = /receipt\\.mjs\\s+fingerprints\\b/;",
+    "scripts/receipt.mjs-151-// Lines only the fingerprints command prints: \"Base origin/main, tip build/084-welcome.\", then",
+    "scripts/receipt.mjs-152-// \"Commits this review covers (2):\" or the no-commits line. The characters left out keep the same lines",
+    "scripts/receipt.mjs-153-// in receipt.mjs's own source (\"Base ${baseRef}, ...\", \"covers (${list.length}):\") from matching.",
+    "scripts/receipt.mjs-154-const FINGERPRINT_HEAD = /\\bBase [^\\s,${}`]+, tip [^\\s${}`]+\\.|Commits this review covers \\(\\d+\\):|No code commits after the base branch: nothing for a receipt to cover\\./;",
+  ].join('\n');
+  const withLink = `${real}${RECHECK_HEAD}\nkit-recheck 084 docs/receipts/084-aaaaaaaa.json none\n`;
+  const linkRows = JSON.parse(`[${claudeRecord({ output: withLink, text: 'Searching.' }).trim().split('\n').join(',')}]`);
+  const pinnedRec = jsonl([...linkRows,
+    { type: 'assistant', timestamp: TS, message: { id: 'm3', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 't2', name: 'Bash', input: { command: "rg -C 4 -F 'receipt.mjs fingerprints' scripts/receipt.mjs" } }] } },
+    { type: 'user', timestamp: TS, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2', content: pinned }] } },
+    { type: 'assistant', timestamp: TS, message: { id: 'm4', model: 'claude-opus-5-5', content: [{ type: 'text', text: reply() }] } },
+  ]);
+  const kept = parseSession(pinnedRec);
+  assert.deepEqual(kept.fingerprints, fps, 'the pinned search keeps the commits');
+  assert.deepEqual(kept.recheck, { receipt: 'docs/receipts/084-aaaaaaaa.json', uncovered: [] }, 'and the recheck link');
+  // Codex wraps output as a list of text parts, one holding JSON with an "output" field.
+  const wrapped = [{ type: 'input_text', text: 'Script completed\nOutput:\n' }, { type: 'input_text', text: JSON.stringify({ chunk_id: 'x', output: real }) }];
+  const codexWrapped = jsonl([...codexRows.slice(0, 3), { ...codexRows[3], payload: { type: 'custom_tool_call_output', call_id: 'c1', output: wrapped } }, { type: 'response_item', timestamp: TS, payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: reply() }] } }]);
+  assert.deepEqual(parseSession(codexWrapped).fingerprints, fps, 'Codex text parts');
+  // A real run on an empty branch still replaces the list: it prints the Base line.
+  const empty = claudeRecord({ output: real, text: 'Again.', after: [
+    { type: 'assistant', timestamp: TS, message: { id: 'm3', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 't2', name: 'Bash', input: { command: RUN } }] } },
+    { type: 'user', timestamp: TS, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2', content: 'Base origin/main, tip build/084-welcome.\nNo code commits after the base branch: nothing for a receipt to cover.\n' }] } },
+    { type: 'assistant', timestamp: TS, message: { id: 'm4', model: 'claude-opus-5-5', content: [{ type: 'text', text: reply() }] } },
+  ] });
+  assert.deepEqual(parseSession(empty).fingerprints, []);
+});
+
 // ---------- Real git ----------
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -2213,9 +2392,9 @@ test('parseSession saves only its task link', () => {
     assert.deepEqual(parseSession(make(reply({ task: '085' }))).recheck, want085);
     assert.equal('recheck' in parseSession(make(reply({ task: '086' }))), false, 'no link for this task: no field');
   }
-  const short = `${fpOutput([])}\n${RECHECK_HEAD}\nkit-recheck 084 docs/receipts/084-aaaaaaaa.json ${'d'.repeat(39)}\n`;
+  const short = `Base origin/main, tip build/084-welcome.\n${fpOutput([])}\n${RECHECK_HEAD}\nkit-recheck 084 docs/receipts/084-aaaaaaaa.json ${'d'.repeat(39)}\n`;
   assert.equal('recheck' in parseSession(claudeRecord({ output: short })), false, 'a 39 character id is not a commit');
-  const long = `${fpOutput([])}\n${RECHECK_HEAD}\nkit-recheck 084 docs/receipts/084-aaaaaaaa.json ${'d'.repeat(65)}\n`;
+  const long = `Base origin/main, tip build/084-welcome.\n${fpOutput([])}\n${RECHECK_HEAD}\nkit-recheck 084 docs/receipts/084-aaaaaaaa.json ${'d'.repeat(65)}\n`;
   assert.equal('recheck' in parseSession(claudeRecord({ output: long })), false, 'a 65 character id is not a commit');
 });
 
@@ -2897,4 +3076,29 @@ test('5.5.16 R2.2: on a branch with no slice number, make reports slice 3\'s own
     [made.ok, made.violation, made.entry, made.candidateEffectiveRound],
     [false, { kind: 'rounds', count: 13, max: 12, slice: 3 }, '003:13', 13],
   );
+});
+
+// ---------- The reviewer may share a head agent model (5.5.17) ----------
+
+test('the receipt gates: a head agent model counts only as models.reviewer in every version; a builder model never counts, at any thinking level', () => {
+  const NEON_LEADS = { builder: 'claude/claude-opus-5-5', headAgent: ['antigravity/gemini-4-neon'], reviewer: 'antigravity/gemini-4-neon' };
+  const NEON_BUILDS = { builder: 'antigravity/gemini-4-neon', headAgent: ['claude/claude-opus-5-5'], reviewer: 'codex/gpt-6.1-sol' };
+  const ASTRA_REVIEWS = { ...NEON_LEADS, reviewer: 'codex/gpt-6.1-sol' };
+  const r = reviewed({ model: 'gemini-4-neon-high' });
+  try {
+    const gate = (models) => checkReceipts({ baseRef: 'origin/main', tip: 'HEAD', git: r.run, models, isPaperwork: PAPER, protectedTests: GUARDED });
+    assert.deepEqual(gate(NEON_LEADS).uncovered, [], 'the head agent model is the reviewer: its receipt covers');
+    assert.deepEqual(gate([NEON_LEADS, NEON_LEADS]).uncovered, [], 'the reviewer in both versions');
+    assert.equal(gate(ASTRA_REVIEWS).uncovered.length, 2, 'a head agent model that is not the reviewer still covers nothing');
+    assert.equal(gate([NEON_LEADS, ASTRA_REVIEWS]).uncovered.length, 2, 'a branch cannot make a head agent the reviewer for its own merge');
+    assert.equal(gate(NEON_BUILDS).uncovered.length, 2, 'the builder "gemini-4-neon" is "gemini-4-neon-high" too');
+    assert.equal(gate([NEON_LEADS, NEON_BUILDS]).uncovered.length, 2, 'a builder in either version never counts, even as the other version\'s reviewer');
+    assert.match(gate(NEON_BUILDS).notes.join('\n'), /written by gemini-4-neon-high, the builder's or a head agent's model; not counted/);
+  } finally { r.cleanup(); }
+  const w = ruledOn([{ model: 'gemini-4-neon-medium', rulings: ALLOW_BOTH }]);
+  try {
+    assert.deepEqual(w.check([W1, W2], NEON_LEADS).rulings.map((x) => x.ruling), ['allowed', 'allowed']);
+    assert.deepEqual(w.check([W1, W2], [NEON_LEADS, ASTRA_REVIEWS]).rulings.map((x) => x.ruling), [null, null]);
+    assert.deepEqual(w.check([W1, W2], NEON_BUILDS).rulings.map((x) => x.ruling), [null, null]);
+  } finally { w.cleanup(); }
 });

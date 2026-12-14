@@ -39,7 +39,8 @@
 //   emDashSkipDirs         folders whose Markdown may contain em dashes (for example copied outside text)
 //   models                 { "headAgent": ["tool/model-id", ...], "builder": "tool/model-id", "reviewer": "tool/model-id" }
 //                          the one place the project's models are written. The reviewer must differ from the
-//                          builder and from every head agent model (the head agent fixes small findings itself).
+//                          builder. It may share a head agent's model; that head agent then never edits code on
+//                          a branch it sends to review (REV-2). Ids compare without Antigravity's thinking level.
 //   checks                 the project's own checks, run by scripts/merge-pr.mjs: a list of
 //                          { "name": "test", "run": "pnpm test", "slot": true }. "slot": true means the command
 //                          is a full test run and must hold the machine's test slot while it runs.
@@ -347,10 +348,8 @@ export function mergeConfig(raw) {
   }
   if (reviewer) {
     const r = modelOf(reviewer);
+    // The reviewer may share a head agent's model: that head agent then never edits code (REV-2).
     if (builder && modelOf(builder) === r) bad(`"models.reviewer" and "models.builder" are both the model "${r}"; the reviewer must be a different model`);
-    if (headAgent.some((m) => modelOf(m) === r)) {
-      bad(`"models.reviewer" is the model "${r}", which is also a head agent model; the head agent fixes small findings, so the reviewer would check its own model's code`);
-    }
   }
 
   const names = new Set();
@@ -531,10 +530,21 @@ export function lockedPart(text, sections = BUILDER_SECTIONS) {
   return out.join('\n');
 }
 
-// "codex/gpt-6.1-sol" -> "gpt-6.1-sol". Null if the text is not in tool/model form.
+// Antigravity writes the thinking level on the end of a Gemini model id ("gemini-4-neon-high"). It is
+// the same model, so ids compare without it. Only "gemini-" ids, so no other model is merged by accident.
+const THINKING_LEVEL = /^(gemini-[A-Za-z0-9._-]+?)-(?:minimal|low|medium|high)$/;
+
+// A model id as it is compared: "gemini-4-neon-high" -> "gemini-4-neon"; any other id as it is.
+export function modelId(id) {
+  const s = String(id ?? '');
+  return s.match(THINKING_LEVEL)?.[1] ?? s;
+}
+
+// "codex/gpt-6.1-sol" -> "gpt-6.1-sol", "antigravity/gemini-4-neon-high" -> "gemini-4-neon".
+// Null if the text is not in tool/model form.
 export function modelOf(field) {
   const m = String(field).match(MODEL_FIELD);
-  return m ? m[2] : null;
+  return m ? modelId(m[2]) : null;
 }
 
 // ---------- Checking one plan ----------
@@ -590,12 +600,6 @@ export function validatePlan(text, file, folder, config = DEFAULT_CONFIG) {
   if (needsReviewer && !reviewer) err(`status is "${status}" but "reviewer" is empty`);
   if (builder && reviewer && modelOf(builder) && modelOf(builder) === modelOf(reviewer) && !sameModelAllowed) {
     err(`builder and reviewer are both the model "${modelOf(builder)}"; the reviewer must be a different model, not just a different tool`);
-  }
-  // The head agent fixes small review findings itself, so a reviewer on the head agent's model would be
-  // checking its own model's code. Checked only while the slice is live: finished plans are not re-judged.
-  const headModels = (config.models?.headAgent ?? []).map(modelOf);
-  if (LIVE_STATUSES.includes(status) && typeof reviewer === 'string' && modelOf(reviewer) && headModels.includes(modelOf(reviewer)) && !sameModelAllowed) {
-    err(`reviewer is the model "${modelOf(reviewer)}", which is also a head agent model (${CONFIG_FILE}, models.headAgent); the head agent fixes small findings, so pick a reviewer on a different model`);
   }
 
   // The new plan fields: their values are checked whenever a plan has them; checkNewPlans requires them.

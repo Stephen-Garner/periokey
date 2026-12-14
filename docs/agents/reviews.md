@@ -9,7 +9,7 @@ An agent that checks its own work repeats its own blind spots. A fresh reviewer 
 ## Who reviews
 
 1. **REV-1. Fresh every round.** A new reviewer for every review. A re-check after fixes is a new reviewer too, never the old one sent another message.
-2. **REV-2. A different model** from every model that wrote code on the branch: the builder, and the head agent, because it fixes small findings itself. The checker compares model ids, so the same model through another tool counts as the same. The only exception: slices Stephen lists in `sameModelReviewSlices` in `scripts/kit.config.json`.
+2. **REV-2. A different model** from every model that wrote code on the branch. Never the builder's model. The head agent's model only when it is `models.reviewer` in `scripts/kit.config.json`; that head agent then edits no code on the branch (finding 1 below). The checker compares model ids, so the same model through another tool, or at another thinking level (`gemini-4-neon-high`), counts as the same. The only exception: slices Stephen lists in `sameModelReviewSlices` in `scripts/kit.config.json`.
 3. **REV-3. Blind.** The reviewer gets the plan path, the branch name, and the round number. Never the builder's chat, report, or summary: a reviewer that reads the builder's story tends to agree with it.
 4. **REV-4. Edits nothing.** It reports. Fixes come from the head agent or a new builder.
 
@@ -47,7 +47,7 @@ Adding whole new tests is free, with one exception: a fixed wait (such as `sleep
 
 9. **REV-7. Every weakening has a reason and a ruling.** With `features.testReasons` on (`scripts/kit.config.json`) the merge script enforces both, and neither waits for Stephen:
    - **The builder gives the reason:** one line per file in `docs/weakenings/<branch name, "/" written as "-">.md`, shaped `- path/to/file: one plain sentence`. `node scripts/test-changes.mjs` lists the weakenings and prints each line still owed. A line already in that folder on the base branch does not count again.
-   - **The reviewer rules on each by name:** allowed, or refused. A ruling counts only for the reason and the exact file contents that reviewer was shown, so any later edit to that file needs a new ruling, and so does a change to it on the base branch. The reviewer also reads every whole new test for writes to shared state (an imported name, a global, the test runner): the script catches the plain ones only. A ruling by the builder's model or a head agent's never counts, in the base branch's settings or the branch's own, and refused stops the merge.
+   - **The reviewer rules on each by name:** allowed, or refused. A ruling counts only for the reason and the exact file contents that reviewer was shown, so any later edit to that file needs a new ruling, and so does a change to it on the base branch. The reviewer also reads every whole new test for writes to shared state (an imported name, a global, the test runner): the script catches the plain ones only. A ruling by the builder's model never counts, nor by a head agent's unless that model is `models.reviewer` in both the base branch's settings and the branch's own, and refused stops the merge.
    - **The script records it** as a `weakening` event with the kind, file, reason, ruling, and the reviewer's model.
 
 A branch cannot loosen this for its own merge: the switch, the protected paths, and the models of the base branch stay in force until the change that edits them has merged. A wrong ruling can still merge. It stays on record, and git can undo it.
