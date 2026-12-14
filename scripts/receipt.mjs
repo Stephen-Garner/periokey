@@ -273,10 +273,11 @@ export function parseSession(text) {
     if (!FINGERPRINT_LINE.test(outputText(output))) return;
     seen = { fingerprints: [...asText(output).matchAll(FINGERPRINT)].map((m) => ({ fingerprint: m[1], commit: m[2] })), weakenings: [...new Set([...asText(output).matchAll(WEAKENING)].map((m) => m[1]))].sort(), rechecks: [...asText(output).split(RECHECK_HEAD).slice(1).pop()?.matchAll(RECHECK) ?? []] };
   };
-  let cutReply = null; // Antigravity: the newest reply still cut short, with no whole verdict after it
+  const cutNote = (what) => `${what} is cut short in transcript.jsonl, and no transcript_full.jsonl beside it holds it whole`;
+  let cutReply = null; // Antigravity: why the newest reply cannot be read (cut short or unfinished), with no good verdict after it
   let cutCalls = null; // Antigravity: the newest tool calls still cut short
   const onReply = (body, replyModel, at, cut = null) => {
-    if (cut) cutReply = cut; // its VERDICT line may be past the cut, so no earlier verdict may stand in for it
+    if (cut) cutReply = cut; // its VERDICT line may be past the cut or unwritten, so no earlier verdict may stand in for it
     else if (VERDICT.test(body)) cutReply = null;
     if (VERDICT.test(body)) verdict = { body, model: replyModel, at: at ?? null, seen, cutCalls };
   };
@@ -315,7 +316,10 @@ export function parseSession(text) {
           cutCalls = `the tool call list (step ${j.step_index})`;
           if (seen) seen = { ...seen, cut: cutCalls };
         } else if (list.length) group = { calls: list.map(ranFingerprints), outputs: [] };
-        if (typeof j.content === 'string' && j.content) onReply(j.content, j.model ?? null, j.created_at, cutShort(j, 'content') ? `the reply (step ${j.step_index})` : null);
+        // A reply not yet DONE may still change, so it cannot carry a verdict.
+        const unread = cutShort(j, 'content') ? cutNote(`the reply (step ${j.step_index})`)
+          : j.status !== 'DONE' ? `the reply (step ${j.step_index}) is not finished (status ${j.status ?? 'none'}), so it cannot carry a verdict` : null;
+        if (typeof j.content === 'string' && j.content) onReply(j.content, j.model ?? null, j.created_at, unread);
       } else if (j.type === 'GENERIC' && group) group.outputs.push(j);
       continue;
     }
@@ -348,8 +352,7 @@ export function parseSession(text) {
     }
   }
   endGroup();
-  const cutNote = (what) => `${what} is cut short in transcript.jsonl, and no transcript_full.jsonl beside it holds it whole`;
-  if (cutReply) throw new Error(cutNote(cutReply));
+  if (cutReply) throw new Error(cutReply);
   if (!verdict) throw new Error('the record has no "VERDICT: approve" or "VERDICT: changes needed" line in any reply of the reviewer');
   if (!verdict.seen && verdict.cutCalls) throw new Error(cutNote(verdict.cutCalls));
   if (!verdict.seen) throw new Error('the reviewer did not run "node scripts/receipt.mjs fingerprints" before its verdict');

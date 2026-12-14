@@ -601,6 +601,13 @@ export function validatePlan(text, file, folder, config = DEFAULT_CONFIG) {
   if (builder && reviewer && modelOf(builder) && modelOf(builder) === modelOf(reviewer) && !sameModelAllowed) {
     err(`builder and reviewer are both the model "${modelOf(builder)}"; the reviewer must be a different model, not just a different tool`);
   }
+  // A head agent's model may review only when the settings name it the reviewer: that head agent then
+  // edits no code (REV-2). Checked only while the slice is live: finished plans are not re-judged.
+  const headModels = (config.models?.headAgent ?? []).map(modelOf);
+  const namedReviewer = config.models?.reviewer ? modelOf(config.models.reviewer) : null;
+  if (LIVE_STATUSES.includes(status) && typeof reviewer === 'string' && modelOf(reviewer) && headModels.includes(modelOf(reviewer)) && modelOf(reviewer) !== namedReviewer && !sameModelAllowed) {
+    err(`reviewer is the model "${modelOf(reviewer)}", which is also a head agent model but not models.reviewer (${CONFIG_FILE}); a head agent model may review only when the settings name it the reviewer (REV-2)`);
+  }
 
   // The new plan fields: their values are checked whenever a plan has them; checkNewPlans requires them.
   const { invariants, owns } = header;

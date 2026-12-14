@@ -121,6 +121,20 @@ test('parseSession, Antigravity: model from the verdict reply\'s own step, finge
   assert.equal(parseSession(agRecord({ model: 'gemini-4-neon-medium' })).model, 'gemini-4-neon-medium', 'the receipt keeps the raw id');
 });
 
+test('parseSession, Antigravity: a reply not yet DONE cannot carry a verdict, and no earlier verdict stands in for it', () => {
+  for (const status of ['RUNNING', 'ERROR', undefined]) {
+    const steps = agSteps();
+    steps.at(-1).status = status;
+    assert.throws(() => parseSession(jsonl(steps)), /reply \(step 4\) is not finished/, `status ${status}`);
+    // An earlier finished "changes needed" does not stand in for the unfinished reply after it.
+    const earlier = agSteps({ text: reply({ verdict: 'changes needed' }) });
+    const unfinished = { ...earlier.at(-1), step_index: earlier.length, status, content: reply() };
+    assert.throws(() => parseSession(jsonl([...earlier, unfinished])), /is not finished/, `status ${status}, after a verdict`);
+    // A finished verdict after the unfinished reply counts.
+    assert.equal(parseSession(jsonl([...steps, { ...agSteps().at(-1), step_index: steps.length }])).verdict, 'approve', `status ${status}, then DONE`);
+  }
+});
+
 test('parseSession, Antigravity: only a matched, finished run_command of the fingerprints command counts', () => {
   const typed = `${reply()}\n${fpOutput([{ fingerprint: FP, commit: SHA }])}\n`;
   assert.throws(() => parseSession(agRecord({ command: 'cat notes.txt', text: typed })), /did not run "node scripts\/receipt\.mjs fingerprints" before its verdict/);
