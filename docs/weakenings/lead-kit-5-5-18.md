@@ -1,0 +1,1 @@
+- scripts/check-plans.test.mjs: synced starter kit 5.5.17 to 5.5.18 from commit c14d7df; 5.5.17 wrongly let any head agent model review a live plan, so the old refusing test is back and a new test covers the one allowed case (the model named models.reviewer) and the builder ban.
