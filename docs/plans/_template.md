@@ -23,7 +23,7 @@ Header fields (only the head agent edits them; the checker reads them):
   id          the number in the file name, without leading zeros
   status      todo, in_progress, in_review, blocked, parked (stopped on purpose), or done
   depends_on  ids of slices that must be done first, like [1, 2]
-  builder     model that builds it, as tool/model-id, for example claude/claude-opus-5-5
+  builder     model that builds it, as tool/model-id, for example claude/claude-opus-5-6
   reviewer    model that reviews it; its model id must differ from the builder's and the head agent's
   tests       test file paths from the repo root (only files that exist)
   code        main code file paths from the repo root (only files that exist)

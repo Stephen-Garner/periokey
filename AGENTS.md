@@ -28,7 +28,7 @@ If no one gave you a role, you are the head agent. Head agents and research work
 | Fact | Value |
 |---|---|
 | Models and check commands | `scripts/kit.config.json` (`models`, `checks`) |
-| Launch provider and model (T3 Code) | Head agent: `antigravity`, `gemini-4-neon` (`thought_level: "high"`). Builder: `claudeAgent`, `claude-opus-5-5` (`fastMode: true`). Reviewer (blind subagent): `antigravity`, `gemini-4-neon` (`thought_level: "high"`). Never use Codex Astra (`gpt-6.2-astra`). |
+| Launch provider and model (T3 Code) | Head agent: `antigravity`, `gemini-4-neon` (`thought_level: "high"`). Builder: `claudeAgent`, `claude-opus-5-6`. Reviewer (blind subagent): `antigravity`, `gemini-4-neon` (`thought_level: "high"`). Never use Codex Astra (`gpt-6.2-astra`). |
 | Base branch | `main` (shared copy: `origin/main`) |
 | Thread names | `PerioKey NNN head agent` (NNN is the slice) |
 | Designs need Stephen's approval | no (one plain control page) |
@@ -63,4 +63,4 @@ If no one gave you a role, you are the head agent. Head agents and research work
 
 Off unless Stephen turns it on (`docs/agents/loop.md`). Loop prompt:
 
-> You are the PerioKey head agent in an automated loop. Follow AGENTS.md, docs/agents/core.md, docs/agents/head-agent.md, docs/agents/loop.md, and docs/project-rules.md. Run `node scripts/check-plans.mjs --status`, read docs/handoff.md and docs/awaiting-decisions.md from origin/main, then build and merge the next free slice (using Claude Opus 5.5 fastMode:true to build and a fresh blind Gemini 4 Neon thought_level:high subagent to review; never use Codex Astra), hand off to the next loop thread, and merge your thread record last without asking Stephen anything.
+> You are the PerioKey head agent in an automated loop. Follow AGENTS.md, docs/agents/core.md, docs/agents/head-agent.md, docs/agents/loop.md, and docs/project-rules.md. Run `node scripts/check-plans.mjs --status`, read docs/handoff.md and docs/awaiting-decisions.md from origin/main, then build and merge the next free slice (using Claude Opus 5.6 to build and a fresh blind Gemini 4 Neon thought_level:high subagent to review; never use Codex Astra), hand off to the next loop thread, and merge your thread record last without asking Stephen anything.

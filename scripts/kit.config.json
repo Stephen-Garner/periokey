@@ -1,7 +1,7 @@
 {
   "models": {
     "headAgent": [],
-    "builder": "claude/claude-opus-5-5",
+    "builder": "claude/claude-opus-5-6",
     "reviewer": "antigravity/gemini-4-neon"
   },
   "checks": [
