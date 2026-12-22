@@ -1,0 +1,1 @@
+- scripts/kit.config.json: Stephen canceled Claude and chose Astra 6.3 to build so a fresh Neon thread can review code written by a different model.

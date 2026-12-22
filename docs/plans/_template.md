@@ -2,8 +2,8 @@
 id: 0
 status: todo
 depends_on: []
-builder: ""
-reviewer: ""
+builder: "codex/gpt-6.3-astra"
+reviewer: "antigravity/gemini-4-neon"
 tests: []
 code: []
 log: docs/plans/logs/NNN-short-name.md
@@ -23,8 +23,8 @@ Header fields (only the head agent edits them; the checker reads them):
   id          the number in the file name, without leading zeros
   status      todo, in_progress, in_review, blocked, parked (stopped on purpose), or done
   depends_on  ids of slices that must be done first, like [1, 2]
-  builder     model that builds it, as tool/model-id, for example claude/claude-opus-5-5
-  reviewer    model that reviews it; its model id must differ from the builder's and the head agent's
+  builder     model that builds it, as tool/model-id, for example codex/gpt-6.3-astra
+  reviewer    fresh blind reviewer, for example antigravity/gemini-4-neon. Must differ from the builder. A head agent on the reviewer model edits no code.
   tests       test file paths from the repo root (only files that exist)
   code        main code file paths from the repo root (only files that exist)
   log         this plan's log file: docs/plans/logs/ plus the plan's file name. Required on a new plan.

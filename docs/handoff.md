@@ -17,5 +17,5 @@ Rewritten by the head agent at the end of each thread. Keep it to 30 lines or fe
   3. Optional open asks: Windows code signing certificate (`0e3dc874`) and logo choice (`ab1c9042`).
 
 ## Watch out for
-- Never use Codex Astra (`gpt-6.2-astra`) for code reviews; use ONLY fresh blind Gemini 4 Neon High subagents (`AGENTS.md`, `docs/project-rules.md`).
+- Build with `codex/gpt-6.3-astra` (`reasoningEffort: "high"`, `serviceTier: "priority"`). Review blind in a fresh `antigravity/gemini-4-neon` thread (`thought_level: "high"` or `"xhigh"`). Neon coordinates at high effort. Astra is the backup. The head agent never edits code on builder branches. Send every fix to a fresh Astra builder.
 - Keep every unverified profile key marked `false` until confirmed on-site (`CL-1`). On the next `README.md` update, fold in the two Slice 013 R1 nits (`"redo that tooth"` / `prev_tooth` needs the optional OpenAI AI filter; the AI filter runs only when OpenAI is the chosen speech service and `AI_FILTER` is not `off`/`false`).
