@@ -28,7 +28,7 @@ If no one gave you a role, you are the head agent. Head agents and research work
 | Fact | Value |
 |---|---|
 | Models and check commands | `scripts/kit.config.json` (`models`, `checks`) |
-| Launch provider and model (T3 Code) | Head agent: `antigravity`, `gemini-4-neon` (`thought_level: "high"`). Builder: `claudeAgent`, `claude-opus-5-5` (`fastMode: true`). Reviewer (blind subagent): `antigravity`, `gemini-4-neon` (`thought_level: "high"`). Never use Codex Astra (`gpt-6.2-astra`). |
+| Launch provider and model (T3 Code) | Build with `codex/gpt-6.3-astra` (`reasoningEffort: "high"`, `serviceTier: "priority"`). Review blind in a fresh `antigravity/gemini-4-neon` thread (`thought_level: "high"` or `"xhigh"`). Neon coordinates at high effort. Astra is the backup. The head agent never edits code on builder branches. Send every fix to a fresh Astra builder. |
 | Base branch | `main` (shared copy: `origin/main`) |
 | Thread names | `PerioKey NNN head agent` (NNN is the slice) |
 | Designs need Stephen's approval | no (one plain control page) |
@@ -57,10 +57,10 @@ If no one gave you a role, you are the head agent. Head agents and research work
 1. The hard rules in `docs/spec.md` section 5 are strict: all or nothing per phrase, fixed-rule parser (optional AI filter only for spoken corrections, strictly chart actions), nothing saved, type only into the dental software, no real patients before a BAA.
 2. Never log, print, or save audio, transcripts, or API keys in plain text. Keys live only in `.env` (local server) or the OS credential store (Windows Credential Manager in the desktop app, never written to `settings.json` and never sent to the Settings window).
 3. A profile key that has not been checked in the real dental software stays marked unverified; never guess it as fact.
-4. The head agent never fixes review findings itself; a fresh Claude fast-mode builder does (`docs/project-rules.md`). Every code PR gets a blind review from a fresh Gemini 4 Neon on High subagent (`antigravity`, `gemini-4-neon`, `thought_level: "high"`); never use Codex Astra (`gpt-6.2-astra`).
+4. Send every review fix to a fresh Astra builder. A fresh Neon thread reviews each code pull request blind (`docs/project-rules.md`).
 
 ## Automated loop
 
 Off unless Stephen turns it on (`docs/agents/loop.md`). Loop prompt:
 
-> You are the PerioKey head agent in an automated loop. Follow AGENTS.md, docs/agents/core.md, docs/agents/head-agent.md, docs/agents/loop.md, and docs/project-rules.md. Run `node scripts/check-plans.mjs --status`, read docs/handoff.md and docs/awaiting-decisions.md from origin/main, then build and merge the next free slice (using Claude Opus 5.5 fastMode:true to build and a fresh blind Gemini 4 Neon thought_level:high subagent to review; never use Codex Astra), hand off to the next loop thread, and merge your thread record last without asking Stephen anything.
+> You are the PerioKey head agent in an automated loop. Follow AGENTS.md, docs/agents/core.md, docs/agents/head-agent.md, docs/agents/loop.md, and docs/project-rules.md. Run `node scripts/check-plans.mjs --status`, read docs/handoff.md and docs/awaiting-decisions.md from origin/main, then build and merge the next free slice (use the launch settings above), hand off to the next loop thread, and merge your thread record last without asking Stephen anything.
