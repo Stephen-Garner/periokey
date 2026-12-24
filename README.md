@@ -57,7 +57,7 @@ Restart with `pnpm start`. The page shows "Deepgram key set" or "OpenAI key set"
 
 Sound-alike words count too: "to/too" = 2, "for/fore" = 4, "ate" = 8, "won" = 1, "tree" = 3.
 
-**All or nothing.** If any part of a phrase is wrong (a number over 15, a 0, more than 48 depths, signed/decimal numbers, or invalid tooth numbers), PerioKey types nothing and buzzes. So a refused phrase never moves the chart's cursor. Ordinary talk with no perio words ("how was your weekend") is ignored with no buzz. When an OpenAI key is configured and the optional AI correction filter is enabled (`AI_FILTER` not `off`), messy spoken corrections are converted strictly to validated chart actions (depths 1 to 15, bleeding, back, skip, prev_tooth, pause, or Practice tooth edits), never free text.
+**All or nothing.** If any part of a phrase is wrong (a single depth over 15, a 0, more than 48 depths, signed/decimal numbers, or invalid tooth numbers), PerioKey types nothing and buzzes. So a refused phrase never moves the chart's cursor. Ordinary talk with no perio words ("how was your weekend") is ignored with no buzz. When an OpenAI key is configured and the optional AI correction filter is enabled (`AI_FILTER` not `off`), messy spoken corrections are converted strictly to validated chart actions (depths 1 to 15, bleeding, back, skip, prev_tooth, pause, or Practice tooth edits), never free text.
 
 **Digits run together.** If the speech service writes "123", PerioKey types 1, 2, 3. "10" to "15" written alone stay one depth.
 
