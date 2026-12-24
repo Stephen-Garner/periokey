@@ -1,0 +1,1 @@
+- src/engine.test.ts: Each new test owns its list of typed numbers, the loop checks Stop with and without starting again, and all earlier checks stay in place.
