@@ -10,3 +10,11 @@
 - Limits. Stopped the fast check when it launched multiple kit test files together. The plan allows individual files only. No full suite, online audit, live recipe, microphone, real typing or service. Use the simulated engine tests above as the offline verification recipe. Blind review and on-site verification remain separate.
 
 Handoff. Only the engine, engine tests, two plan records and test change reason changed. The helper and its ordered reply list needed no change. No setup beyond the prepared dependencies. A helper that never returns keeps Live speech blocked. A new Start waits at most 2 seconds for that old reply before pausing again.
+
+## 2026-12-25 builder: task 2 R1.1 late loss of focus
+
+- Done in `24241dd`. The engine reads the key count from the same two complete messages it allows on screen. The Stop-only helper stays unchanged. The new engine tests simulate Stop and Start before the old typing reply arrives. One of three keys sent now leaves Live paused with the exact chart warning and no audio sent. Zero keys lets speech resume after a fresh match.
+- Proof. With the tests committed, restored only `src/engine.ts` from the parent and ran `node --test --test-name-pattern='late focus loss' src/engine.test.ts`. The zero-key case passed. The one-key case failed with Listening instead of Paused. Restored the fix and all 10 selected focus, Stop, privacy and late error cases passed.
+- Ran `node --test src/engine.test.ts` and `node --test src/injector.test.ts` separately. Passed 127 and 37 with no reported skips. The Windows PowerShell self-test returns early on Mac. Formatting and both linters passed for both changed source files. Types and commit checks passed.
+
+Handoff. Answered R1.1 in the branch findings file and logged the decision. No setup changes. The lead runs grouped checks and arranges review. Offline simulation only. No app, live recipe, real input, service or full suite.
