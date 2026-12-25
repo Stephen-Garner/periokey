@@ -1,0 +1,1 @@
+- src/engine-speech.test.ts: Keystroke[][] describes a new local list for each simulated keyboard and does not write to the imported type or change any existing test.
