@@ -1,12 +1,11 @@
 #[cfg(target_os = "windows")]
 mod win {
     use super::{
-        build_foreground_report, elevation_from, named_vk, program_is, same_target, send_plan,
-        title_fits, valid_key_shape, ElevationState, ForegroundReport, STOPPED_UP_TO, TYPING,
+        build_foreground_report, elevation_from, named_vk, phrase_stopped, program_is, same_target,
+        send_plan, title_fits, valid_key_shape, ElevationState, ForegroundReport, TYPING,
         WINDOWS_PATHS,
     };
     use crate::Key;
-    use std::sync::atomic::Ordering;
     use std::thread;
     use windows_sys::Win32::Foundation::{
         CloseHandle, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
@@ -291,7 +290,7 @@ mod win {
         token: u64,
     ) -> String {
         send_checked(keys, delay_ms, window_match, program_match, || {
-            token <= STOPPED_UP_TO.load(Ordering::SeqCst)
+            phrase_stopped(token)
         })
     }
 
@@ -484,6 +483,12 @@ static STOPPED_UP_TO: AtomicU64 = AtomicU64::new(0);
 
 pub fn stop_typing(up_to: u64) {
     STOPPED_UP_TO.fetch_max(up_to, Ordering::SeqCst);
+}
+
+// why: Windows, macOS, and the test share this one comparison, so the test checks the rule Live typing uses.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+fn phrase_stopped(token: u64) -> bool {
+    token <= STOPPED_UP_TO.load(Ordering::SeqCst)
 }
 
 // why: the Settings key tester has its own run numbers, so its Cancel never stops a Live
@@ -1197,13 +1202,12 @@ fn focus_state(
 #[cfg(target_os = "macos")]
 mod mac {
     use super::{
-        build_foreground_report, focus_state, mac_key_plan, post_pair, same_target, send_plan,
-        target_matches, title_fits, ElevationState, ForegroundReport, MacKeyPlan, MAC_COMMAND,
-        MAC_CONTROL, MAC_OPTION, MAC_PATHS, MAC_SHIFT, STOPPED_UP_TO, TYPING,
+        build_foreground_report, focus_state, mac_key_plan, phrase_stopped, post_pair, same_target,
+        send_plan, target_matches, title_fits, ElevationState, ForegroundReport, MacKeyPlan,
+        MAC_COMMAND, MAC_CONTROL, MAC_OPTION, MAC_PATHS, MAC_SHIFT, TYPING,
     };
     use crate::Key;
     use std::ffi::c_void;
-    use std::sync::atomic::Ordering;
     use std::thread;
 
     type CFTypeRef = *const c_void;
@@ -1468,7 +1472,7 @@ mod mac {
         token: u64,
     ) -> String {
         send_checked(keys, delay_ms, window_match, program_match, || {
-            token <= STOPPED_UP_TO.load(Ordering::SeqCst)
+            phrase_stopped(token)
         })
     }
 
@@ -1765,10 +1769,9 @@ mod tests {
     fn stop_covers_every_phrase_at_or_below_its_number() {
         stop_typing(7);
         stop_typing(3);
-        let stopped = |token: u64| token <= STOPPED_UP_TO.load(Ordering::SeqCst);
-        assert!(stopped(7));
-        assert!(stopped(5));
-        assert!(!stopped(8));
+        assert!(phrase_stopped(7));
+        assert!(phrase_stopped(5));
+        assert!(!phrase_stopped(8));
     }
 
     #[test]
