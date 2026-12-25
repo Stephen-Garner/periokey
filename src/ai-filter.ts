@@ -5,6 +5,7 @@ import {
   MAX_DEPTHS_PER_PHRASE,
   MAX_TOOTH,
   MIN_DEPTH,
+  POINTER_WORDS,
   SURFACE_WORDS,
   tokenize,
   type Action,
@@ -12,7 +13,6 @@ import {
   type Surface,
 } from "./parser.ts";
 
-const POINTER_WORDS = new Set(["that", "last", "it", "previous", "those"]);
 const TOOTH_WORDS = new Set(["tooth", "teeth", ...SURFACE_WORDS]);
 // why: the request holds the phrase and up to 3 recent phrases; anything longer is not a spoken chart edit.
 export const MAX_FILTER_INPUT_CHARS = 2000;

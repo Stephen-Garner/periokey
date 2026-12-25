@@ -604,3 +604,34 @@ test("R2.2 ordinary talk about no one skips the optional check", () => {
   ])
     assert.equal(routes(text), false, text);
 });
+
+test("R3.1 a pointer after an edit cue keeps joined and spaced corrections alike", () => {
+  for (const edit of [
+    "change that",
+    "scratch that",
+    "undo that",
+    "change it",
+    "fix those",
+    "redo previous",
+    "undo last",
+  ]) {
+    for (const depths of ["434", "4 3 4"]) {
+      const text = `${edit}, no, ${depths}`;
+      const parsed = parsePhrase(text);
+      assert.equal(parsed.status, "reject", text);
+      assert.equal(needsAiFilter(text, parsed), true, text);
+    }
+  }
+  for (const text of [
+    "that, no, 434",
+    "323 that, no, 434",
+    "buccal it, no, 434",
+    "change that tooth No. 33",
+    "change that No.33",
+    "change that No. 33 um buccal 323",
+    "change that, no, minus two",
+    "fix those, no, three point five",
+    "undo that, no, 304",
+  ])
+    assert.equal(routes(text), false, text);
+});

@@ -179,6 +179,14 @@ for (const configured of [false, true]) {
           "actually, no, 23",
           "oh, no, 434",
         ],
+        "R3.1": [
+          "change that, no, 434",
+          "scratch that, no, 434",
+          "undo that, no, 434",
+          "change it, no, 434",
+          "fix those, no, 434",
+          "change that, no, 4 3 4",
+        ],
       })) {
         await t.test(finding, async () => {
           const before = typed.length;

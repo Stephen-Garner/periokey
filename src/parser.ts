@@ -167,6 +167,13 @@ export const EDIT_CUES = new Set([
   "correct",
   "erase",
 ]);
+export const POINTER_WORDS = new Set([
+  "that",
+  "last",
+  "it",
+  "previous",
+  "those",
+]);
 // why: a past or ongoing instruction makes the readings unsafe, but does not by itself warrant sending speech to the optional AI check.
 const INSTRUCTION_WORDS = new Set([
   ...CORRECTION_CUES,
@@ -323,11 +330,13 @@ function spokenCorrection(words: Word[], no: number, start: number): boolean {
     const word = words[i]?.text ?? "";
     if (FILLERS.has(word) || lookup(COMMANDS, word)?.command === "bleeding")
       continue;
+    // why: "change that, no, 434" is an edit, but "that" alone cannot introduce replacement depths.
+    const cue = POINTER_WORDS.has(word) ? (words[i - 1]?.text ?? "") : word;
     return (
       wholeNumberAt(words, i) !== null ||
       SURFACE_WORDS.has(word) ||
-      CORRECTION_CUES.has(word) ||
-      EDIT_CUES.has(word)
+      CORRECTION_CUES.has(cue) ||
+      EDIT_CUES.has(cue)
     );
   }
   return false;
