@@ -20,3 +20,4 @@ Every slice in build order, one line each. Status lives in each plan's header, n
 | 013 | Complete `docs/invariants.md` coverage, updated `README.md`, turnkey Office Deployment Guide (`docs/office-setup.md`), and `.github/workflows/release.yml` action SHA pinning (final automated-loop slice; stop loop cleanly once `done`) | [plan](plans/completed/013-office-guide-and-ci.md) |
 | 014 | On-site Eaglesoft check (blocked on Stephen): confirm 10 to 15 key, bleeding, `prev_tooth`, admin rights, and `.exe` name in a practice patient and update `profiles/eaglesoft.json` | |
 | 015 | First live patient chart with a real speech key after a HIPAA BAA is signed (blocked on Stephen) | |
+| 016 | Reject ambiguous measurements and stop delayed entries | [plan](plans/active/016-speech-and-stop.md) |
