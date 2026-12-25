@@ -79,6 +79,9 @@ export type Engine = {
 };
 
 const DEEPGRAM_KEEPALIVE_MS = 5000;
+const WINDOW_WAIT_MS = 2000;
+const HELPER_STALLED_NOTE =
+  "Paused: the typing helper took too long. Check the chart and the dental window before pressing Start again.";
 
 export function providerFor(
   config: Config,
@@ -202,10 +205,18 @@ export function createEngine(deps: EngineDeps): Engine {
   let configBlock = "";
   // why: after close, late replies from the helper or the filter must not type, emit, or start timers.
   let closed = false;
-  const typing = createSerialQueue((error) => {
-    if (closed) return;
-    stopListening(typingPauseNote(error));
-  });
+  let pendingCheck: Promise<void> | null = null;
+  let sendingKeys = false;
+  let helperTimer: ReturnType<typeof setTimeout> | undefined;
+  let needsMatch = false;
+  let typing = phraseQueue(sessionId);
+
+  // why: a previous session's slow filter must neither block nor pause this session.
+  function phraseQueue(id: number) {
+    return createSerialQueue((error) => {
+      if (!closed && id === sessionId) stopListening(typingPauseNote(error));
+    });
+  }
 
   function targetWindow(): string {
     // why: a blank-looking match would match any window, so spaces alone count as no target (INV-4).
@@ -273,7 +284,9 @@ export function createEngine(deps: EngineDeps): Engine {
     state.listening = false;
     state.connecting = false;
     state.note = note;
-    sessionId += 1;
+    typing = phraseQueue(++sessionId);
+    if (pendingCheck || sendingKeys) needsMatch = true;
+    clearTimeout(helperTimer);
     injector?.stop?.();
     recentPhrases = [];
     session?.close();
@@ -330,6 +343,24 @@ export function createEngine(deps: EngineDeps): Engine {
     targetSeen = false;
     state.connecting = provider !== null;
     const id = ++sessionId;
+    typing = phraseQueue(id);
+    if (state.mode === "live") {
+      if (pendingCheck || sendingKeys) {
+        // why: Stop cannot retract a request. Keep its slot and wait without opening speech.
+        armHelperTimer(id);
+      } else {
+        void checkWindow(id);
+        if (id !== sessionId) return;
+      }
+      if (needsMatch) {
+        state.note = "Checking the dental window before listening…";
+        return broadcastState();
+      }
+    }
+    startSpeech(id);
+  }
+
+  function startSpeech(id: number): void {
     // why: every exit path (Stop, focus loss, profile or mode change, reconfigure, close) closes this session, which cancels any waiting retry.
     const speech =
       provider &&
@@ -391,11 +422,61 @@ export function createEngine(deps: EngineDeps): Engine {
     broadcastState();
   }
 
-  async function focusOnTarget(): Promise<FocusStatus> {
-    if (!injector) return "empty";
-    return injector
-      .focusCheck(targetWindow(), targetProgram())
-      .catch(() => "empty" as const);
+  function armHelperTimer(id: number, extraMs = 0): number {
+    clearTimeout(helperTimer);
+    const wait = WINDOW_WAIT_MS + extraMs;
+    helperTimer = setTimeout(() => {
+      if (!closed && id === sessionId) stopListening(HELPER_STALLED_NOTE);
+    }, wait);
+    return Date.now() + wait;
+  }
+
+  function helperFinished(id: number): void {
+    clearTimeout(helperTimer);
+    // why: the old reply only frees the helper. A waiting Start needs its own answer.
+    if (id !== sessionId && !closed && state.listening && state.mode === "live")
+      void checkWindow(sessionId);
+  }
+
+  function checkWindow(id: number, beforeEntry = false): Promise<void> {
+    pendingCheck = readWindow(id, beforeEntry).finally(() => {
+      pendingCheck = null;
+      helperFinished(id);
+    });
+    return pendingCheck;
+  }
+
+  async function readWindow(id: number, beforeEntry: boolean): Promise<void> {
+    const deadline = armHelperTimer(id);
+    let status: FocusStatus;
+    try {
+      status = injector
+        ? await injector.focusCheck(targetWindow(), targetProgram())
+        : "empty";
+    } catch {
+      if (closed || id !== sessionId) return;
+      needsMatch = true;
+      return stopListening(
+        "Paused: could not check the dental window. Check the typing helper and press Start again.",
+      );
+    }
+    if (closed || id !== sessionId) return;
+    // why: the reply can run before an overdue timer when the event loop was blocked.
+    if (Date.now() >= deadline) return stopListening(HELPER_STALLED_NOTE);
+    if (status !== "match") {
+      if (beforeEntry || targetSeen) pauseForFocus(status);
+      else if (needsMatch) {
+        state.note = "Click the dental chart to resume listening.";
+        broadcastState();
+      }
+      return;
+    }
+    targetSeen = true;
+    if (needsMatch) {
+      needsMatch = false;
+      state.note = "";
+      startSpeech(id);
+    }
   }
 
   function pauseForFocus(status: FocusStatus): void {
@@ -496,12 +577,17 @@ export function createEngine(deps: EngineDeps): Engine {
       if (closed || id !== sessionId) return;
       if (mode === "live") {
         if (!state.listening || !injector || !keys) return;
-        const focus = await focusOnTarget();
-        // why: Stop or close may have come while the focus check was running.
+        // why: a poll may predate this phrase. Wait for it, then ask again.
+        if (pendingCheck) await pendingCheck;
+        if (closed || id !== sessionId) return;
+        await checkWindow(id, true);
         if (closed || id !== sessionId || !state.listening || !injector) return;
-        if (focus !== "match") return pauseForFocus(focus);
-        // why: the target was just seen, so a focus loss right after this phrase pauses on the next poll.
-        targetSeen = true;
+        // why: PowerShell cannot poll during typing. Allow each key's delay plus window checks and SendWait.
+        sendingKeys = true;
+        const deadline = armHelperTimer(
+          id,
+          keys.length * (profile.inter_key_delay_ms + 50),
+        );
         try {
           await injector.type(
             keys,
@@ -509,12 +595,24 @@ export function createEngine(deps: EngineDeps): Engine {
             targetWindow(),
             targetProgram(),
           );
+          if (id === sessionId && Date.now() >= deadline)
+            stopListening(HELPER_STALLED_NOTE);
         } catch (error) {
-          // why: a late "stopped after 0" from a phrase before Stop typed nothing, so it must not pause a new Start.
-          if (id !== sessionId && stoppedCount(error) === 0) return;
-          throw error;
+          if (id === sessionId) throw error;
+          // why: a confirmed partial entry must be checked before a waiting Live Start opens speech.
+          if (
+            !closed &&
+            state.mode === "live" &&
+            !session &&
+            (stoppedCount(error) ?? 0) > 0
+          )
+            stopListening(typingPauseNote(error));
+          return;
+        } finally {
+          sendingKeys = false;
+          helperFinished(id);
         }
-        if (closed) return;
+        if (closed || id !== sessionId) return;
       }
       // why: chart readings are patient data, so only practice shows them on the page.
       if (mode === "practice") {
@@ -559,20 +657,14 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   const focusTimer = setInterval(() => {
-    if (state.mode !== "live" || !state.listening) return;
-    const id = sessionId;
-    void focusOnTarget().then((focus) => {
-      // why: a slow reply from before Stop and Start must not judge the new session.
-      if (
-        closed ||
-        id !== sessionId ||
-        state.mode !== "live" ||
-        !state.listening
-      )
-        return;
-      if (focus === "match") targetSeen = true;
-      else if (targetSeen && state.listening) pauseForFocus(focus);
-    });
+    if (
+      state.mode !== "live" ||
+      !state.listening ||
+      pendingCheck ||
+      sendingKeys
+    )
+      return;
+    void checkWindow(sessionId);
   }, 500);
 
   function handle(raw: unknown): void {
@@ -669,6 +761,7 @@ export function createEngine(deps: EngineDeps): Engine {
       sessionId += 1;
       recentPhrases = [];
       clearInterval(focusTimer);
+      clearTimeout(helperTimer);
       clearTimeout(repeatTimer);
       injector?.stop?.();
       session?.close();

@@ -1,1 +1,12 @@
 # 016: Reject ambiguous measurements and stop delayed entries log
+
+## 2026-12-25 builder: task 2 Stop delayed entries
+
+- Done. In `src/engine.ts`, Start, the 500 ms poll and each entry share one pending window check. The three stalled-check tests in `src/engine.test.ts` showed a pause at 2 seconds, a chart warning, a Stop request, no more audio sent and no keys on a late match. An overdue reply that ran before its timer also typed nothing.
+- Done. The Windows pipe simulation held one unanswered check across three restarts and a timeout. A late match freed its slot. A fresh mismatch kept speech closed. A new match reopened speech, and only a fresh phrase with its own check sent a key command. The existing Stop test now holds the second check because Start checks immediately. It also sends a phrase while recovery is waiting and verifies it is discarded.
+- Done. Rejected checks pause safely. An old rejection and its timer left the next session running. The Live and Practice tests proved new work can finish even with an old AI request still waiting. Its late error had no effect. Existing queued correction, late pause and queued Practice tests still pass.
+- Done. A simulated 48-depth run sent 96 alternating digit and Tab keys at a configured 40 ms delay. Polls waited for typing to finish and resumed on the next tick. A stuck typing run paused and dropped the next phrase. Its late failure did not stop recovery. Already delivered keys cannot be recalled. Check the chart on a partial count or timeout.
+- Offline checks. Ran the engine, injector and serial test files separately with Node. Passed 125, 37 and 1 respectively, with zero failures or skips reported. The Windows-only PowerShell self-test returns early on this Mac. Formatting, both linters, types, version, switch-offs, ratchets, test changes and rule checks passed.
+- Limits. Stopped the fast check when it launched multiple kit test files together. The plan allows individual files only. No full suite, online audit, live recipe, microphone, real typing or service. Use the simulated engine tests above as the offline verification recipe. Blind review and on-site verification remain separate.
+
+Handoff. Only the engine, engine tests and the two plan records changed. The helper and its ordered reply list needed no change. No setup beyond the prepared dependencies. A helper that never returns keeps Live speech blocked. A new Start waits at most 2 seconds for that old reply before pausing again.

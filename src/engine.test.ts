@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { INVALID_PROVIDER_NOTE, readConfig } from "./config.ts";
@@ -1576,10 +1576,11 @@ test("live: a phrase still in its window check at Stop never types, even after t
   const speech = fakeSpeech();
   const typed: Keystroke[][] = [];
   const injector = fakeInjector(typed);
+  let checks = 0;
   let release: (() => void) | undefined;
   injector.focusCheck = () => {
     // why: only the old phrase's check is held; the new session's checks pass at once.
-    if (release) return Promise.resolve("match");
+    if (++checks !== 2) return Promise.resolve("match");
     return new Promise((resolve) => {
       release = () => resolve("match");
     });
@@ -1597,7 +1598,10 @@ test("live: a phrase still in its window check at Stop never types, even after t
     await until(() => release !== undefined);
     engine.toggle();
     engine.toggle();
+    speech.say("six");
     release?.();
+    await settle();
+    assert.equal(checks, 3);
     speech.say("four");
     await until(() => typed.length > 0);
     assert.deepEqual(typed, [[{ key: "4", mods: [] }]]);
@@ -3093,4 +3097,313 @@ test("INV-3 live: rejected, AI-filtered, typed, and focus-lost phrases log nothi
     "four four",
   ])
     assert.ok(!text.includes(secret), secret);
+});
+
+// why: let all pending promises settle without advancing the simulated clock.
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+function controlledLive(
+  t: TestContext,
+  injector: Injector,
+  profile: Partial<Profile> = {},
+) {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  const speech = rawSpeech();
+  const sent: EngineMessage[] = [];
+  const engine = createEngine({
+    config: readConfig(LIVE),
+    profiles: eaglesoftWith(profile),
+    emit: (message) => sent.push(message),
+    makeInjector: () => injector,
+    openAiConnect: speech.connect,
+  });
+  t.after(() => engine.close());
+  let item = 0;
+  function say(transcript: string) {
+    const item_id = String(++item);
+    speech.send({ type: "input_audio_buffer.committed", item_id });
+    speech.send({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id,
+      transcript,
+    });
+  }
+  const tick = (ms: number) => t.mock.timers.tick(ms);
+  engine.toggle();
+  tick(0);
+  return { engine, speech, say, tick, state: () => lastState(sent), sent };
+}
+
+for (const stage of ["startup", "poll", "entry"] as const) {
+  test(`live: one stalled ${stage} check pauses, stops audio and drops queued phrases`, async (t) => {
+    const typed: Keystroke[][] = [];
+    const { injector, calls } = heldInjector(typed);
+    let checks = 0;
+    let release: (() => void) | undefined;
+    injector.focusCheck = () => {
+      if (++checks === 1 && stage !== "startup")
+        return Promise.resolve("match");
+      return new Promise((resolve) => {
+        release = () => resolve("match");
+      });
+    };
+    const { engine, say, speech, state, tick } = controlledLive(t, injector);
+    await settle();
+    if (stage === "poll") tick(500);
+    const stops = calls.filter((call) => call === "stop").length;
+    engine.sendAudio(Buffer.alloc(8));
+    assert.equal(speech.appends, 1);
+    say("three");
+    say("four");
+    await settle();
+    assert.ok(release);
+    tick(1999);
+    assert.equal(engine.isListening(), true);
+    tick(1);
+    assert.equal(checks, stage === "startup" ? 1 : 2);
+    assert.equal(engine.isListening(), false);
+    assert.equal(state()?.status, "Paused");
+    assert.match(String(state()?.note), /helper.*too long.*chart.*Start/);
+    assert.equal(calls.filter((call) => call === "stop").length, stops + 1);
+    assert.equal(speech.closes, 1);
+    engine.sendAudio(Buffer.alloc(8));
+    assert.equal(speech.appends, 1);
+    release();
+    await settle();
+    assert.deepEqual(typed, []);
+    assert.equal(checks, stage === "startup" ? 1 : 2);
+    // why: the old answer arrived while paused. Start still needs a fresh match.
+    engine.toggle();
+    tick(0);
+    engine.sendAudio(Buffer.alloc(8));
+    assert.equal(speech.appends, 1);
+    assert.equal(state()?.status, "Connecting…");
+    release();
+    await settle();
+    tick(0);
+    engine.sendAudio(Buffer.alloc(8));
+    assert.equal(speech.appends, 2);
+    assert.deepEqual(typed, []);
+  });
+}
+
+test("live: a late Windows reply frees only its own slot across repeated Starts and a timeout", async (t) => {
+  const proc = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    kill: () => true,
+  });
+  const commands: string[] = [];
+  proc.stdin.on("data", (chunk: Buffer) => {
+    const command = chunk.toString().trim();
+    if (/^[KF]\t/.test(command)) commands.push(command[0] ?? "");
+  });
+  const injector = windowsInjectorFromProcess(proc as unknown as HelperProcess);
+  const { engine, tick, state, say, speech } = controlledLive(t, injector);
+  for (let i = 0; i < 3; i++) {
+    engine.toggle();
+    engine.toggle();
+    tick(300);
+    say("five");
+  }
+  tick(2000);
+  assert.equal(state()?.status, "Paused");
+  assert.deepEqual(commands, ["F"]);
+  engine.toggle();
+  tick(0);
+  say("six");
+  engine.sendAudio(Buffer.alloc(8));
+  assert.equal(speech.appends, 0);
+  assert.deepEqual(commands, ["F"]);
+  proc.stdout.write("F\tMATCH\n");
+  await settle();
+  assert.deepEqual(commands, ["F", "F"]);
+  proc.stdout.write("F\tMISMATCH\n");
+  await settle();
+  tick(0);
+  say("seven");
+  engine.sendAudio(Buffer.alloc(8));
+  assert.equal(speech.appends, 0);
+  assert.equal(state()?.status, "Connecting…");
+  tick(500);
+  await settle();
+  assert.deepEqual(commands, ["F", "F", "F"]);
+  proc.stdout.write("F\tMATCH\n");
+  await settle();
+  tick(0);
+  assert.equal(state()?.status, "Listening");
+  engine.sendAudio(Buffer.alloc(8));
+  assert.equal(speech.appends, 1);
+  await settle();
+  assert.deepEqual(commands, ["F", "F", "F"]);
+  say("four");
+  await settle();
+  assert.deepEqual(commands, ["F", "F", "F", "F"]);
+  proc.stdout.write("F\tMATCH\n");
+  await settle();
+  assert.deepEqual(commands, ["F", "F", "F", "F", "K"]);
+  proc.stdout.write("OK\n");
+  await settle();
+  assert.equal(state()?.status, "Listening");
+});
+
+test("live: a rejected startup check pauses safely and a rejected old poll cannot pause recovery", async (t) => {
+  const injector = fakeInjector([]);
+  let fail: (() => void) | undefined;
+  let checks = 0;
+  injector.focusCheck = () => {
+    if (++checks === 1) return Promise.reject(new Error(SYNTH));
+    if (checks === 3)
+      return new Promise((_, reject) => {
+        fail = () => reject(new Error(SYNTH));
+      });
+    return Promise.resolve("match");
+  };
+  const { engine, tick, state, sent } = controlledLive(t, injector);
+  await settle();
+  assert.equal(state()?.status, "Paused");
+  assert.match(String(state()?.note), /could not check.*window/);
+  engine.toggle();
+  await settle();
+  tick(500);
+  assert.ok(fail);
+  tick(1400);
+  engine.toggle();
+  engine.toggle();
+  fail();
+  await settle();
+  tick(0);
+  assert.equal(checks, 4);
+  tick(700);
+  await settle();
+  assert.equal(state()?.status, "Listening");
+  assert.ok(!JSON.stringify(sent).includes(SYNTH));
+});
+
+test("live: a full 48-depth phrase with Tab can finish before polling resumes", async (t) => {
+  const injector = fakeInjector([]);
+  let checks = 0;
+  let finish: (() => void) | undefined;
+  injector.focusCheck = async () => {
+    checks++;
+    return "match";
+  };
+  const runs: { keys: Keystroke[]; delay: number }[] = [];
+  injector.type = (keys, delay) => {
+    runs.push({ keys, delay });
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  };
+  const { say, tick, state, sent } = controlledLive(t, injector, {
+    after_each_depth: "tab",
+    inter_key_delay_ms: 40,
+    verified: { after_each_depth: true },
+  });
+  say(Array(48).fill("three").join(" "));
+  await settle();
+  assert.ok(finish);
+  assert.equal(runs[0]?.delay, 40);
+  assert.deepEqual(
+    runs[0]?.keys.map((key) => key.key),
+    Array.from({ length: 48 }, () => ["3", "tab"]).flat(),
+  );
+  tick(96 * 40);
+  assert.equal(checks, 2);
+  assert.equal(state()?.status, "Listening");
+  finish();
+  await settle();
+  assert.ok(sent.some((msg) => msg.kind === "tick"));
+  tick(500);
+  await settle();
+  assert.equal(checks, 3);
+  assert.equal(state()?.status, "Listening");
+});
+
+for (const mode of ["live", "practice"]) {
+  test(`${mode}: a stalled AI request cannot block a new phrase or stop it on late failure`, async () => {
+    const speech = fakeSpeech();
+    const typed: Keystroke[][] = [];
+    const sent: EngineMessage[] = [];
+    let fail: (() => void) | undefined;
+    const engine = createEngine({
+      config: readConfig({ ...LIVE, AI_FILTER: "on", PERIOKEY_MODE: mode }),
+      profiles,
+      emit: (message) => sent.push(message),
+      makeInjector: () => fakeInjector(typed),
+      openAiConnect: speech.connect,
+      filter: () =>
+        new Promise((_, reject) => {
+          fail = () => reject(new Error(SYNTH));
+        }),
+    });
+    try {
+      engine.toggle();
+      speech.say("oh undo that and put four");
+      await settle();
+      assert.ok(fail);
+      engine.toggle();
+      engine.toggle();
+      speech.say("five");
+      await settle();
+      if (mode === "live") assert.deepEqual(typed, [[{ key: "5", mods: [] }]]);
+      else assert.deepEqual(lastState(sent)?.recent, ["5"]);
+      fail();
+      await settle();
+      assert.equal(engine.isListening(), true);
+      assert.ok(!JSON.stringify(sent).includes(SYNTH));
+    } finally {
+      engine.close();
+    }
+  });
+}
+
+test("live: a stuck typing run times out and its late failure cannot stop a fresh Start", async (t) => {
+  const typed: Keystroke[][] = [];
+  const injector = fakeInjector(typed);
+  let fail: (() => void) | undefined;
+  injector.type = async (keys) => {
+    typed.push(keys);
+    if (typed.length === 1)
+      await new Promise<void>((_, reject) => {
+        fail = () => reject(new Error(SYNTH));
+      });
+  };
+  const { engine, say, tick, state, sent } = controlledLive(t, injector);
+  say("three");
+  say("four");
+  await settle();
+  assert.ok(fail);
+  tick(3000);
+  assert.equal(state()?.status, "Paused");
+  assert.match(String(state()?.note), /Check the chart/);
+  engine.toggle();
+  say("five");
+  fail();
+  await settle();
+  tick(0);
+  assert.equal(state()?.status, "Listening");
+  say("six");
+  await settle();
+  assert.deepEqual(
+    typed.map((run) => run.map((key) => key.key)),
+    [["3"], ["6"]],
+  );
+  assert.equal(sent.filter((msg) => msg.kind === "tick").length, 1);
+  assert.ok(!JSON.stringify(sent).includes(SYNTH));
+});
+
+test("live: an overdue entry check that beats its timer still drops the phrase", async (t) => {
+  const typed: Keystroke[][] = [];
+  const injector = fakeInjector(typed);
+  const { state, say } = controlledLive(t, injector);
+  await settle();
+  injector.focusCheck = async () => {
+    t.mock.timers.setTime(Date.now() + 2500);
+    return "match";
+  };
+  say("three");
+  await settle();
+  assert.equal(state()?.status, "Paused");
+  assert.deepEqual(typed, []);
 });
