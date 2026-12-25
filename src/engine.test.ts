@@ -14,7 +14,7 @@ import {
   windowsInjectorFromProcess,
   type HelperProcess,
 } from "./injector.ts";
-import type { Injector } from "./focus.ts";
+import { typeReplyProblem, type Injector } from "./focus.ts";
 import type { Keystroke, Profile } from "./keymap.ts";
 import { loadProfiles } from "./load-profiles.ts";
 import type { Action, ParseResult } from "./parser.ts";
@@ -3354,6 +3354,41 @@ for (const mode of ["live", "practice"]) {
       assert.ok(!JSON.stringify(sent).includes(SYNTH));
     } finally {
       engine.close();
+    }
+  });
+}
+
+for (const count of [0, 1]) {
+  test(`live: late focus loss after ${count} of 3 keys ${count ? "pauses" : "allows"} a pending restart`, async (t) => {
+    const injector = fakeInjector([]);
+    let fail: (() => void) | undefined;
+    injector.type = (keys) =>
+      new Promise((_, reject) => {
+        const note = typeReplyProblem(`LOST_FOCUS ${count}`, keys.length);
+        assert.ok(note);
+        fail = () => reject(new Error(note));
+      });
+    const { engine, say, tick, state, speech } = controlledLive(t, injector);
+    say("three two three");
+    await settle();
+    assert.ok(fail);
+    engine.toggle();
+    engine.toggle();
+    assert.equal(state()?.status, "Connecting…");
+    fail();
+    await settle();
+    tick(0);
+    engine.sendAudio(Buffer.alloc(8));
+    if (count === 0) {
+      assert.equal(state()?.status, "Listening");
+      assert.equal(speech.appends, 1);
+    } else {
+      assert.equal(state()?.status, "Paused");
+      assert.equal(
+        state()?.note,
+        "Paused: the dental software lost focus after 1 of 3 keys. Check the chart.",
+      );
+      assert.equal(speech.appends, 0);
     }
   });
 }

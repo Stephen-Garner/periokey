@@ -14,12 +14,7 @@ import {
   type Profile,
   type VerifiableKey,
 } from "./keymap.ts";
-import {
-  focusProblem,
-  stoppedCount,
-  type FocusStatus,
-  type Injector,
-} from "./focus.ts";
+import { focusProblem, type FocusStatus, type Injector } from "./focus.ts";
 import {
   deepgramProvider,
   openAiProvider,
@@ -165,13 +160,15 @@ export const CAPTURE_LOST_NOTE =
 export const TYPING_FAILED_NOTE = "Paused: typing failed. Check the chart.";
 
 const SAFE_TYPING_PAUSE =
-  /^Paused: (?:stopped|the dental software lost focus) after \d+ of \d+ keys\. Check the chart\.$/;
+  /^Paused: (?:stopped|the dental software lost focus) after (\d+) of \d+ keys\. Check the chart\.$/;
 
 // why: a typing error can repeat the typed keys (chart readings), so only count-only Stop and focus-loss notes reach the page.
+function safeTypingPause(error: unknown): RegExpExecArray | null {
+  return error instanceof Error ? SAFE_TYPING_PAUSE.exec(error.message) : null;
+}
+
 export function typingPauseNote(error: unknown): string {
-  return error instanceof Error && SAFE_TYPING_PAUSE.test(error.message)
-    ? error.message
-    : TYPING_FAILED_NOTE;
+  return safeTypingPause(error)?.[0] ?? TYPING_FAILED_NOTE;
 }
 
 export function createEngine(deps: EngineDeps): Engine {
@@ -600,13 +597,15 @@ export function createEngine(deps: EngineDeps): Engine {
         } catch (error) {
           if (id === sessionId) throw error;
           // why: a confirmed partial entry must be checked before a waiting Live Start opens speech.
+          const pause = safeTypingPause(error);
           if (
             !closed &&
             state.mode === "live" &&
             !session &&
-            (stoppedCount(error) ?? 0) > 0
+            pause &&
+            Number(pause[1]) > 0
           )
-            stopListening(typingPauseNote(error));
+            stopListening(pause[0]);
           return;
         } finally {
           sendingKeys = false;
