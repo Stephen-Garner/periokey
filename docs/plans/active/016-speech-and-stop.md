@@ -39,6 +39,10 @@ Offline simulations only. Use made-up input and test doubles for speech, windows
 
 - Stephen confirmed both readings in task 1. The on-site checks in 014 and 015 stay blocked and do not prevent offline tests.
 
+- Task 1 treats a leading “next tooth” with exactly three depths as one group. A fourth number could name a tooth. Other numeric labels need an intervening surface word from the same list the optional AI check uses. Keep the # marker even beside digits so the parser sees the label.
+- Task 1 also treats move, jump and pick up as navigation cues. Test both key setups with in-memory copies of the Eaglesoft profile. Only the simulated configured copy uses two digits for 10 to 15.
+- Task 1 uses the individual offline tests in place of the page recipe. The standard fast check groups kit tests despite its name, so run the code checks separately.
+
 ## Review
 
 Pending.

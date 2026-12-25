@@ -3,6 +3,7 @@ import {
   MAX_DEPTHS_PER_PHRASE,
   MAX_TOOTH,
   MIN_DEPTH,
+  SURFACE_WORDS,
   tokenize,
   type Action,
   type ParseResult,
@@ -34,19 +35,7 @@ const EDIT_CUES = new Set([
   "remove",
 ]);
 const POINTER_WORDS = new Set(["that", "last", "it", "previous", "those"]);
-const TOOTH_WORDS = new Set([
-  "tooth",
-  "teeth",
-  "buccal",
-  "lingual",
-  "facial",
-  "palatal",
-  "mesial",
-  "distal",
-]);
-const SURFACE_WORDS = new Set(
-  [...TOOTH_WORDS].filter((word) => word !== "tooth" && word !== "teeth"),
-);
+const TOOTH_WORDS = new Set(["tooth", "teeth", ...SURFACE_WORDS]);
 // why: the request holds the phrase and up to 3 recent phrases; anything longer is not a spoken chart edit.
 export const MAX_FILTER_INPUT_CHARS = 2000;
 const MAX_BACKS = 12;

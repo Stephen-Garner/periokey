@@ -30,7 +30,7 @@ type Token =
       strong: boolean;
     }
   | { kind: "out_of_range"; word: string }
-  | { kind: "filler" }
+  | { kind: "filler"; word: string }
   | { kind: "unknown"; word: string };
 
 const NUMBER_WORDS: Record<string, number> = {
@@ -152,8 +152,13 @@ const CORRECTION_WORDS = new Set([
   "oops",
   "wait",
   "correction",
+  "change",
+  "fix",
+  "wrong",
+  "delete",
+  "remove",
 ]);
-const CORRECTION_VERBS = new Set(["make", "change"]);
+const NAVIGATION_VERBS = new Set(["go", "move", "jump"]);
 const NEGATIONS = new Set(["no", "not"]);
 
 // why: "three two three, no, four" changes the depths just said, so typing any part of it would chart the wrong number.
@@ -192,13 +197,21 @@ function tokenizeWord(word: string): Token[] {
   if (OUT_OF_RANGE_WORDS.has(word)) return [{ kind: "out_of_range", word }];
   const command = lookup(COMMANDS, word);
   if (command) return [{ kind: "command", ...command }];
-  if (FILLERS.has(word)) return [{ kind: "filler" }];
+  if (FILLERS.has(word)) return [{ kind: "filler", word }];
   return [{ kind: "unknown", word }];
 }
 
 type Word = { text: string; signedOrDecimal: boolean };
 
 const TOOTH_NAMES = new Set(["tooth", "teeth"]);
+export const SURFACE_WORDS = new Set([
+  "buccal",
+  "lingual",
+  "facial",
+  "palatal",
+  "mesial",
+  "distal",
+]);
 const TEENS: Record<string, number> = {
   sixteen: 16,
   seventeen: 17,
@@ -241,7 +254,7 @@ function afterToothPrefix(words: Word[], i: number): boolean {
   for (; j >= 0; j--) {
     const word = words[j];
     if (!word || word.signedOrDecimal) return false;
-    if (FILLERS.has(word.text)) continue;
+    if (FILLERS.has(word.text) || word.text === "#") continue;
     if (word.text === "number" && !sawNumberWord) {
       sawNumberWord = true;
       continue;
@@ -302,8 +315,9 @@ function splitWords(text: string): Word[] {
         return;
       }
       for (const word of part
-        .replace(/[-_]/g, " ")
-        .replace(/[^a-z0-9\s]/g, " ")
+        .replace(/#/g, " # ")
+        .replace(/\b(tooth|teeth|number|go\s+to)(?=\d)/g, "$1 ")
+        .replace(/[^a-z0-9#\s]/g, " ")
         .split(/\s+/))
         if (word.length > 0) words.push({ text: word, signedOrDecimal: false });
     });
@@ -392,6 +406,39 @@ function extractRuns(tokens: Token[]): Action[] {
   return actions;
 }
 
+// why: a tooth label can look like a depth even after digit splitting. Only a surface clearly separates the label from the readings.
+function ambiguousInstruction(tokens: Token[]): boolean {
+  return tokens.some((token, i) => {
+    if (token.kind !== "unknown") return false;
+    const next = tokens[i + 1];
+    if (
+      token.word === "goto" ||
+      (NAVIGATION_VERBS.has(token.word) && next?.kind === "number") ||
+      (token.word === "pick" && next?.kind === "unknown" && next.word === "up")
+    )
+      return true;
+    if (CORRECTION_WORDS.has(token.word)) return true;
+    if (
+      token.word === "make" &&
+      next?.kind === "unknown" &&
+      (next.word === "that" || next.word === "it" || next.word === "the")
+    )
+      return true;
+    if (
+      !TOOTH_NAMES.has(token.word) &&
+      token.word !== "number" &&
+      token.word !== "#"
+    )
+      return false;
+    if (next?.kind === "unknown")
+      return next.word === "is" || next.word === "are";
+    if (next?.kind === "out_of_range") return true;
+    if (next?.kind !== "number") return false;
+    const separator = tokens[i + 2];
+    return separator?.kind !== "unknown" || !SURFACE_WORDS.has(separator.word);
+  });
+}
+
 // why: a depth run inside chatter types only when nothing else in the phrase could change its meaning (INV-1).
 function chatterHazard(tokens: Token[]): string | null {
   if (negatedDepths(tokens)) return "a correction must be said again plainly";
@@ -421,16 +468,6 @@ function chatterHazard(tokens: Token[]): string | null {
       next.command === "bleeding"
     )
       return "bleeding said twice in a row";
-    if (token?.kind === "unknown") {
-      if (CORRECTION_WORDS.has(token.word))
-        return "a correction must be said again plainly";
-      if (
-        CORRECTION_VERBS.has(token.word) &&
-        next?.kind === "unknown" &&
-        (next.word === "that" || next.word === "it")
-      )
-        return "a correction must be said again plainly";
-    }
   }
   return null;
 }
@@ -445,10 +482,30 @@ function tooManyDepths(actions: Action[]): ParseResult | null {
 }
 
 export function parsePhrase(text: string): ParseResult {
-  const tokens = tokenize(text).filter((token) => token.kind !== "filler");
+  const spoken = tokenize(text);
+  const tokens = spoken.filter((token) => token.kind !== "filler");
   if (tokens.length === 0) return { status: "ignore" };
 
   if (tokens.some((token) => token.kind === "unknown")) {
+    // why: "next tooth" introduces one group of three measurements. A fourth number could be a tooth label.
+    const nextTooth =
+      spoken[0]?.kind === "filler" &&
+      spoken[0].word === "next" &&
+      spoken[1]?.kind === "unknown" &&
+      spoken[1].word === "tooth" &&
+      tokens.length === 4 &&
+      tokens.slice(1).every(isDepth);
+    if (
+      !nextTooth &&
+      tokens.some(
+        (t) => t.kind === "out_of_range" || (t.kind === "number" && t.strong),
+      ) &&
+      ambiguousInstruction(tokens)
+    )
+      return {
+        status: "reject",
+        reason: "say the depths again without instructions or labels",
+      };
     const actions = extractRuns(tokens);
     if (actions.length === 0) return { status: "ignore" };
     const hazard = chatterHazard(tokens);

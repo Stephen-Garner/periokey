@@ -503,3 +503,26 @@ test("a reply over any per-type or total action limit, or with bleeding twice in
     "accept",
   );
 });
+
+test("refusing labels and edits in the fixed rules preserves valid AI routing", () => {
+  for (const text of [
+    "tooth number #33 buccal 323",
+    "tooth #33 buccal 323",
+    "tooth33 buccal 323",
+    "tooth #323",
+    "go to 323",
+    "123",
+    "three to four",
+  ])
+    assert.equal(routes(text), false, text);
+  for (const text of [
+    "tooth number #16 buccal 323",
+    "go to tooth #5 lingual",
+    "change the last three to four three four",
+    "change tooth 5 to 323",
+    "fix the last three",
+    "delete that last 3",
+    "remove the previous 3",
+  ])
+    assert.equal(routes(text), true, text);
+});

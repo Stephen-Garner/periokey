@@ -318,3 +318,67 @@ test("'tooth number' reads the tooth number the same as 'tooth' alone, so a bad 
   );
   assert.equal(parsePhrase("My teeth hurt for three days").status, "ignore");
 });
+
+test("navigation or an edit cancels every run in the phrase", () => {
+  for (const text of [
+    "go to three two three",
+    "go too 323",
+    "go two 3 2 3",
+    "go 2 323",
+    "go to323 then later 434",
+    "goto 323",
+    "go to tooth 5 buccal 323",
+    "pick up from tooth 5 buccal 323",
+    "move to 323",
+    "jump to 323",
+    "change the last three to four three four",
+    "change tooth fourteen to 323",
+    "change tooth three lingual four three four",
+    "323 fix the last one",
+    "323 was wrong",
+    "delete 323",
+    "remove three two three",
+    "323 then go to five then later 434",
+    "323 change the last one then later 434",
+  ])
+    assertStatus(text, "reject");
+});
+
+test("a number label without a clear surface must never become a depth", () => {
+  for (const text of [
+    "tooth three two three",
+    "tooth three three two three",
+    "teeth 5 323",
+    "tooth number fourteen 323",
+    "teeth um number for three two three",
+    "number 5 three two three",
+    "#5 323",
+    "# 14 323",
+    "tooth #3 323",
+    "tooth is five three two three",
+    "tooth 5 is 323",
+    "tooth too 323",
+    "tooth for 323",
+    "tooth 5323",
+    "tooth5 323",
+    "teeth5 323",
+    "number5 323",
+    "tooth number #33 buccal 323",
+    "number 5323",
+    "#5323",
+    "next tooth number 5 323",
+    "next tooth 5 323",
+    "323 tooth 5",
+    "323 tooth 5 then later 434",
+    "323 tooth 5 buccal 434 number 6 323",
+  ])
+    assertStatus(text, "reject");
+});
+
+test("a next-tooth triplet, separated labels and internal sound-alikes stay measurements", () => {
+  assert.deepEqual(accepted("next tooth three two three"), depths(3, 2, 3));
+  assert.deepEqual(accepted("Next tooth, 4 3 4."), depths(4, 3, 4));
+  assert.deepEqual(accepted("teeth 5 lingual 323"), depths(3, 2, 3));
+  assert.deepEqual(accepted("tooth #5 buccal 323"), depths(3, 2, 3));
+  assert.deepEqual(accepted("three for three to four"), depths(3, 4, 3, 2, 4));
+});
