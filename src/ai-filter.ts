@@ -1,4 +1,6 @@
 import {
+  CORRECTION_CUES,
+  EDIT_CUES,
   MAX_DEPTH,
   MAX_DEPTHS_PER_PHRASE,
   MAX_TOOTH,
@@ -10,30 +12,6 @@ import {
   type Surface,
 } from "./parser.ts";
 
-// why: these words change something already charted, but only count with a number or tooth word nearby, so "see you in three months" never calls the AI.
-const CORRECTION_CUES = new Set([
-  "actually",
-  "change",
-  "instead",
-  "make",
-  "wait",
-  "sorry",
-  "meant",
-  "mean",
-  "put",
-  "pick",
-]);
-// why: these words name a chart edit outright, so "that" or "last" is enough chart context.
-const EDIT_CUES = new Set([
-  "scratch",
-  "undo",
-  "redo",
-  "wrong",
-  "correction",
-  "fix",
-  "delete",
-  "remove",
-]);
 const POINTER_WORDS = new Set(["that", "last", "it", "previous", "those"]);
 const TOOTH_WORDS = new Set(["tooth", "teeth", ...SURFACE_WORDS]);
 // why: the request holds the phrase and up to 3 recent phrases; anything longer is not a spoken chart edit.

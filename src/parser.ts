@@ -140,25 +140,47 @@ function lookup<T>(table: Record<string, T>, word: string): T | undefined {
 // why: "-2" and "3.5" are not depths; caught before punctuation is stripped so they never read as 2 or 3 5.
 const SIGNED_OR_DECIMAL = /((?<![a-z0-9])[-+\u2212]\d+(?:\.\d+)?|\d*\.\d+)/;
 
-// why: inside chatter these words mean the speaker is changing what they just said.
-const CORRECTION_WORDS = new Set([
+// why: these words change something already charted, but only count with a number or tooth word nearby, so "see you in three months" never calls the AI.
+export const CORRECTION_CUES = new Set([
   "actually",
+  "change",
+  "instead",
+  "make",
+  "wait",
   "sorry",
   "meant",
   "mean",
-  "instead",
+  "put",
+  "pick",
+]);
+// why: these words name a chart edit outright, so "that" or "last" is enough chart context.
+export const EDIT_CUES = new Set([
   "scratch",
+  "undo",
   "redo",
-  "oops",
-  "wait",
-  "correction",
-  "change",
-  "fix",
   "wrong",
+  "correction",
+  "fix",
   "delete",
   "remove",
+  "replace",
+  "correct",
+  "erase",
 ]);
-const NAVIGATION_VERBS = new Set(["go", "move", "jump"]);
+const NAVIGATION_WORDS = new Set([
+  "go",
+  "goto",
+  "going",
+  "move",
+  "jump",
+  "switch",
+  "switching",
+  "return",
+  "returning",
+  "resume",
+  "continue",
+  "start",
+]);
 const NEGATIONS = new Set(["no", "not"]);
 
 // why: "three two three, no, four" changes the depths just said, so typing any part of it would chart the wrong number.
@@ -316,7 +338,10 @@ function splitWords(text: string): Word[] {
       }
       for (const word of part
         .replace(/#/g, " # ")
-        .replace(/\b(tooth|teeth|number|go\s+to)(?=\d)/g, "$1 ")
+        .replace(
+          /\b(tooth|teeth|number|goto|(?:go|on|next)\s+to)(?=\d)/g,
+          "$1 ",
+        )
         .replace(/[^a-z0-9#\s]/g, " ")
         .split(/\s+/))
         if (word.length > 0) words.push({ text: word, signedOrDecimal: false });
@@ -406,22 +431,40 @@ function extractRuns(tokens: Token[]): Action[] {
   return actions;
 }
 
+// why: "moving on" can introduce readings, but in "moving on to", "to" is a direction. Check before dropping fillers or reading "to" as 2.
+function directionInFillers(spoken: Token[]): boolean {
+  let afterNextOrOn = false;
+  for (const [i, token] of spoken.entries()) {
+    if (token.kind === "filler") {
+      if (token.word === "moving") {
+        const next = spoken[i + 1];
+        if (next?.kind !== "filler" || next.word !== "on") return true;
+      }
+      if (token.word === "next" || token.word === "on") afterNextOrOn = true;
+      continue;
+    }
+    if (
+      afterNextOrOn &&
+      token.kind === "number" &&
+      !token.strong &&
+      token.value === 2
+    )
+      return true;
+    afterNextOrOn = false;
+  }
+  return false;
+}
+
 // why: a tooth label can look like a depth even after digit splitting. Only a surface clearly separates the label from the readings.
 function ambiguousInstruction(tokens: Token[]): boolean {
   return tokens.some((token, i) => {
     if (token.kind !== "unknown") return false;
     const next = tokens[i + 1];
     if (
-      token.word === "goto" ||
-      (NAVIGATION_VERBS.has(token.word) && next?.kind === "number") ||
-      (token.word === "pick" && next?.kind === "unknown" && next.word === "up")
-    )
-      return true;
-    if (CORRECTION_WORDS.has(token.word)) return true;
-    if (
-      token.word === "make" &&
-      next?.kind === "unknown" &&
-      (next.word === "that" || next.word === "it" || next.word === "the")
+      NAVIGATION_WORDS.has(token.word) ||
+      CORRECTION_CUES.has(token.word) ||
+      EDIT_CUES.has(token.word) ||
+      token.word === "oops"
     )
       return true;
     if (
@@ -481,31 +524,46 @@ function tooManyDepths(actions: Action[]): ParseResult | null {
   };
 }
 
+// why: "next tooth" introduces complete three-site groups. An extra number could be a tooth label. Bleeding marks do not count as sites.
+function nextToothGroups(spoken: Token[], tokens: Token[]): boolean {
+  const first = tokens[0];
+  if (first?.kind !== "unknown" || first.word !== "tooth") return false;
+  const leadIn = spoken.slice(0, spoken.indexOf(first));
+  if (!leadIn.some((token) => token.kind === "filler" && token.word === "next"))
+    return false;
+  let depths = 0;
+  let strong = 0;
+  for (const token of tokens.slice(1)) {
+    if (isDepth(token)) {
+      depths++;
+      if (token.strong) strong++;
+    } else if (token.kind !== "command" || token.command !== "bleeding")
+      return false;
+  }
+  return strong >= MIN_RUN_IN_CHATTER && depths % 3 === 0;
+}
+
 export function parsePhrase(text: string): ParseResult {
   const spoken = tokenize(text);
   const tokens = spoken.filter((token) => token.kind !== "filler");
   if (tokens.length === 0) return { status: "ignore" };
 
+  if (nextToothGroups(spoken, tokens)) tokens.shift();
+  const hasNumber = tokens.some(
+    (t) => t.kind === "out_of_range" || (t.kind === "number" && t.strong),
+  );
+  if (
+    directionInFillers(spoken) ||
+    (hasNumber && ambiguousInstruction(tokens))
+  ) {
+    if (!hasNumber) return { status: "ignore" };
+    return {
+      status: "reject",
+      reason: "say the depths again without instructions or labels",
+    };
+  }
+
   if (tokens.some((token) => token.kind === "unknown")) {
-    // why: "next tooth" introduces one group of three measurements. A fourth number could be a tooth label.
-    const nextTooth =
-      spoken[0]?.kind === "filler" &&
-      spoken[0].word === "next" &&
-      spoken[1]?.kind === "unknown" &&
-      spoken[1].word === "tooth" &&
-      tokens.length === 4 &&
-      tokens.slice(1).every(isDepth);
-    if (
-      !nextTooth &&
-      tokens.some(
-        (t) => t.kind === "out_of_range" || (t.kind === "number" && t.strong),
-      ) &&
-      ambiguousInstruction(tokens)
-    )
-      return {
-        status: "reject",
-        reason: "say the depths again without instructions or labels",
-      };
     const actions = extractRuns(tokens);
     if (actions.length === 0) return { status: "ignore" };
     const hazard = chatterHazard(tokens);

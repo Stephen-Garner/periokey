@@ -50,6 +50,7 @@ for (const configured of [false, true]) {
             verified: {
               ...profile.verified,
               program_match: true,
+              bleeding: true,
               ten_to_fifteen: configured,
             },
           },
@@ -85,6 +86,15 @@ for (const configured of [false, true]) {
       assert.ok(socket.emit("open"));
       for (const text of [
         "go to three two three",
+        "moving to three two three",
+        "switch to three two three",
+        "return to three two three",
+        "resume at tooth 3 buccal three two three",
+        "replace that three two three",
+        "correct that three two three",
+        "erase that three two three",
+        "323 moving on to 434",
+        "okay next tooth 5 323",
         "change the last one to 323",
         "change tooth 5 to 323",
         "323 fix that",
@@ -102,7 +112,12 @@ for (const configured of [false, true]) {
       ])
         say(text);
       for (let value = 10; value <= 15; value++) say(`tooth ${value} 323`);
+      await setImmediate();
+      assert.deepEqual(typed, []);
       say("next tooth three two three");
+      say("okay next tooth three two three");
+      say("next tooth three two three bleeding");
+      say("next tooth three two three, four three two");
       say("123");
       say("three to four");
       say("tooth 5 buccal 434");
@@ -115,6 +130,9 @@ for (const configured of [false, true]) {
         typed,
         [
           "323",
+          "323",
+          "323b",
+          "323432",
           "123",
           "324",
           "434",

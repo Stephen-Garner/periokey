@@ -382,3 +382,73 @@ test("a next-tooth triplet, separated labels and internal sound-alikes stay meas
   assert.deepEqual(accepted("tooth #5 buccal 323"), depths(3, 2, 3));
   assert.deepEqual(accepted("three for three to four"), depths(3, 4, 3, 2, 4));
 });
+
+test("navigation cannot turn a direction into a depth or leave a later run", () => {
+  for (const text of [
+    "moving to three two three",
+    "moving on to 323",
+    "moving on um to 323",
+    "moving on to323 then later 434",
+    "goto323 then later 434",
+    "next uh to 323",
+    "323 moving um too 434",
+    "switch to three two three",
+    "return to three two three",
+    "going to 323",
+    "next to 323",
+    "on to 323",
+    "resume at tooth 3 buccal three two three",
+    "323 continue from tooth 4 lingual 434",
+    "start at tooth 5 facial 323",
+    "move to the next tooth three two three",
+  ])
+    assertStatus(text, "reject");
+  assertStatus("I'm moving to a new place", "ignore");
+  assert.deepEqual(accepted("moving on three to four"), depths(3, 2, 4));
+  assert.deepEqual(accepted("okay next two three two"), depths(2, 3, 2));
+});
+
+test("a spoken replacement or erasure cancels every run", () => {
+  for (const text of [
+    "replace that three two three",
+    "correct that three two three",
+    "erase that three two three",
+    "323 put four three four",
+    "323 make the last one 434",
+  ])
+    assertStatus(text, "reject");
+});
+
+test("next tooth allows complete groups with fillers and bleeding, never an extra label", () => {
+  assert.deepEqual(
+    accepted("okay next tooth three two three"),
+    depths(3, 2, 3),
+  );
+  assert.deepEqual(
+    accepted("okay next uh tooth three two three"),
+    depths(3, 2, 3),
+  );
+  assert.deepEqual(accepted("next tooth three two three bleeding"), [
+    ...depths(3, 2, 3),
+    { type: "bleeding" },
+  ]);
+  assert.deepEqual(
+    accepted("next tooth three two three, four three two"),
+    depths(3, 2, 3, 4, 3, 2),
+  );
+  assert.deepEqual(accepted("um next tooth 3 bleed 2 and 3 then 434"), [
+    ...depths(3),
+    { type: "bleeding" },
+    ...depths(2, 3, 4, 3, 4),
+  ]);
+  for (const text of [
+    "okay next tooth 5 323 bleeding",
+    "next tooth 5 323 434",
+    "next tooth number 3 2 3",
+    "next tooth #3 2 3",
+    "next tooth 33 2 3",
+    "next tooth three bleeding bleeding two three",
+    "next tooth three two three correct that four three two",
+  ])
+    assertStatus(text, "reject");
+});
