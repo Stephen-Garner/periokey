@@ -13,7 +13,7 @@ const shipped = loadProfiles(
 );
 
 for (const configured of [false, true]) {
-  test(`simulated speech with AI off rejects whole phrases with 10 to 15 keys ${configured ? "configured" : "as shipped"}`, async () => {
+  test(`simulated speech with AI off rejects whole phrases with 10 to 15 keys ${configured ? "configured" : "as shipped"}`, async (t) => {
     const profile = shipped.get("eaglesoft");
     assert.ok(profile);
     const socket = new EventEmitter();
@@ -118,6 +118,8 @@ for (const configured of [false, true]) {
       say("okay next tooth three two three");
       say("next tooth three two three bleeding");
       say("next tooth three two three, four three two");
+      say("next tooth three to three four for five");
+      say("tooth No. 5 buccal 323");
       say("123");
       say("three to four");
       say("tooth 5 buccal 434");
@@ -133,6 +135,8 @@ for (const configured of [false, true]) {
           "323",
           "323b",
           "323432",
+          "323445",
+          "323",
           "123",
           "324",
           "434",
@@ -140,6 +144,35 @@ for (const configured of [false, true]) {
           "9",
         ].map((digits) => [...digits].map((key) => ({ key, mods: [] }))),
       );
+      for (const [finding, phrases] of Object.entries({
+        "R1.1": [
+          "jumping to 323",
+          "323 moved to 434",
+          "picking up from tooth 5 buccal 323",
+          "changing tooth 5 buccal to 323",
+          "fixed the last one 323",
+          "323 deleted that then later 434",
+        ],
+        "R1.2": [
+          "tooth’s 5 323",
+          "teeth were 5 323",
+          "No. 5 323",
+          "Nos. 12 323",
+        ],
+        "R1.3": ["go2 323", "next tooth5 2 3", "next tooth12 2 3"],
+        "R1.4": [
+          "next tooth to three two three four five",
+          "next tooth for three two three four five",
+        ],
+      })) {
+        await t.test(finding, async () => {
+          const before = typed.length;
+          for (const phrase of phrases) say(phrase);
+          await setImmediate();
+          assert.equal(typed.length, before);
+          assert.equal(calls, 0);
+        });
+      }
     } finally {
       engine.close();
     }

@@ -1,0 +1,4 @@
+- R1.1 Important: fixed: Other verb forms and “onto” block every run. The optional AI check keeps its existing list of edit words.
+- R1.2 Important: fixed: The parser checks contractions, past tense, No. and Nos. as labels. Signed and decimal labels stay blocked. Spoken corrections still reach the optional check.
+- R1.3 Nit: fixed: Joined directions remain visible and a digit attached to “tooth” marks a label even after “next”.
+- R1.4 Nit: fixed: A complete next tooth group must start with a clear number. Later sound-alikes still work.

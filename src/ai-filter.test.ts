@@ -533,3 +533,30 @@ test("refusing labels and edits in the fixed rules preserves valid AI routing", 
   ])
     assert.equal(routes(text), true, text);
 });
+
+test("refusing extra instruction forms does not widen the optional check", () => {
+  for (const text of [
+    "jumping to 323",
+    "changing the last one to 323",
+    "fixed that 323",
+    "go2 323",
+    "No. 5 323",
+    "No. minus two buccal 323",
+    "No. three point five buccal 323",
+    "tooth’s 33 buccal 323",
+    "tooth number number 16 buccal 323",
+    "tooth No. 33 buccal 323",
+    "tooth No. minus two buccal 323",
+    "tooth No. three point five buccal 323",
+  ])
+    assert.equal(routes(text), false, text);
+  for (const text of [
+    "three two three, no, four",
+    "three two three, no. four",
+    "323, no, 434",
+    "tooth No. 16 buccal 323",
+    "pick up from tooth 5",
+    "change tooth 5 to 323",
+  ])
+    assert.equal(routes(text), true, text);
+});
