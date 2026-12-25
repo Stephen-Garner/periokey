@@ -15,3 +15,13 @@
 - Done. `src/parser.test.ts` covers multiple runs, directions, replacements, extra labels and complete groups. `src/ai-filter.test.ts` checks routing. In `src/engine-speech.test.ts`, the fake keyboard received zero keys before the clean phrases with either 10 to 15 setting. It then received the expected readings and bleeding mark. Only the simulated copies mark the bleeding key as checked.
 - Ran `node --test` on each file separately. Parser passed 35, AI filter 21, simulated speech 2 and engine 115. None skipped. Formatting, project lint, TypeScript, version sync, switch-off, ratchet and whitespace checks passed separately.
 - Handoff. No setup changes. Offline simulations only. The lead runs grouped checks and arranges blind review. The README and verification guide suggestions above still apply. No app, microphone, real typing, external speech service or on-site verification.
+
+## 2026-12-25 builder: task 1, first review fixes
+
+- Done. After committing dc3708a, I restored just the previous parser from b3c3039. All four new parser tests failed. R1.1 through R1.4 each failed on both simulated keyboards. The new AI routing test failed too. I put dc3708a back and repeated the three files. All passed.
+- R1.1 done. Other forms of navigation and edit verbs cancel all runs, including a run before the instruction. They do not add new AI edit words.
+- R1.2 done. Contracted, past tense and abbreviated labels no longer add a depth. Bad tooth numbers, signs and decimals stay blocked. A surface still separates a valid label. A spoken “no” between readings still sends the edit to the optional check.
+- R1.3 done. Joined directions and digits joined to “tooth” stay visible. A joined label cannot start a next tooth group.
+- R1.4 done. The first depth must be clear. A sound-alike later in a complete group still works. Both approved readings, fillers and bleeding marks kept the expected keys.
+- Ran each file separately with node --test. src/parser.test.ts passed 39, src/engine-speech.test.ts passed 10, src/ai-filter.test.ts passed 22 and src/engine.test.ts passed 115. None skipped. Formatting, both project lint commands, TypeScript, version sync, switch-off, ratchet, whitespace and commit checks passed. The test change check lists the same local keyboard array as before. Its reason is already on the branch for review.
+- Handoff. src/parser.ts holds the rules. The three changed test files cover the parser, simulated keys and AI routing. Answers are in docs/findings/build-016-speech-and-stop.md. No setup changes. Offline simulations only. No app, microphone, real keys, service or device. The lead runs grouped checks and arranges fresh review. No merge or on-site check.
