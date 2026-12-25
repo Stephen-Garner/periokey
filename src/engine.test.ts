@@ -463,6 +463,42 @@ test("live: a spoken 'no' correction after a depth run types nothing with AI off
   }
 });
 
+test("live: with the AI off, 'next tooth three two three' types 3 2 3 and no extra number", async () => {
+  const speech = fakeSpeech();
+  const typed: Keystroke[][] = [];
+  const asked: string[] = [];
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, AI_FILTER: "off" }),
+    profiles,
+    emit() {},
+    makeInjector: () => fakeInjector(typed),
+    openAiConnect: speech.connect,
+    filter: async (_key, _model, text): Promise<ParseResult> => {
+      asked.push(text);
+      return { status: "ignore" };
+    },
+  });
+  try {
+    engine.toggle();
+    await until(() => engine.isListening());
+    speech.say("next tooth three two three");
+    // why: phrases type in order, so once this one is typed, any extra number from the first would already be here.
+    speech.say("four");
+    await until(() => typed.some((keys) => keys[0]?.key === "4"));
+    assert.deepEqual(asked, []);
+    assert.deepEqual(typed, [
+      [
+        { key: "3", mods: [] },
+        { key: "2", mods: [] },
+        { key: "3", mods: [] },
+      ],
+      [{ key: "4", mods: [] }],
+    ]);
+  } finally {
+    engine.close();
+  }
+});
+
 test("practice: a whole-tooth redo shows the Left key and never types", async () => {
   const sent: EngineMessage[] = [];
   const typed: Keystroke[][] = [];
@@ -1416,6 +1452,155 @@ test("live: a slow focus reply from before Stop and Start does not judge the new
     // why: one more 500 ms focus watch tick sees "mismatch" in the new session.
     await wait(600);
     assert.equal(engine.isListening(), true);
+  } finally {
+    engine.close();
+  }
+});
+
+// why: when old work resumes after Stop and Start, a new session is already listening, so only the session check can drop it.
+// why: phrases run in order, so once a phrase from after Stop comes out, the old work has had its turn.
+// why: after Stop alone the mic is off, so that later phrase is typed on the page, which only Practice allows.
+for (const restart of [false, true]) {
+  test(`${restart ? "live" : "practice"}: a correction still waiting its turn at Stop never reaches the AI${restart ? ", even after the next Start" : ""}`, async () => {
+    const speech = fakeSpeech();
+    const asked: string[] = [];
+    let release: (() => void) | undefined;
+    const engine = createEngine({
+      config: readConfig({
+        ...LIVE,
+        PERIOKEY_MODE: restart ? "live" : "practice",
+        AI_FILTER: "on",
+      }),
+      profiles,
+      emit() {},
+      makeInjector: () => fakeInjector([]),
+      openAiConnect: speech.connect,
+      filter: async (_key, _model, text): Promise<ParseResult> => {
+        asked.push(text);
+        if (asked.length === 1)
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        return { status: "ignore" };
+      },
+    });
+    try {
+      engine.toggle();
+      speech.say("oh undo that and put four");
+      speech.say("oh undo that and put five");
+      await until(() => release !== undefined);
+      engine.toggle();
+      if (restart) engine.toggle();
+      release?.();
+      const later = "oh undo that and put six";
+      if (restart) speech.say(later);
+      else engine.handle({ type: "simulate", text: later });
+      await until(() => asked.length > 1);
+      assert.deepEqual(asked, ["oh undo that and put four", later]);
+    } finally {
+      engine.close();
+    }
+  });
+}
+
+test("live: an AI pause that arrives after Stop and Start does not pause the new session", async () => {
+  const speech = fakeSpeech();
+  const typed: Keystroke[][] = [];
+  let release: (() => void) | undefined;
+  const engine = createEngine({
+    config: readConfig({ ...LIVE, AI_FILTER: "on" }),
+    profiles,
+    emit() {},
+    makeInjector: () => fakeInjector(typed),
+    openAiConnect: speech.connect,
+    filter: () =>
+      new Promise((resolve) => {
+        release = () =>
+          resolve({ status: "accept", actions: [{ type: "pause" }] });
+      }),
+  });
+  try {
+    engine.toggle();
+    speech.say("oh undo that and put four");
+    await until(() => release !== undefined);
+    engine.toggle();
+    engine.toggle();
+    release?.();
+    speech.say("three");
+    await until(() => typed.length > 0 || !engine.isListening());
+    assert.equal(engine.isListening(), true);
+    assert.deepEqual(typed, [[{ key: "3", mods: [] }]]);
+  } finally {
+    engine.close();
+  }
+});
+
+for (const restart of [false, true]) {
+  test(`practice: a clear phrase still waiting its turn at Stop never fills the chart${restart ? ", even after the next Start" : ""}`, async () => {
+    const speech = fakeSpeech();
+    const entries: unknown[] = [];
+    let release: (() => void) | undefined;
+    const engine = createEngine({
+      config: readConfig({ OPENAI_API_KEY: "k" }),
+      profiles,
+      emit: (message) => {
+        if (message.type === "entry") entries.push(message.actions);
+      },
+      makeInjector: () => null,
+      openAiConnect: speech.connect,
+      filter: () =>
+        new Promise((resolve) => {
+          release = () => resolve({ status: "ignore" });
+        }),
+    });
+    try {
+      engine.toggle();
+      // why: the AI is still thinking about this correction, so the clear phrase behind it has to wait.
+      speech.say("oh undo that and put four");
+      speech.say("three two three");
+      await until(() => release !== undefined);
+      engine.toggle();
+      if (restart) engine.toggle();
+      release?.();
+      if (restart) speech.say("five");
+      else engine.handle({ type: "simulate", text: "five" });
+      await until(() => entries.length > 0);
+      assert.deepEqual(entries, [[{ type: "depth", value: 5 }]]);
+    } finally {
+      engine.close();
+    }
+  });
+}
+
+test("live: a phrase still in its window check at Stop never types, even after the next Start", async () => {
+  const speech = fakeSpeech();
+  const typed: Keystroke[][] = [];
+  const injector = fakeInjector(typed);
+  let release: (() => void) | undefined;
+  injector.focusCheck = () => {
+    // why: only the old phrase's check is held; the new session's checks pass at once.
+    if (release) return Promise.resolve("match");
+    return new Promise((resolve) => {
+      release = () => resolve("match");
+    });
+  };
+  const engine = createEngine({
+    config: readConfig(LIVE),
+    profiles,
+    emit() {},
+    makeInjector: () => injector,
+    openAiConnect: speech.connect,
+  });
+  try {
+    engine.toggle();
+    speech.say("three two three");
+    await until(() => release !== undefined);
+    engine.toggle();
+    engine.toggle();
+    release?.();
+    speech.say("four");
+    await until(() => typed.length > 0);
+    assert.deepEqual(typed, [[{ key: "4", mods: [] }]]);
   } finally {
     engine.close();
   }
