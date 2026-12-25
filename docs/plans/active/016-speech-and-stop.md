@@ -43,6 +43,7 @@ Offline simulations only. Use made-up input and test doubles for speech, windows
 - Task 1 checks for directions before dropping fillers so “moving to” cannot add a 2. The fixed rules and optional AI check share edit words, including replace, correct and erase. Test both key setups with in-memory copies of the Eaglesoft profile. Only the simulated configured copy uses two digits for 10 to 15.
 - Task 1 uses the individual offline tests in place of the page recipe. The standard fast check groups kit tests despite its name, so run the code checks separately.
 - Task 1 review. Use the extra verb forms only to block ambiguous readings. Keep the optional AI edit list unchanged. Check abbreviated and contracted labels for bad numbers without treating every label as a named tooth for AI. Treat a joined tooth number like a number marked with #. Require a clear first depth after “next tooth”.
+- Task 1 second review. Use the previous reading, edit cue or surface to tell a correction from a label. Skip fillers and bleeding marks when looking back. Keep digits attached to No. or Nos. marked as labels. Ignore “no one” only when it stands for nobody and there are no other readings or commands. “Waiting” alone in that context is ordinary speech.
 
 ## Review
 

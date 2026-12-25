@@ -2,3 +2,5 @@
 - R1.2 Important: fixed: The parser checks contractions, past tense, No. and Nos. as labels. Signed and decimal labels stay blocked. Spoken corrections still reach the optional check.
 - R1.3 Nit: fixed: Joined directions remain visible and a digit attached to “tooth” marks a label even after “next”.
 - R1.4 Nit: fixed: A complete next tooth group must start with a clear number. Later sound-alikes still work.
+- R2.1 Important: fixed: A reading, surface or edit cue before “no” lets replacement digits reach the optional check. Labels and invalid numbers stay guarded. “Oh, no, 434” still rejects without a call because “oh” is a weak zero, not a clear reading.
+- R2.2 Nit: fixed: Ordinary “no one” talk, including “waiting”, stays silent. Extra numbers and chart instructions still get checked. Both simulated keyboards saw no keys or buzzes for the three examples.

@@ -33,6 +33,7 @@ for (const configured of [false, true]) {
 
     const typed: Keystroke[][] = [];
     let calls = 0;
+    let buzzes = 0;
     const engine = createEngine({
       config: readConfig({
         OPENAI_API_KEY: "fake",
@@ -78,7 +79,9 @@ for (const configured of [false, true]) {
         showStatus() {},
         close() {},
       }),
-      emit() {},
+      emit(message) {
+        if (message.type === "earcon" && message.kind === "buzz") buzzes++;
+      },
     });
     try {
       engine.toggle();
@@ -164,6 +167,18 @@ for (const configured of [false, true]) {
           "next tooth to three two three four five",
           "next tooth for three two three four five",
         ],
+        "R2.1": [
+          "actually, no, 434",
+          "wait, no, 434",
+          "sorry, no, 323",
+          "323, um, no, 434",
+          "323 bleeding, no, 434",
+          "buccal, no, 434",
+          "tooth 5 buccal, no, 434",
+          "323, wait, no, 434",
+          "actually, no, 23",
+          "oh, no, 434",
+        ],
       })) {
         await t.test(finding, async () => {
           const before = typed.length;
@@ -173,6 +188,20 @@ for (const configured of [false, true]) {
           assert.equal(calls, 0);
         });
       }
+      await t.test(
+        "R2.2 no one in conversation gives no repeat signal",
+        async () => {
+          const before = buzzes;
+          const entries = typed.length;
+          say("no one is here");
+          say("no one told me");
+          say("there is no one waiting");
+          await setImmediate();
+          assert.equal(buzzes, before);
+          assert.equal(typed.length, entries);
+          assert.equal(calls, 0);
+        },
+      );
     } finally {
       engine.close();
     }

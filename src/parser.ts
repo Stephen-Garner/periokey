@@ -310,6 +310,29 @@ function wholeNumberAt(
   return value === undefined ? null : { value, text: word.text, length: 1 };
 }
 
+// why: a filler or a bleeding mark can separate the reading from "no". A surface or an edit word can also introduce a correction.
+function spokenCorrection(words: Word[], no: number, start: number): boolean {
+  const replacement = wholeNumberAt(words, start);
+  if (!replacement) return false;
+  let end = start + replacement.length;
+  while (FILLERS.has(words[end]?.text ?? "")) end++;
+  const next = words[end]?.text ?? "";
+  if (next === "point" || SURFACE_WORDS.has(next)) return false;
+
+  for (let i = no - 1; i >= 0; i--) {
+    const word = words[i]?.text ?? "";
+    if (FILLERS.has(word) || lookup(COMMANDS, word)?.command === "bleeding")
+      continue;
+    return (
+      wholeNumberAt(words, i) !== null ||
+      SURFACE_WORDS.has(word) ||
+      CORRECTION_CUES.has(word) ||
+      EDIT_CUES.has(word)
+    );
+  }
+  return false;
+}
+
 // why: a bare label or contraction needs the same range and sign checks as a named tooth, but only an explicit tooth number can trigger an AI tooth edit.
 function labelBefore(words: Word[], i: number): "tooth" | "label" | null {
   let label: "#" | "number" | null = null;
@@ -322,8 +345,9 @@ function labelBefore(words: Word[], i: number): "tooth" | "label" | null {
       label ??= "#";
       continue;
     }
-    // why: "323, no, 434" corrects a run. The replacement digits still need to split into depths.
-    if (word.text === "no" && wholeNumberAt(words, j - 1)) break;
+    // why: "actually, no, 434" replaces depths. Keep checking signs, decimals and numbers before a surface as whole labels.
+    if (word.text === "no" && !link && !label && spokenCorrection(words, j, i))
+      break;
     if (NUMBER_LABELS.has(word.text) && label !== "number") {
       label = "number";
       continue;
@@ -381,7 +405,7 @@ function splitWords(text: string): Word[] {
   const words: Word[] = [];
   text
     .toLowerCase()
-    .replace(/\b(nos?)\.(?=\d)/g, "$1 ")
+    .replace(/\b(nos?)\.?(?=\d)/g, "$1 # ")
     .split(SIGNED_OR_DECIMAL)
     .forEach((part, index) => {
       // why: split with a capture group puts each signed or decimal number at an odd index.
@@ -607,14 +631,25 @@ export function parsePhrase(text: string): ParseResult {
   const tokens = spoken.filter((token) => token.kind !== "filler");
   if (tokens.length === 0) return { status: "ignore" };
 
+  // why: "no one" can mean nobody, even with "waiting". Keep extra numbers, commands and chart words visible.
+  const direction = directionInFillers(spoken);
+  if (/\bno\s+one\b/i.test(text) && !direction) {
+    const cues = tokens.filter(
+      (token) =>
+        token.kind !== "unknown" ||
+        TOOTH_NAMES.has(token.word) ||
+        SURFACE_WORDS.has(token.word) ||
+        (token.word !== "waiting" && INSTRUCTION_WORDS.has(token.word)),
+    );
+    if (cues.length === 1 && cues[0]?.kind === "number" && cues[0].value === 1)
+      return { status: "ignore" };
+  }
+
   if (nextToothGroups(spoken, tokens)) tokens.shift();
   const hasNumber = tokens.some(
     (t) => t.kind === "out_of_range" || (t.kind === "number" && t.strong),
   );
-  if (
-    directionInFillers(spoken) ||
-    (hasNumber && ambiguousInstruction(tokens))
-  ) {
+  if (direction || (hasNumber && ambiguousInstruction(tokens))) {
     if (!hasNumber) return { status: "ignore" };
     return {
       status: "reject",

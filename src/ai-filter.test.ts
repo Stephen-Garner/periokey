@@ -560,3 +560,47 @@ test("refusing extra instruction forms does not widen the optional check", () =>
   ])
     assert.equal(routes(text), true, text);
 });
+
+test("R2.1 spoken no keeps replacement digits available only for clear corrections", () => {
+  for (const text of [
+    "actually, no, 434",
+    "wait, no, 434",
+    "sorry, no, 323",
+    "323, um, no, 434",
+    "323 bleeding, no, 434",
+    "buccal, no, 434",
+    "tooth 5 buccal, no, 434",
+    "323, wait, no, 434",
+    "actually, no, 23",
+    "323, no, 434",
+    "three two three, no. four",
+  ]) {
+    const parsed = parsePhrase(text);
+    assert.equal(parsed.status, "reject", text);
+    assert.equal(needsAiFilter(text, parsed), true, text);
+  }
+  for (const text of [
+    "oh, no, 434",
+    "no, 434",
+    "No. 33 buccal 323",
+    "actually tooth um No. 33 buccal 323",
+    "actually No. 33 buccal 323",
+    "actually No. 33 um buccal 323",
+    "actually No. thirty three buccal 323",
+    "actually No.33 323",
+    "actually No33 323",
+    "actually no minus two buccal 323",
+    "actually no three point five buccal 323",
+    "actually, no, 304",
+  ])
+    assert.equal(routes(text), false, text);
+});
+
+test("R2.2 ordinary talk about no one skips the optional check", () => {
+  for (const text of [
+    "no one is here",
+    "no one told me",
+    "there is no one waiting",
+  ])
+    assert.equal(routes(text), false, text);
+});

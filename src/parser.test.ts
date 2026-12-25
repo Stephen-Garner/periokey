@@ -555,3 +555,29 @@ test("R1.4 next tooth needs a clear first depth even for complete groups", () =>
     depths(3, 2, 3, 4, 4, 5),
   );
 });
+
+test("R2.2 ordinary talk about no one stays quiet without hiding chart instructions", () => {
+  for (const text of [
+    "no one is here",
+    "no one told me",
+    "there is no one waiting",
+  ])
+    assertStatus(text, "ignore");
+  for (const text of [
+    "no one point five",
+    "no one 323",
+    "323 no one is here",
+    "there is no one waiting 434",
+    "waiting 323",
+    "change tooth no one",
+    "no 1",
+  ])
+    assertStatus(text, "reject");
+});
+
+test("R2.1 a joined abbreviation between readings stays ambiguous", () => {
+  assertStatus("323 No5 buccal 434", "reject");
+  assertStatus("323 No.5 buccal 434", "reject");
+  assertStatus("oh, no, 434", "reject");
+  assert.deepEqual(accepted("tooth um No.5 buccal 323"), depths(3, 2, 3));
+});
