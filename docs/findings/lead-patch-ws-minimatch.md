@@ -1,0 +1,1 @@
+- R1.1 Important: fixed: the lowest allowed ws is now 8.23.4 in package.json and the lockfile, so the npm update on Windows cannot keep an older one.

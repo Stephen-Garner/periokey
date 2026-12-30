@@ -176,7 +176,7 @@ importers:
   .:
     dependencies:
       ws:
-        specifier: ^8.23.2
+        specifier: ^8.23.4
         version: 8.23.4
     devDependencies:
       '@tauri-apps/cli':
