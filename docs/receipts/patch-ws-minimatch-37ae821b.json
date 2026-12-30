@@ -1,0 +1,21 @@
+{
+  "task": "patch-ws-minimatch",
+  "verdict": "changes needed",
+  "model": "gpt-6.3-astra",
+  "tool": "codex",
+  "at": "2026-12-30T23:26:57.431Z",
+  "session": "/Users/stephengarner/.codex/sessions/2026/12/30/rollout-2026-12-30T16-25-45-01a2c946-1eef-7641-a0a3-25ba7d7a0c6a.jsonl",
+  "fingerprints": [
+    {
+      "fingerprint": "d4aac7c80dc3d9ac80ba3c571ec0fe63f5d7aefa",
+      "commit": "e08a5833fec957d47929c4bdc81842603f872606"
+    }
+  ],
+  "protectedTests": [],
+  "counts": {
+    "important": 1,
+    "nit": 0,
+    "preExisting": 0
+  },
+  "level": "standard"
+}
