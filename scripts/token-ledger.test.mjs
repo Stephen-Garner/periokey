@@ -356,6 +356,26 @@ test('groupRun: a head thread on another run\'s lead branch is not charged to th
   assert.deepEqual([g.head.total, g.unassigned.total, g.total], [0, 7e6, 0]);
 });
 
+test('groupRun: a wave led from several branches counts each session once, and names the branches nobody was seen on', () => {
+  const { leadBranch, ...rest } = RUN;
+  const wave = { ...rest, leadBranches: ['lead/plan', 'lead/build', 'lead/verify', 'lead/never'] };
+  const g = groupRun(wave, [
+    runSession('planner', [[10, 1e6, 'lead/plan'], [11, 2e6, 'lead/build']], { role: 'head' }), // on two of them: once
+    runSession('builder-lead', [[12, 3e6, 'lead/build']], { role: 'head' }),
+    runSession('verifier', [[15, 4e6, 'lead/verify']], { role: 'head' }),
+    runSession('b1', [[13, 5e6, 'build/012-x'], [14, 5e5, 'lead/build']]), // a builder on a listed branch and a lead's
+    runSession('elsewhere', [[13, 9e6, 'lead/other-wave']], { role: 'head' }),
+  ]);
+  assert.deepEqual([g.head.sessions, g.head.total], [3, 10e6]);
+  assert.equal(Object.values(g.branches).reduce((a, b) => a + b.sessions, 0), 1, 'the builder is counted on one branch only');
+  assert.equal(g.total, 15.5e6);
+  assert.equal(g.unassigned.total, 9e6);
+  assert.deepEqual(g.gaps, ['lead/never', 'build/013-y']);
+  const text = renderRun({ run: wave, groups: g, rounds: [], parked: 0, rework: null });
+  assert.match(text, /No session found on: lead\/never, build\/013-y\. Nothing is counted for them\./);
+  assert.deepEqual(groupRun(RUN, [runSession('h', [[12, 2e6, leadBranch], [12, 1, 'build/012-x'], [12, 1, 'build/013-y']], { role: 'head' })]).gaps, [], 'one lead branch, as before');
+});
+
 test('groupRun: only tokens from turns inside the window are charged, so an ended run stops growing', () => {
   const span = runSession('span', [[8, 6e6, 'build/013-y'], [10, 1e6, 'build/013-y'], [19, 8e6, 'build/013-y']]);
   const g = groupRun(RUN, [span]);

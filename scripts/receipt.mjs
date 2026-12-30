@@ -45,17 +45,17 @@
 //      Receipts are paperwork: a commit that only adds receipts never needs a receipt itself.
 //   4. With features.reviewReceipts on, scripts/merge-pr.mjs calls checkReceipts. Every code commit
 //      and every hand-resolved merge between the base and the tip must match an approving receipt
-//      whose model is not models.builder, and not a models.headAgent unless that model is also
-//      models.reviewer (scripts/kit.config.json, compared by model id; see bannedModels), and that
-//      rules on each protected test that commit touched.
+//      that rules on each protected test that commit touched. Any model may review. One that is
+//      models.builder or a models.headAgent (scripts/kit.config.json, compared by model id) counts only
+//      from a session that began after every commit it reviewed, so no session approves its own code.
 //   5. With features.testReasons on, scripts/merge-pr.mjs calls checkWeakenings. Each weakening
 //      must be ruled "allowed", by name, in a receipt whose reviewer saw that weakening's id (so
-//      the same kind, file, reason, and file contents) and whose model is neither the builder's nor a head
-//      agent's. The newest such ruling wins. A ruling of "refused", a ruling by the builder's own
-//      model, or no ruling stops the merge.
+//      the same kind, file, reason, and file contents), under the same rule for a shared model. The newest
+//      such ruling wins. A ruling of "refused", one by a session older than the change, or no ruling
+//      stops the merge.
 //   6. With features.changeChecklist, reviewLevels, or securityReview on, scripts/merge-pr.mjs calls
 //      approvals: the commits that need a review, and the receipts that count for them (approving,
-//      still true to their record, by a model that is neither the builder's nor a head agent's).
+//      still true to their record, by a fresh reviewer as in 4).
 //      It then looks in those receipts for the checklist answers, the level, and the security line.
 //   Both gates take the models from the base branch's settings together with the branch's own, and
 //   the fingerprints command reads the settings of the branch it is given and of the base branch
@@ -547,32 +547,55 @@ export function recheckLinks(receipts, neededList) {
 
 // ---------- The merge gate ----------
 
-// The model ids whose receipts never count, compared by modelId. models is the settings' "models", or
-// a list of them: the merge script hands in the branch's own and the base branch's.
-//   - Every builder named in any version: a builder's model never approves, so a branch cannot rename
-//     the builder and then have the old builder's model approve it.
-//   - Every head agent named in any version, except a head agent model that is models.reviewer in
-//     every version handed in. That head agent never edits code on a branch it sends to review
-//     (REV-2), so its model may review. A branch cannot unban a head agent by naming it reviewer only
-//     in its own settings: the base branch's settings must name it too.
-// null when no version names both a builder and a head agent, so the gate fails loud instead of
-// trusting everyone.
-function bannedModels(models) {
-  const versions = [models].flat();
-  const builders = new Set();
-  const heads = new Set();
+// The model ids that may have written the code, compared by modelId: every builder and head agent
+// named in any version of the settings' "models" handed in (the merge script hands in the branch's own
+// and the base branch's). Such a model may review too, but only in a session of its own (startedAfter).
+// null when no version names both a builder and a head agent, so the gate fails loud.
+function writerModels(models) {
+  const writers = new Set();
   let named = false;
-  for (const m of versions) {
+  for (const m of [models].flat()) {
     const builder = modelOf(m?.builder ?? '');
-    const theirHeads = (m?.headAgent ?? []).map(modelOf).filter(Boolean);
-    if (builder && theirHeads.length) named = true;
-    if (builder) builders.add(builder);
-    for (const id of theirHeads) heads.add(id);
+    const heads = (m?.headAgent ?? []).map(modelOf).filter(Boolean);
+    if (builder && heads.length) named = true;
+    for (const id of [builder, ...heads]) if (id) writers.add(id);
   }
-  if (!named) return null;
-  const reviewerEverywhere = (id) => versions.every((m) => modelOf(m?.reviewer ?? '') === id);
-  return new Set([...builders, ...[...heads].filter((id) => !reviewerEverywhere(id))]);
+  return named ? writers : null;
 }
+
+// When a session record began, in ms: the earliest time any of its lines carries. A record that copies
+// an older conversation (a fork, a resumed thread) carries that one's times, so it counts as that old.
+// NaN when no line has a time.
+export function sessionStart(text) {
+  let first = NaN;
+  for (const line of String(text).split('\n')) {
+    let j;
+    try { j = JSON.parse(line); } catch { continue; }
+    for (const at of [j?.timestamp, j?.created_at, j?.payload?.timestamp]) {
+      const t = typeof at === 'string' ? Date.parse(at) : NaN;
+      if (Number.isFinite(t) && !(t >= first)) first = t;
+    }
+  }
+  return first;
+}
+
+// Why a session may not judge a change its own model may have written, or null when it may. A session that wrote
+// a commit began before that commit, so only a session begun after every commit it was shown is a
+// fresh reviewer and not the author. Anything that cannot be dated is refused.
+function notFresh(receipt, started, git) {
+  if (!Number.isFinite(started)) return 'its session record does not say when it began';
+  const commits = (Array.isArray(receipt.fingerprints) ? receipt.fingerprints : []).map((f) => f?.commit).filter(Boolean);
+  if (!commits.length) return 'it was shown no commit, so nothing proves it began after the code was written';
+  for (const sha of commits) {
+    const at = git(['show', '-s', '--format=%ct', sha]);
+    const ms = at.code === 0 ? Number(at.stdout.trim() || NaN) * 1000 : NaN;
+    if (!Number.isFinite(ms)) return `commit ${sha.slice(0, 7)} it reviewed is gone, so nothing proves it began after that commit`;
+    // git keeps whole seconds, so a session begun within the commit's own second proves nothing.
+    if (started < ms + 1000) return `its session began before commit ${sha.slice(0, 7)} was written, or within the same second, so it may be the author`;
+  }
+  return null;
+}
+const SAME_MODEL = 'the same model as the builder or a head agent';
 
 // Compares a freshly rebuilt receipt against a written receipt JSON. Allows the additive
 // integer "slice" metadata field written by `receipt.mjs make` while keeping every
@@ -690,7 +713,7 @@ function receiptIntroSlice(tip, path, git) {
 }
 
 // Every receipt file at the tip that `about` picks and that still matches its session record, read
-// again right now: { list: [{ path, receipt }] } or { fail }. Why one was left out goes into notes.
+// again right now: { list: [{ path, receipt, started }] } or { fail }. Why one was left out goes into notes.
 function trueReceipts({ tip, git, readFile, notes, about, expectedSlice = undefined }) {
   const listed = git(['ls-tree', '-r', '-z', '--name-only', tip, '--', RECEIPT_DIR]);
   if (listed.code !== 0) return { fail: `cannot list ${RECEIPT_DIR}: ${listed.stderr.trim()}` };
@@ -701,7 +724,12 @@ function trueReceipts({ tip, git, readFile, notes, about, expectedSlice = undefi
     try { r = JSON.parse(git(['show', `${tip}:${path}`]).stdout); } catch { notes.push(`${path}: not readable JSON; not counted`); continue; }
     if (!about(r)) continue; // about other commits or other weakenings
     let fresh;
-    try { fresh = buildReceipt(readSessionFile(r.session, readFile).text, r.session); } catch (e) {
+    let started;
+    try {
+      const { text } = readSessionFile(r.session, readFile);
+      fresh = buildReceipt(text, r.session);
+      started = sessionStart(text);
+    } catch (e) {
       notes.push(`${path}: its session record ${r.session} cannot be read again (${e.message}); not counted`);
       continue;
     }
@@ -710,7 +738,7 @@ function trueReceipts({ tip, git, readFile, notes, about, expectedSlice = undefi
       notes.push(`${path}: does not match its session record; not counted. Make it again: node scripts/receipt.mjs make ${r.session}`);
       continue;
     }
-    list.push({ path, receipt: r });
+    list.push({ path, receipt: r, started });
   }
   return { list };
 }
@@ -719,12 +747,13 @@ function trueReceipts({ tip, git, readFile, notes, about, expectedSlice = undefi
 // text, for reading each record again.
 // Returns { needed, usable, notes } or { fail, notes }. needed: the commits a receipt must cover
 // (neededCommits). usable: the receipts that hold the fingerprint of at least one of them, still match
-// their session record, approve, and come from a model bannedModels allows (never the builder's).
+// their session record, approve, and, when their model may have written the code (writerModels), come
+// from a session begun after that code (notFresh).
 // The merge script asks each of its review gates about these: the receipts gate (checkReceipts below),
 // the checklist answers, the review level, and the security pass.
 export function approvals({ baseRef, tip = 'HEAD', git, models, isPaperwork, protectedTests, readFile }) {
-  const banned = bannedModels(models);
-  if (!banned) return { fail: SET_MODELS, notes: [] };
+  const writers = writerModels(models);
+  if (!writers) return { fail: SET_MODELS, notes: [] };
   const needed = neededCommits({ baseRef, tip, git, isPaperwork, protectedTests });
   if (needed.fail) return { fail: needed.fail, notes: [] };
   const notes = [];
@@ -733,11 +762,12 @@ export function approvals({ baseRef, tip = 'HEAD', git, models, isPaperwork, pro
   if (want.size) {
     const read = trueReceipts({ tip, git, readFile, notes, about: (r) => Array.isArray(r?.fingerprints) && r.fingerprints.some((f) => want.has(f?.fingerprint)) });
     if (read.fail) return { fail: read.fail, notes };
-    for (const { path, receipt: r } of read.list) {
+    for (const { path, receipt: r, started } of read.list) {
       if (r.verdict !== 'approve') continue; // a round of review, not a pass
-      if (banned.has(modelId(r.model))) {
-        notes.push(`${path}: written by ${r.model}, the builder's or a head agent's model; not counted`);
-        continue;
+      if (writers.has(modelId(r.model))) {
+        const why = notFresh(r, started, git);
+        notes.push(`${path}: written by ${r.model}, ${SAME_MODEL}; ${why ? `not counted: ${why}. Start a fresh reviewer` : 'counted, since its session began after the code was written'}`);
+        if (why) continue;
       }
       usable.push(r);
     }
@@ -758,7 +788,7 @@ export function checkReceipts(args) {
     if (hits.some((r) => !ruled(r).length)) continue;
     const why = c.why ?? (hits.length
       ? `the approving receipt does not rule on the protected test ${ruled(hits[0]).join(', ')}`
-      : "no approving receipt from a model other than the builder's and the head agent's (a head agent model counts only as models.reviewer)");
+      : 'no approving receipt from a fresh reviewer');
     uncovered.push({ ...c, why });
   }
   return { uncovered, covered: needed.list.length - uncovered.length, notes };
@@ -767,14 +797,14 @@ export function checkReceipts(args) {
 // The rulings on weakenings. items: [{ file, id }] from scripts/test-changes.mjs, each with its reason.
 // A ruling counts when its receipt still matches its session record, the reviewer was shown that
 // item's id (the same kind, file, reason, and file contents), the reply rules on the file by name, and
-// bannedModels allows the model (never the builder's). The verdict may be either one: a reviewer
+// a model that may have written the change ruled in a session begun after it (notFresh). The verdict may be either one: a reviewer
 // can allow a test change and still ask for other fixes. The newest ruling wins; at the same time,
 // "refused" wins.
 // Returns { rulings, notes } or { fail, notes }. rulings[i] goes with items[i]:
 //   { ruling: 'allowed' | 'refused' | null, ruledBy: model or null, why: plain text when null }.
 export function checkWeakenings({ items, tip = 'HEAD', git, models, readFile }) {
-  const banned = bannedModels(models);
-  if (!banned) return { fail: SET_MODELS, notes: [] };
+  const writers = writerModels(models);
+  if (!writers) return { fail: SET_MODELS, notes: [] };
   const notes = [];
   const want = new Set(items.map((i) => i.id).filter(Boolean));
   const read = want.size ? trueReceipts({ tip, git, readFile, notes, about: (r) => Array.isArray(r?.weakenings) && r.weakenings.some((id) => want.has(id)) }) : { list: [] };
@@ -782,12 +812,13 @@ export function checkWeakenings({ items, tip = 'HEAD', git, models, readFile }) 
   const when = (r) => Date.parse(r.at) || 0;
   const rulings = items.map((item) => {
     const none = (why) => ({ ruling: null, ruledBy: null, why });
-    const saw = read.list.map((x) => x.receipt).filter((r) => r.weakenings.includes(item.id));
+    const saw = read.list.filter((x) => x.receipt.weakenings.includes(item.id));
     if (!saw.length) return none('no reviewer has ruled on this exact change and reason');
-    const named = saw.map((r) => ({ r, word: r.protectedTests.find((t) => t.file === item.file)?.ruling })).filter((x) => x.word);
+    const named = saw.map(({ receipt: r, started }) => ({ r, started, word: r.protectedTests.find((t) => t.file === item.file)?.ruling })).filter((x) => x.word);
     if (!named.length) return none('a reviewer was shown this change but did not rule on it by name');
-    const other = named.filter((x) => !banned.has(modelId(x.r.model)));
-    if (!other.length) return none(`the only ruling is by ${named[0].r.model}, the model that built the change or a head agent's; a different model must rule`);
+    const stale = (x) => (writers.has(modelId(x.r.model)) ? notFresh(x.r, x.started, git) : null);
+    const other = named.filter((x) => !stale(x));
+    if (!other.length) return none(`the only ruling is by ${named[0].r.model}, ${SAME_MODEL}, and ${stale(named[0])}; a fresh reviewer must rule`);
     other.sort((a, b) => when(b.r) - when(a.r) || Number(ALLOWS.includes(a.word)) - Number(ALLOWS.includes(b.word)));
     return { ruling: ALLOWS.includes(other[0].word) ? 'allowed' : 'refused', ruledBy: other[0].r.model, why: '' };
   });

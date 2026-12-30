@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { END, START, caseSet, findCases, findControls, formatControls, formatTable, hintLine, parseLog, pickControls, prInMergeSubject, prInSubject, run, withTable } from './cases.mjs';
+import { CAUGHT, END, ESCAPED, START, caseSet, findCases, findControls, formatControls, formatTable, hintLine, parseLog, pickControls, pickRefs, prInMergeSubject, prInSubject, run, withTable } from './cases.mjs';
 
 function repo() {
   const dir = mkdtempSync(join(tmpdir(), 'cases-'));
@@ -340,6 +340,293 @@ test('--controls needs a whole number above 0', () => {
       const res = go(r, argv);
       assert.equal(res.code, 2, argv.join(' '));
       assert.match(res.err, /Usage:.*--controls <n>/);
+    }
+  } finally { r.done(); }
+});
+
+// Puts what a branch holds now on the pretend shared copy (origin/<branch>), with no real remote.
+const share = (r, name = 'origin/main', from = 'main') => r.sh('update-ref', `refs/remotes/${name}`, from);
+const mergePr = (r, n, branch) => r.sh('merge', '--no-ff', '-q', '-m', `Merge pull request #${n} from me/${branch}`, branch);
+const json = (r, ...argv) => {
+  const res = go(r, ['--json', ...argv]);
+  assert.equal(res.code, 0, res.err);
+  return JSON.parse(res.out);
+};
+const outcomes = (found) => Object.fromEntries(found.cases.map((c) => [c.subject, c.outcome]));
+
+test('the shared main branch is read, not a local checkout that is behind it; --ref HEAD reads the checkout', () => {
+  const r = repo();
+  try {
+    const bug = r.commit('feat: x', 1);
+    const behind = r.sh('rev-parse', 'HEAD');
+    r.commit(`fix: y\n\nFixes: ${bug}`, 2);
+    pr(r, 7, 3, 3);
+    share(r);
+    r.sh('reset', '-q', '--hard', behind);
+    const got = json(r, '--controls', '1');
+    assert.equal(got.ref, 'origin/main');
+    assert.deepEqual(got.cases.map((c) => c.subject), ['feat: x']);
+    assert.deepEqual(got.controls.map((c) => c.pr), [7], 'controls come from the same history');
+    assert.match(go(r, []).out, /Read from: origin\/main\./);
+    const local = json(r, '--ref', 'HEAD');
+    assert.deepEqual([local.ref, local.total], ['HEAD', 0]);
+  } finally { r.done(); }
+});
+
+test('remote and baseBranch come from scripts/kit.config.json; a broken settings file exits 1', () => {
+  const r = repo();
+  try {
+    const bug = r.commit('feat: x', 1);
+    share(r); // origin/main has no fix, so reading it would give no case
+    r.commit(`fix: y\n\nFixes: ${bug}`, 2);
+    share(r, 'upstream/trunk');
+    r.sh('reset', '-q', '--hard', bug);
+    mkdirSync(join(r.dir, 'scripts'));
+    writeFileSync(join(r.dir, 'scripts/kit.config.json'), '{ "remote": "upstream", "baseBranch": "trunk" }');
+    const got = json(r);
+    assert.deepEqual([got.ref, got.total], ['upstream/trunk', 1]);
+    writeFileSync(join(r.dir, 'scripts/kit.config.json'), '{ nope');
+    const broken = go(r, []);
+    assert.equal(broken.code, 1);
+    assert.match(broken.err, /not valid JSON/);
+  } finally { r.done(); }
+});
+
+test('with no shared copy it reads HEAD; a --ref that does not exist exits 1 and a missing or dashed one exits 2', () => {
+  const r = repo();
+  try {
+    const bug = r.commit('feat: x', 1);
+    r.commit(`fix: y\n\nFixes: ${bug}`, 2);
+    const got = json(r);
+    assert.deepEqual([got.ref, got.total], ['HEAD', 1]);
+    assert.deepEqual(pickRefs(gitOf(r), { remote: 'origin', baseBranch: 'gone' }), { ref: 'HEAD', base: 'HEAD' });
+    const none = go(r, ['--ref', 'nowhere']);
+    assert.equal(none.code, 1);
+    assert.match(none.err, /--ref nowhere: git has no such branch/);
+    assert.equal(go(r, ['--ref']).code, 2);
+    assert.equal(go(r, ['--ref', '--all']).code, 2);
+  } finally { r.done(); }
+});
+
+test('a fix in the same pull request was caught in review; a fix after the merge escaped; one of each escaped', () => {
+  const r = repo();
+  try {
+    r.commit('chore: start', 1);
+    r.sh('checkout', '-q', '-b', 'build');
+    const caught = r.commit('feat: caught', 2);
+    const both = r.commit('feat: both', 3);
+    const late = r.commit('feat: late', 4);
+    r.commit(`fix: R1.1 from the review\n\nFixes: ${caught}\nFixes: ${both}`, 5);
+    r.sh('checkout', '-q', 'main');
+    r.commit('chore: main moves on', 6);
+    mergePr(r, 1, 'build');
+    r.commit(`fix: straight on main\n\nFixes: ${late}`, 7);
+    r.sh('checkout', '-q', '-b', 'later');
+    // It names a finding, but it came in by a later pull request, so the bug did get past the merge.
+    r.commit(`fix: the rest of R1.1\n\nFixes: ${both}`, 8);
+    r.sh('checkout', '-q', 'main');
+    mergePr(r, 2, 'later');
+    share(r);
+
+    const got = json(r);
+    assert.deepEqual(outcomes(got), { 'feat: caught': CAUGHT, 'feat: both': ESCAPED, 'feat: late': ESCAPED });
+    assert.deepEqual([got.caughtInReview, got.escaped, got.total], [1, 2, 3]);
+    assert.deepEqual(got.cases.find((c) => c.subject === 'feat: both').fixes.map((f) => f.outcome).sort(), [CAUGHT, ESCAPED].sort());
+    const { out } = go(r, []);
+    assert.match(out, /Escaped after merge: 2\. Caught in review, before merge: 1\. Total: 3\./);
+    assert.match(out, /\| feat: caught \|.*R1\.1 from the review \(caught in review\) \|/);
+    assert.match(out, /\| feat: late \|.*straight on main \(escaped after merge\) \|/);
+  } finally { r.done(); }
+});
+
+test('--json keeps every field it had before the split, and cases still holds both kinds', () => {
+  const r = repo();
+  try {
+    r.commit('chore: start', 1);
+    r.sh('checkout', '-q', '-b', 'build');
+    const bug = r.commit('feat: x', 2);
+    r.commit(`fix: y\n\nFixes: ${bug}`, 3);
+    r.sh('checkout', '-q', 'main');
+    mergePr(r, 1, 'build');
+    const got = json(r);
+    for (const key of ['cases', 'unknown', 'missing', 'hint']) assert.ok(key in got, key);
+    for (const key of ['hash', 'short', 'date', 'subject', 'pr', 'set', 'answer', 'fixes']) assert.ok(key in got.cases[0], key);
+    for (const key of ['hash', 'short', 'subject', 'bug']) assert.ok(key in got.cases[0].fixes[0], key);
+    assert.equal(got.total, got.cases.length);
+    assert.deepEqual([got.caughtInReview, got.escaped], [1, 0]);
+  } finally { r.done(); }
+});
+
+test('on a branch that is not merged yet, a fix to its own commit is caught in review and a fix to merged work escaped', () => {
+  const r = repo();
+  try {
+    const merged = r.commit('feat: merged', 1);
+    share(r);
+    r.sh('checkout', '-q', '-b', 'build');
+    const own = r.commit('feat: own', 2);
+    r.commit(`fix: both\n\nFixes: ${own}\nFixes: ${merged}`, 3);
+    const want = { 'feat: own': CAUGHT, 'feat: merged': ESCAPED };
+    assert.deepEqual(outcomes(json(r, '--ref', 'build')), want);
+    r.sh('update-ref', '-d', 'refs/remotes/origin/main');
+    assert.deepEqual(outcomes(json(r)), want, 'with no shared copy, the local main is the base');
+  } finally { r.done(); }
+});
+
+test('main merged back into an open branch does not make two merged pull requests look like one', () => {
+  const r = repo();
+  try {
+    r.commit('chore: start', 1);
+    r.sh('checkout', '-q', '-b', 'open');
+    r.commit('feat: open work', 2);
+    r.sh('checkout', '-q', 'main');
+    const bug = pr(r, 1, 3, 3);
+    r.sh('checkout', '-q', '-b', 'two');
+    r.commit(`fix: later\n\nFixes: ${bug}`, 4);
+    r.sh('checkout', '-q', 'main');
+    mergePr(r, 2, 'two');
+    share(r);
+    r.sh('checkout', '-q', 'open');
+    r.sh('merge', '--no-ff', '-q', '-m', "Merge branch 'main' into open", 'main');
+    const [c] = json(r, '--ref', 'HEAD').cases;
+    assert.deepEqual([c.outcome, c.pr], [ESCAPED, 1]);
+  } finally { r.done(); }
+});
+
+test('when git cannot tell, a fix that names a review finding was caught in review and any other escaped', () => {
+  const r = repo();
+  try {
+    // Straight on main, with no pull request in sight (a branch merged by fast-forward looks like this).
+    const a = r.commit('feat: a', 1);
+    const b = r.commit('feat: b', 2);
+    r.commit(`fix: the empty list (R2.1)\n\nFixes: ${a}`, 3);
+    r.commit(`fix: the full list\n\nFixes: ${b}`, 4);
+    // Squashed pull requests carry a number, so git can tell: the finding does not matter.
+    const c = r.commit('feat: c (#5)', 5);
+    r.commit(`fix: left over from R1.2 (#6)\n\nFixes: ${c}`, 6);
+    // A commit that was rebased away: the repo still has it, but main's history does not.
+    r.sh('checkout', '-q', '-b', 'gone');
+    const d = r.commit('feat: d', 7);
+    const e = r.commit('feat: e', 8);
+    r.sh('checkout', '-q', 'main');
+    r.commit(`fix: R1.3\n\nFixes: ${d}`, 9);
+    r.commit(`fix: no label\n\nFixes: ${e}`, 10);
+    assert.deepEqual(outcomes(json(r)), { 'feat: a': CAUGHT, 'feat: b': ESCAPED, 'feat: c (#5)': ESCAPED, 'feat: d': CAUGHT, 'feat: e': ESCAPED });
+  } finally { r.done(); }
+});
+
+// One pull request with one commit. Returns that commit's id.
+function onePr(r, n, message, day) {
+  const from = r.sh('rev-parse', '--abbrev-ref', 'HEAD');
+  r.sh('checkout', '-q', '-b', `pr${n}`);
+  const hash = r.commit(message, day);
+  r.sh('checkout', '-q', from);
+  mergePr(r, n, `pr${n}`);
+  return hash;
+}
+const summary = (found) => found.cases.map((c) => [c.subject, c.outcome, c.pr]);
+
+test('local main ahead of a stale origin/main: a bug from one merged pull request fixed in the next one escaped, however main is named', () => {
+  const r = repo();
+  try {
+    r.commit('chore: start', 1);
+    share(r);
+    const bug = onePr(r, 1, 'feat: bug', 2);
+    const fix = onePr(r, 2, `fix: later\n\nFixes: ${bug}`, 3);
+    const direct = r.commit('feat: direct', 4);
+    r.commit(`fix: direct too\n\nFixes: ${direct}`, 5);
+    const want = [['feat: direct', ESCAPED, null], ['feat: bug', ESCAPED, 1]];
+    for (const ref of ['main', 'HEAD', 'refs/heads/main', r.sh('rev-parse', 'main')]) {
+      assert.deepEqual(summary(json(r, '--ref', ref)), want, ref);
+      assert.deepEqual(pickRefs(gitOf(r), { remote: 'origin', baseBranch: 'main' }, ref), { ref, base: ref });
+    }
+    assert.deepEqual(summary(json(r, '--ref', 'main~2')), want.slice(1), 'an older commit of main');
+    // The fix's own pull request, when the fix is itself a case.
+    r.commit(`fix: the fix\n\nFixes: ${fix}`, 6);
+    assert.deepEqual(json(r, '--ref', 'main').cases.find((c) => c.hash === fix).pr, 2);
+  } finally { r.done(); }
+});
+
+test('a release branch or a detached commit ahead of origin/main: its merged pull requests are kept apart, merged or squashed', () => {
+  const r = repo();
+  try {
+    r.commit('chore: start', 1);
+    share(r);
+    r.sh('checkout', '-q', '-b', 'release');
+    const bug = onePr(r, 1, 'feat: bug', 2);
+    onePr(r, 2, `fix: later\n\nFixes: ${bug}`, 3);
+    const squashed = r.commit('feat: squashed (#3)', 4);
+    r.commit(`fix: squashed too (#4)\n\nFixes: ${squashed}`, 5);
+    r.sh('checkout', '-q', '-b', 'pr5');
+    const own = r.commit('feat: own', 6);
+    r.commit(`fix: in review\n\nFixes: ${own}`, 7);
+    r.sh('checkout', '-q', 'release');
+    mergePr(r, 5, 'pr5');
+    const want = [['feat: own', CAUGHT, 5], ['feat: squashed (#3)', ESCAPED, 3], ['feat: bug', ESCAPED, 1]];
+    assert.deepEqual(summary(json(r, '--ref', 'release')), want);
+    r.sh('checkout', '-q', '--detach');
+    assert.deepEqual(summary(json(r, '--ref', 'HEAD')), want);
+  } finally { r.done(); }
+});
+
+test('an open branch that merged a newer main than origin/main: its own fixes were caught in review, and the pull requests from main stay apart', () => {
+  const r = repo();
+  try {
+    r.commit('chore: start', 1);
+    share(r);
+    r.sh('checkout', '-q', '-b', 'build/042-foo');
+    const own = r.commit('feat: own', 2);
+    r.sh('checkout', '-q', 'main');
+    const bug = onePr(r, 1, 'feat: bug', 3);
+    onePr(r, 2, `fix: later\n\nFixes: ${bug}`, 4);
+    r.sh('checkout', '-q', 'build/042-foo');
+    r.sh('merge', '--no-ff', '-q', '-m', "Merge branch 'main' into build/042-foo", 'main');
+    r.commit(`fix: in review\n\nFixes: ${own}`, 5);
+    assert.deepEqual(summary(json(r, '--ref', 'HEAD')), [['feat: bug', ESCAPED, 1], ['feat: own', CAUGHT, null]]);
+  } finally { r.done(); }
+});
+
+test('local main that pulled origin/main in with a merge commit still keeps the pulled pull requests apart', () => {
+  const r = repo();
+  try {
+    r.commit('chore: start', 1);
+    const start = r.sh('rev-parse', 'HEAD');
+    const bug = onePr(r, 1, 'feat: bug', 2);
+    onePr(r, 2, `fix: later\n\nFixes: ${bug}`, 3);
+    share(r);
+    r.sh('reset', '-q', '--hard', start);
+    r.commit('chore: local only', 4);
+    r.sh('merge', '--no-ff', '-q', '-m', "Merge remote-tracking branch 'origin/main'", 'origin/main');
+    assert.deepEqual(summary(json(r, '--ref', 'main')), [['feat: bug', ESCAPED, 1]]);
+  } finally { r.done(); }
+});
+
+test('a pull request merged inside another one belongs to the outer one, on a branch that is ahead too', () => {
+  const r = repo();
+  try {
+    r.commit('chore: start', 1);
+    share(r);
+    r.sh('checkout', '-q', '-b', 'release');
+    r.sh('checkout', '-q', '-b', 'outer');
+    const bug = onePr(r, 1, 'feat: bug', 2);
+    onePr(r, 2, `fix: same outer one\n\nFixes: ${bug}`, 3);
+    r.sh('checkout', '-q', 'release');
+    mergePr(r, 3, 'outer');
+    assert.deepEqual(summary(json(r, '--ref', 'release')), [['feat: bug', CAUGHT, 3]]);
+  } finally { r.done(); }
+});
+
+test('--ref works for a branch or a tag with the same name as a folder', () => {
+  const r = repo();
+  try {
+    mkdirSync(join(r.dir, 'docs'));
+    writeFileSync(join(r.dir, 'docs/a.md'), 'a');
+    const bug = r.commit('feat: x', 1);
+    r.commit(`fix: y\n\nFixes: ${bug}`, 2);
+    for (const kind of ['branch', 'tag']) {
+      r.sh(kind, 'docs');
+      const got = json(r, '--ref', 'docs', '--controls', '1');
+      assert.deepEqual([got.ref, got.total], ['docs', 1], kind);
+      r.sh(kind, kind === 'branch' ? '-D' : '-d', 'docs');
     }
   } finally { r.done(); }
 });

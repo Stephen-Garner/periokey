@@ -12,6 +12,8 @@
 //     "leadBranch": "lead/wave-1",               the head agent's branch for this run
 //     "sliceBranches": ["build/012-save-word"]   each slice's branch, as it starts
 //   }
+// A run led from several branches (say one head agent plans, another builds, a third verifies) uses
+// "leadBranches": ["lead/wave-1-plan", "lead/wave-1-build"] in place of "leadBranch".
 // A token ledger imports readRun (or validateRun) to tie sessions to a run by branch and time.
 //
 // How to run (Node 18 or newer):
@@ -25,7 +27,10 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const RUNS_DIR = 'docs/runs/';
-export const RUN_KEYS = ['name', 'start', 'end', 'tokenLimit', 'leadBranch', 'sliceBranches'];
+export const RUN_KEYS = ['name', 'start', 'end', 'tokenLimit', 'leadBranch', 'leadBranches', 'sliceBranches'];
+
+// The run's lead branches, from either form.
+export const leadsOf = (run) => run.leadBranches ?? [run.leadBranch];
 
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d{1,3})?)?(Z|[+-]\d\d:\d\d)$/;
 const isTime = (v) => typeof v === 'string' && TIME.test(v) && !Number.isNaN(Date.parse(v))
@@ -50,15 +55,22 @@ export function validateRun(run, { file = '', leadPrefixes = ['lead/'] } = {}) {
   else if (run.end !== null && !isTime(run.end)) errors.push('"end" must be null or a time like 2026-11-16T17:00:00Z (with its zone)');
   else if (run.end !== null && isTime(run.start) && Date.parse(run.end) < Date.parse(run.start)) errors.push('"end" is before "start"');
   if (!Number.isInteger(run.tokenLimit) || run.tokenLimit <= 0) errors.push('"tokenLimit" must be a whole number above 0');
-  if (!isBranch(run.leadBranch) || !leadPrefixes.some((p) => run.leadBranch.startsWith(p))) {
-    errors.push(`"leadBranch" must start with ${leadPrefixes.join(' or ')}`);
+  const isLead = (b) => isBranch(b) && leadPrefixes.some((p) => b.startsWith(p));
+  if (run.leadBranches === undefined) {
+    if (!isLead(run.leadBranch)) errors.push(`"leadBranch" must start with ${leadPrefixes.join(' or ')}`);
+  } else if (run.leadBranch !== undefined) errors.push('use "leadBranch" for one lead branch or "leadBranches" for several, not both');
+  else if (!Array.isArray(run.leadBranches) || !run.leadBranches.length) errors.push('"leadBranches" must be a list with at least one lead branch');
+  else {
+    for (const b of run.leadBranches) if (!isLead(b)) errors.push(`"leadBranches" lists ${JSON.stringify(b)}, which must be a branch that starts with ${leadPrefixes.join(' or ')}`);
+    if (new Set(run.leadBranches).size !== run.leadBranches.length) errors.push('"leadBranches" lists a branch twice');
   }
+  const leads = [run.leadBranch, ...(Array.isArray(run.leadBranches) ? run.leadBranches : [])].filter(Boolean);
   if (!Array.isArray(run.sliceBranches)) errors.push('"sliceBranches" must be a list of branch names');
   else {
     const seen = new Set();
     for (const b of run.sliceBranches) {
       if (!isBranch(b)) errors.push(`"sliceBranches" lists ${JSON.stringify(b)}, which is not a branch name`);
-      else if (b === run.leadBranch) errors.push('"sliceBranches" lists the lead branch; it belongs in "leadBranch" only');
+      else if (leads.includes(b)) errors.push(`"sliceBranches" lists the lead branch${run.leadBranches ? ` ${b}` : ''}; it belongs in "${run.leadBranches ? 'leadBranches' : 'leadBranch'}" only`);
       else if (seen.has(b)) errors.push(`"sliceBranches" lists ${b} twice`);
       seen.add(b);
     }

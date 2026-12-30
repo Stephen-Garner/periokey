@@ -1177,7 +1177,7 @@ export function collect({ baseRef, tip = 'HEAD', git, isTest, extraSettingsFiles
 // The list as printed for a person: one line per weakening, its reason or the line to add.
 export function describe({ items, reasonFile: file }) {
   if (!items.length) return 'No change on this branch weakens a test, a ratchet, or a check.';
-  const lines = [`${plural(items.length, 'change')} on this branch ${items.length === 1 ? 'weakens' : 'weaken'} a guard. Each needs a reason from the builder and a ruling by a reviewer on another model:`];
+  const lines = [`${plural(items.length, 'change')} on this branch ${items.length === 1 ? 'weakens' : 'weaken'} a guard. Each needs a reason from the builder and a ruling by a fresh reviewer:`];
   for (const i of items) {
     lines.push(`${i.kind}  ${i.file}`, `    spotted: ${i.what}`, `    reason: ${i.reason ?? `none (${i.problem})`}`);
   }

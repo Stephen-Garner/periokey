@@ -20,8 +20,10 @@
 //   (the ones listed in scripts/kit.manifest.json). They depend only on the files in scripts/, so
 //   their pass is remembered by the fingerprint of that folder alone and they rerun only when
 //   something in scripts/ changes. "script tests" are the project's own scripts/*.test.mjs files,
-//   remembered by the whole tree. With no manifest (inside the kit itself), all of them run as
-//   one "script tests" check.
+//   remembered by the whole tree. With no manifest, all of them run as one "script tests" check.
+//   Inside the kit itself that check has one saved pass of its own (kitPassCounts). --check --fast
+//   reuses it while what those tests read is the same (readKitInputs), so a docs change does not run
+//   them again. A full --check and a merge reuse it only for the very same files, like any check.
 //
 // How to run (from anywhere inside the repo; needs Node 18 or newer, git, and the gh CLI):
 //   node scripts/merge-pr.mjs <pr-number> [--ready] [--no-cache] [--no-clean] [--who <name>] [--wait <seconds>]
@@ -100,9 +102,10 @@
 //                          files are free. Printed by both ways to run, and posted in the results
 //                          comment so the reviewer rules on each file by name. It lists; it does not block.
 //                        reviewReceipts: refuse the merge unless every code commit and hand-resolved
-//                          merge after the base matches an approving review receipt from a model other
-//                          than models.builder, and than models.headAgent unless it is also models.reviewer.
-//                          The rules are in scripts/receipt.mjs (bannedModels).
+//                          merge after the base matches an approving review receipt from a
+//                          fresh reviewer. One whose model may have written the code (models.builder, a
+//                          models.headAgent, or a plan's builder) counts only if it began after the code.
+//                          The rules are in scripts/receipt.mjs (writerModels, notFresh).
 //                        claimCheck: read by the rule checker (scripts/check-plans.mjs, checkClaims). A lead
 //                          branch whose own commit claims a slice the base branch already started fails, so
 //                          two identical claims that git merges cleanly never both land.
@@ -125,9 +128,8 @@
 //                          type, or test settings file). Each one that is a weakening needs (1) a reason
 //                          line from the builder in a file under docs/weakenings/, checked by both ways to
 //                          run, and (2) at a merge, a ruling of "allowed" on that exact change and reason,
-//                          by name, in a review receipt from a model that is not models.builder, nor a
-//                          models.headAgent that is not models.reviewer (scripts/receipt.mjs). No reason, no ruling, a ruling by the
-//                          builder's own model, or a ruling of "refused": no merge. With events on, each
+//                          by name, in a review receipt from a fresh reviewer (scripts/receipt.mjs). No reason, no
+//                          ruling, a ruling by a session that may have made the change, or a ruling of "refused": no merge. With events on, each
 //                          one is written as a `weakening` event.
 //                          A branch cannot loosen this gate for its own merge: testReasons and events stay
 //                          in force when the base branch has them on, and the paths, presets, and models
@@ -162,8 +164,8 @@
 //                        changeChecklist: the rows of docs/change-checklist.md that fit the change
 //                          (scripts/checklist.mjs). Each needs "- CL-3: ok" or "- CL-3: does not apply, <why>"
 //                          in the CHECKLIST part of a review that counts: an approving receipt, still true
-//                          to its session record, that covers a commit of this change, from a model that is
-//                          not models.builder, nor a models.headAgent that is not models.reviewer. "finding <n>" is not an answer that
+//                          to its session record, that covers a commit of this change, from a
+//                          fresh reviewer. "finding <n>" is not an answer that
 //                          lets a merge through. The receipt must cover the newest commit that touches the
 //                          row's paths, so an answer given before a later edit does not cover that edit.
 //                          `merged` gains checklist: [the ids that fit].
@@ -228,9 +230,9 @@
 // No outside libraries.
 
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
-  closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync,
+  accessSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync,
   renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -271,6 +273,15 @@ export const RESERVED_NAMES = ['rules', 'kit tests', 'script tests', INCOMING];
 export const GITLEAKS_CONFIG = 'kit-lint/gitleaks.toml';
 export const MANIFEST_FILE = 'scripts/kit.manifest.json';
 export const CONFIG_FILE = 'scripts/kit.config.json';
+// The files that, with no manifest, mark a folder as the starter kit itself. No project gets them there.
+export const KIT_MARKERS = Object.freeze(['kit/sync.mjs', 'process/core.md']);
+// All the kit's own script tests read in the repo. scripts/commit-msg.test.mjs prefers a hook in
+// .githooks/; attributes can change the bytes git checks out. A script test that reads anything else
+// belongs in kit/, or that path must be added here: otherwise a stale pass would hide its failure.
+const KIT_TEST_INPUTS = ['scripts', '.githooks', '.gitattributes'];
+// Where the kit's own script tests keep their one saved pass, in the git common dir (kitPassCounts).
+export const KIT_PASS_DIR = 'kit-script-tests';
+export const KIT_PASS = 'pass.json';
 
 export const USAGE = [
   'Usage:',
@@ -519,8 +530,9 @@ export function isTestFile(file, testPaths) {
 // and the base branch's (base). A lead branch is checked with its own settings, so without this it
 // could take a file out of protection, or change who may review, in the very change that needs the
 // protection. A path counts as a test, a check settings file, or a snapshot when either version says
-// so, and as paperwork only when both do. models holds both versions; the receipt code refuses a
-// ruling by a builder or head agent model named in either. events counts when either has it on.
+// so, and as paperwork only when both do. models holds both versions; the receipt code asks a builder or
+// head agent model named in either for proof of a fresh session (writerSettings adds the plans'
+// builders, from the plans folder of both, plansDirs). events counts when either has it on.
 // modes: for each switch that can watch, the stricter of the two versions' modes (enforce over observe
 // over off), so a branch can neither turn a gate off nor move it to watching for its own merge.
 // isProduct: product code, for the Verified stamp. Each version says what it counts: a file under its
@@ -555,6 +567,7 @@ export function guardScope(cfg, base = cfg) {
     presetNames: both('presets'),
     highRiskPaths: both('highRiskPaths'),
     models: [cfg.models, base.models],
+    plansDirs: [...new Set([cfg.plansDir ?? 'docs/plans', base.plansDir ?? 'docs/plans'])],
     modes,
     testReasons: modes.testReasons !== 'off',
     events: cfg.features.events || base.features.events,
@@ -569,6 +582,33 @@ export function showName(name) {
   // eslint-disable-next-line no-control-regex
   if (!/[`"\\\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(name)) return name;
   return JSON.stringify(name).replace(/[`\x7f-\x9f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+// The models a review is checked against: the settings' own, plus the builder each plan names. A plan
+// may name a builder the settings do not, and that model may have written the code too. Read from the
+// active plans and from every plan this branch changed, on the branch and on the base, so an edit to
+// the plan cannot hide a builder. Asked only by the gates that read receipts. Throws when git fails.
+export function writerSettings(scope, baseRef, git) {
+  const list = (args) => {
+    const r = git(args);
+    if (r.code !== 0) throw new Error(`cannot list the plans, to see which builders they name: ${String(r.stderr ?? '').trim()}`);
+    return r.stdout.split('\0').filter((f) => f.endsWith('.md'));
+  };
+  const files = new Set(scope.plansDirs.flatMap((dir) => [
+    ...list(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', `${dir}/active/`]),
+    ...list(['diff', '--name-only', '--no-renames', '-z', `${baseRef}...HEAD`, '--', `${dir}/`]),
+  ]));
+  const known = new Set(scope.models.flatMap((m) => [m?.builder, ...(m?.headAgent ?? [])]));
+  const extra = new Set();
+  for (const file of files) {
+    for (const ref of ['HEAD', baseRef]) {
+      const shown = git(['show', `${ref}:${file}`]);
+      const header = shown.code === 0 ? shown.stdout.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] : null;
+      const builder = header?.match(/^builder:\s*["']?([^"'\s#]+)/m)?.[1];
+      if (builder && !known.has(builder)) extra.add(builder);
+    }
+  }
+  return [...scope.models, ...[...extra].map((builder) => ({ headAgent: [], builder, reviewer: '' }))];
 }
 
 // The test files that already exist on the base branch and that a change touched, from
@@ -645,11 +685,13 @@ export function recordPass(path, key, name, now = Date.now(), ms = undefined) {
 //   every check marked "slot": true or "fast": false.
 //   kitTests: the kit's own test files. scriptTests: the project's test files in scripts/.
 //   tree: the tree hash of everything. scriptsTree: the tree hash of the scripts folder alone.
+//   kit: this is the kit itself. Its script tests then never use the remembered passes: runChecks looks
+//   at their own saved pass when their turn comes.
 //   cache: the remembered passes, or null to ignore them.
 // Each planned check carries `key`, the name its pass is remembered under (null: never remembered).
 // A check from the settings with "observe": true carries `observe: true`: it runs, and a failure is
 // printed and recorded but stops nothing.
-export function planChecks({ tier, checks = [], fast = false, kitTests = [], scriptTests = [], tree = '', scriptsTree = '', cache = null, now = Date.now() }) {
+export function planChecks({ tier, checks = [], fast = false, kitTests = [], scriptTests = [], tree = '', scriptsTree = '', kit = false, cache = null, now = Date.now() }) {
   // The rule checker also reads the branch name and the base branch, which no tree hash covers,
   // so it always runs.
   const planned = [{ name: 'rules', kind: 'rules', command: 'check-plans', slot: false, keyTree: '' }];
@@ -658,7 +700,7 @@ export function planChecks({ tier, checks = [], fast = false, kitTests = [], scr
     planned.push({ name: 'kit tests', kind: 'nodeTests', files: kitTests, command: `node --test --test-concurrency=2 ${kitTests.join(' ')}`, slot: false, keyTree: scriptsTree });
   }
   if (scriptTests.length) {
-    planned.push({ name: 'script tests', kind: 'nodeTests', files: scriptTests, command: `node --test --test-concurrency=2 ${scriptTests.join(' ')}`, slot: false, keyTree: tree });
+    planned.push({ name: 'script tests', kind: 'nodeTests', files: scriptTests, command: `node --test --test-concurrency=2 ${scriptTests.join(' ')}`, slot: false, keyTree: kit ? '' : tree, ...(kit ? { kit: { tree, fast } } : {}) });
   }
   const skipped = [];
   for (const check of checks) {
@@ -701,7 +743,7 @@ export function formatComment({ shortSha, tier, results, skipped = [], protected
   }
   if (weakenings && !weakenings.length) lines.push('Weakenings: none.');
   else if (weakenings) {
-    lines.push(`Weakenings (${weakenings.length}): each has the builder's reason and a ruling of "allowed" by a reviewer on another model.`);
+    lines.push(`Weakenings (${weakenings.length}): each has the builder's reason and a ruling of "allowed" by a fresh reviewer.`);
     for (const w of weakenings) lines.push(`- ${w.kind}: \`${showName(w.file)}\`${w.to ? ` to \`${showName(w.to)}\`` : ''}. Reason: ${w.reason} Ruled by ${w.ruledBy}.`);
   }
   if (watching.length) {
@@ -856,12 +898,31 @@ const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^
 
 // ---------- Running the checks ----------
 
+// Is this folder the starter kit itself, not a project that uses it? A marker counts when it is here, or
+// when git tracks it: a kit with files missing is still the kit. When git cannot say, the answer is yes,
+// the stricter one. git is not asked when there is a manifest, or when every marker is here.
+function isKit(root, git) {
+  if (existsSync(join(root, MANIFEST_FILE))) return false;
+  const missing = KIT_MARKERS.filter((file) => !existsSync(join(root, file)));
+  if (!missing.length) return true;
+  const listed = git(['ls-files', '-z', '--', ...missing]);
+  return listed.code !== 0 || missing.every((file) => splitZ(listed.stdout).includes(file));
+}
+
 // The test files in scripts/, split in two: the starter kit's own (listed in the manifest) and the
 // project's. With no manifest, all of them count as the project's. A manifest that cannot be read
-// throws, so the run fails loud.
-export function splitTests(root) {
+// throws, so the run fails loud. So does a test the kit itself should have and does not: left out of
+// the list, it would not run and nobody would know. git is not asked in a project with a manifest.
+export function splitTests(root, git) {
   const dir = join(root, 'scripts');
   const onDisk = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.test.mjs')).sort().map((f) => `scripts/${f}`) : [];
+  if (isKit(root, git)) {
+    const listed = git(['ls-files', '-z', '--', 'scripts']);
+    const tracked = splitZ(listed.stdout).filter((p) => /^scripts\/[^/]+\.test\.mjs$/.test(p));
+    if (listed.code !== 0 || !tracked.length) throw new Error('FAIL  script tests: git could not list the test files in scripts/, so a missing one would not be noticed. Nothing was checked.');
+    const missing = tracked.filter((p) => !existsSync(join(root, p)));
+    if (missing.length) throw new Error(`FAIL  script tests: git tracks test files that are missing here: ${missing.join(', ')}. Bring them back with "git restore <file>", or remove them on purpose with "git rm <file>". Nothing was checked.`);
+  }
   const manifestPath = join(root, MANIFEST_FILE);
   if (!existsSync(manifestPath)) return { kitTests: [], scriptTests: onDisk };
   let files;
@@ -874,6 +935,80 @@ export function splitTests(root) {
   // A listed test that is missing on disk stays in the list on purpose: the run then fails loud.
   const kitTests = Object.keys(files).filter((p) => /^scripts\/[^/]+\.test\.mjs$/.test(p)).sort();
   return { kitTests, scriptTests: onDisk.filter((f) => !kitTests.includes(f)) };
+}
+
+// What the kit's own script tests depend on, as one short text: the files they read, Node, and git.
+// Returns null in any other folder. Returns '' when it cannot be sure (git fails, there are no scripts,
+// a file there is unsaved, new, or ignored, or one is a link that can lead elsewhere): the tests then
+// run, and their pass is not remembered.
+// tests: the test files that ran, sorted. When given, they must be exactly the ones in these inputs, or
+// the answer is '' too: a test committed after the list was made did not run.
+export function readKitInputs(ctx, tests) {
+  if (!isKit(ctx.root, ctx.git)) return null;
+  const listed = ctx.git(['ls-tree', '-r', '-z', 'HEAD', '--', ...KIT_TEST_INPUTS]);
+  const loose = ctx.git(['status', '--porcelain', '-z', '--ignored', '--untracked-files=all', '--', ...KIT_TEST_INPUTS]);
+  const version = ctx.git(['--version']);
+  if ([listed, loose, version].some((r) => r.code !== 0) || loose.stdout) return '';
+  const files = splitZ(listed.stdout); // "<mode> blob <hash>\t<path>" each; an ordinary file's mode starts with 100
+  if (!files.some((f) => f.includes('\tscripts/')) || !files.every((f) => f.startsWith('100'))) return '';
+  // A clean status can hide files Git skips or assumes are unchanged. Require an ordinary tracked
+  // entry (H) for each input. Skipped files get S, assumed unchanged ones lowercase, deletions an extra R.
+  const tracked = ctx.git(['ls-files', '-v', '-z', '--cached', '--deleted', '--', ...KIT_TEST_INPUTS]);
+  if (tracked.code !== 0) return '';
+  const entries = new Set(splitZ(tracked.stdout));
+  if (entries.size !== files.length || !files.every((f) => entries.has(`H ${f.slice(f.indexOf('\t') + 1)}`))) return '';
+  const there = files.flatMap((f) => f.match(/\t(scripts\/[^/]+\.test\.mjs)$/)?.[1] ?? []).sort();
+  if (tests && there.join('\0') !== tests.join('\0')) return '';
+  return `kit ${sha256([ctx.nodeVersion ?? process.versions.node, version.stdout, ...files].join('\0'))}`;
+}
+
+// The one saved pass of the kit's own script tests: a folder of its own, shared by every worktree. It
+// holds pass.json, and a mark (run-<id>) for each run that is going on or was stopped halfway.
+// - A run puts its mark down and clears the older pass BEFORE the tests start. If that fails, they do
+//   not start. So a failure never has to clear a pass that is still in use.
+// - The pass counts only while there is no mark.
+// - A run that passed turns its own mark into the pass, in one step. That step fails when another run
+//   started, or ended without a saved pass, after this one began: each of those takes every other mark away.
+// A stopped run leaves its mark. The next run clears it, so that costs one more run, never a false pass.
+
+// May the script tests be left out? about: { inputs, tree, fast }. fast: the same inputs are enough;
+// without it, all files must be the same too. When anything is unclear, no.
+function kitPassCounts(dir, { inputs, tree, fast }, now) {
+  try {
+    accessSync(dir, constants.W_OK); // a pass that nobody could clear must not count either
+    if (!inputs || readdirSync(dir).some((file) => file !== KIT_PASS)) return false;
+    const pass = JSON.parse(readFileSync(join(dir, KIT_PASS), 'utf8'));
+    return pass.inputs === inputs && (fast || (tree !== '' && pass.tree === tree)) && now - pass.at <= MAX_AGE_MS;
+  } catch {
+    return false;
+  }
+}
+
+// Puts this run's mark down, then takes away the pass and every other mark. Throws when it cannot.
+function clearKitPass(dir, mark, about) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, mark), JSON.stringify(about));
+  for (const file of readdirSync(dir)) if (file !== mark) rmSync(join(dir, file), { force: true });
+  rmSync(join(dir, KIT_PASS), { force: true }); // again: another run may have just turned its mark into the pass
+}
+
+// Ends a run. keep: its pass may be saved. Returns true when it was.
+function endKitRun(dir, mark, about, keep) {
+  if (keep) {
+    try {
+      renameSync(join(dir, mark), join(dir, KIT_PASS));
+      return true;
+    } catch {
+      // another run took the mark away: this pass is not saved
+    }
+  }
+  try {
+    clearKitPass(dir, mark, about);
+    rmSync(join(dir, mark), { force: true });
+  } catch {
+    // the mark is still there, or the folder cannot be written to: kitPassCounts says no to both
+  }
+  return false;
 }
 
 function pruneLogs(dir, now) {
@@ -962,14 +1097,26 @@ function runChecks({ planned, branch, lead, baseRef, useCache, who, wait = 0, wh
   const results = [];
   const logDir = join(ctx.commonDir, LOG_DIR);
   const cachePath = join(ctx.commonDir, CACHE_FILE);
+  const kitDir = join(ctx.commonDir, KIT_PASS_DIR);
   const slotScript = join(ctx.root, 'scripts', 'slot.mjs');
   pruneLogs(logDir, ctx.now());
 
   for (const check of planned) {
-    if (check.cached) {
-      ctx.print(`pass  ${check.name} (cached: these exact files already passed)`);
+    // Read now, not when the checks were planned: another run may have failed since.
+    const about = check.kit ? { inputs: readKitInputs(ctx), tree: check.kit.tree, at: ctx.now() } : null;
+    if (check.cached || (about && useCache && kitPassCounts(kitDir, { ...about, fast: check.kit.fast }, about.at))) {
+      ctx.print(`pass  ${check.name} (cached: ${check.kit?.fast ? 'the same inputs' : 'these exact files'} already passed)`);
       results.push({ name: check.name, cached: true, ms: 0 });
       continue;
+    }
+    const mark = about && `run-${randomUUID()}`;
+    if (about) {
+      try {
+        clearKitPass(kitDir, mark, about);
+      } catch (e) {
+        ctx.print(`FAIL  ${check.name}: not run, because the older pass in ${kitDir} could not be cleared first: ${e.message}. Make that folder writable or delete it, then run this again.`);
+        return { code: EXIT.failed, results };
+      }
     }
     const logFile = join(logDir, `${logStamp(ctx.now())}-${slug(check.name)}.log`);
     const options = { cwd: ctx.root, logFile, name: check.name };
@@ -1017,6 +1164,9 @@ function runChecks({ planned, branch, lead, baseRef, useCache, who, wait = 0, wh
       outcome = ctx.run('sh', ['-c', check.command], options);
     }
     const ms = ctx.now() - started;
+    // What was tested must still be here, and the tests that ran must be all of them, or the pass is
+    // about neither version.
+    const saved = about && endKitRun(kitDir, mark, about, outcome.code === 0 && useCache && Boolean(about.inputs) && readKitInputs(ctx, check.files) === about.inputs);
     if (outcome.code !== 0) {
       ctx.print(`FAIL  ${check.name} (${seconds(ms)}, exit code ${outcome.code})`);
       if (outcome.tail) ctx.print(outcome.tail);
@@ -1030,6 +1180,7 @@ function runChecks({ planned, branch, lead, baseRef, useCache, who, wait = 0, wh
     ctx.print(`pass  ${check.name} (${seconds(ms)})`);
     results.push({ name: check.name, cached: false, ms });
     if (useCache && check.key) recordPass(cachePath, check.key, check.name, ctx.now(), ms);
+    if (useCache && about && !saved) ctx.print(`note  ${check.name}: this pass is not remembered, because a file they read (${KIT_TEST_INPUTS.join(', ')}) changed during the run, is not committed, or could not be read, or because another run of them started or failed meanwhile.`);
     onRun({ name: check.name, ok: true, ms, observed: check.observe });
   }
   return { code: EXIT.ok, results };
@@ -1191,7 +1342,7 @@ function receiptGate(baseRef, scope, ctx, capOpts = {}) {
   const r = ctx.checkReceipts({
     baseRef,
     git: ctx.git,
-    models: scope.models,
+    models: writerSettings(scope, baseRef, ctx.git),
     isPaperwork: scope.isPaperwork,
     protectedTests: (z) => protectedTestsChanged(z, scope.testPaths),
   });
@@ -1200,7 +1351,7 @@ function receiptGate(baseRef, scope, ctx, capOpts = {}) {
   const n = r.uncovered.length;
   if (n) {
     return { code: EXIT.failed, refused: true, text: [
-      `FAIL  receipts: ${n} commit${n === 1 ? ' has' : 's have'} no approving review receipt from a model other than the builder's and the head agent's:`,
+      `FAIL  receipts: ${n} commit${n === 1 ? ' has' : 's have'} no approving review receipt from a fresh reviewer:`,
       ...r.uncovered.map((u) => `  ${u.sha.slice(0, 7)} ${u.kind === 'merge' ? 'merge: ' : ''}${u.subject}: ${u.why}`),
       'Get a review, make its receipt (node scripts/receipt.mjs make <reviewer session file>), commit and push it, then run this again.',
     ].join('\n') };
@@ -1253,7 +1404,7 @@ function weakeningGate({ baseRef, tip = 'HEAD', scope, branch, needRulings }, ct
     return { items };
   }
   const name = (i) => `${showName(i.file)}${i.to ? ` -> ${showName(i.to)}` : ''}`;
-  ctx.print(`note  weakenings: ${n} change${n === 1 ? '' : 's'} that weaken${n === 1 ? 's' : ''} a guard. Each needs the builder's reason and a ruling by a reviewer on another model:`);
+  ctx.print(`note  weakenings: ${n} change${n === 1 ? '' : 's'} that weaken${n === 1 ? 's' : ''} a guard. Each needs the builder's reason and a ruling by a fresh reviewer:`);
   for (const i of items) ctx.print(`  ${i.kind.padEnd(22)} ${name(i)}: ${i.what}`);
   const open = items.filter((i) => !i.id);
   if (open.length) {
@@ -1267,19 +1418,19 @@ function weakeningGate({ baseRef, tip = 'HEAD', scope, branch, needRulings }, ct
     return { items };
   }
   if (!ctx.checkWeakenings) return cannot('scripts/receipt.mjs', ctx.receiptsError);
-  const ruled = ctx.checkWeakenings({ items, tip, git: ctx.git, models: scope.models });
+  const ruled = ctx.checkWeakenings({ items, tip, git: ctx.git, models: writerSettings(scope, baseRef, ctx.git) });
   for (const note of ruled.notes ?? []) ctx.print(`note  weakenings: ${note}`);
   if (ruled.fail) return { code: EXIT.failed, text: `FAIL  weakenings: ${ruled.fail}` };
   const all = items.map((i, at) => ({ ...i, ...ruled.rulings[at] }));
   const stopped = all.filter((i) => i.ruling !== 'allowed');
   if (stopped.length) {
     return { code: EXIT.failed, refused: true, items: all, text: [
-      `FAIL  weakenings: ${stopped.length} of them ${stopped.length === 1 ? 'is' : 'are'} not ruled "allowed" by a reviewer on another model:`,
+      `FAIL  weakenings: ${stopped.length} of them ${stopped.length === 1 ? 'is' : 'are'} not ruled "allowed" by a fresh reviewer:`,
       ...stopped.map((i) => `  ${i.kind.padEnd(22)} ${name(i)}: ${i.ruling === 'refused' ? `refused by ${i.ruledBy}` : i.why}`),
       'A refused change must be changed or taken out. For the others, a reviewer runs "node scripts/receipt.mjs fingerprints <branch>" and rules on each by name ("- <file>: allowed" or "- <file>: refused"). Then make the receipt (node scripts/receipt.mjs make <reviewer session file>), commit and push it, and run this again.',
     ].join('\n') };
   }
-  ctx.print(`pass  weakenings (${n} ruled "allowed" by a reviewer on another model)`);
+  ctx.print(`pass  weakenings (${n} ruled "allowed" by a fresh reviewer)`);
   return { items: all };
 }
 
@@ -1504,7 +1655,7 @@ function checklistGate({ list, approved }, ctx) {
     return { ids, text: '' };
   }
   return { ids, text: [
-    `FAIL  checklist: ${several(open.length, 'row of the change checklist has', 'rows of the change checklist have')} no "ok" or "does not apply" in an approving review receipt from a model other than the builder's and the head agent's:`,
+    `FAIL  checklist: ${several(open.length, 'row of the change checklist has', 'rows of the change checklist have')} no "ok" or "does not apply" in an approving review receipt from a fresh reviewer:`,
     ...open.map((o) => `  ${o.item.id}: ${o.item.check}   (${o.why})`),
     `The reviewer runs "node scripts/receipt.mjs fingerprints <branch>" and answers each kit-checklist line it prints, in the CHECKLIST part of its reply: "- CL-3: ok" or "- CL-3: does not apply, <why>". ${RECEIPT_STEPS}`,
   ].join('\n') };
@@ -1526,7 +1677,7 @@ function levelGate({ want, approved }, ctx) {
     return '';
   }
   return [
-    `FAIL  review level: this change needs a ${want.level} review, and ${none ? 'no approving receipt covers it at all. A receipt' : `${several(open.length, 'commit has', 'commits have')} no approving receipt at that level`} from a model other than the builder's and the head agent's${none ? ' is needed' : ''}.`,
+    `FAIL  review level: this change needs a ${want.level} review, and ${none ? 'no approving receipt covers it at all. A receipt' : `${several(open.length, 'commit has', 'commits have')} no approving receipt at that level`} from a fresh reviewer${none ? ' is needed' : ''}.`,
     `  Why ${want.level}: ${want.why}.`,
     ...coveredList(open),
     `The reviewer runs "node scripts/receipt.mjs fingerprints <branch>", reviews at the level on the kit-level line it prints, and writes "LEVEL: ${want.level}" in its reply. ${RECEIPT_STEPS}`,
@@ -1548,7 +1699,7 @@ function securityGate({ want, approved }, ctx) {
     return '';
   }
   return [
-    `FAIL  security review: this change needs a deep review, and ${needed.length ? several(open.length, 'commit has', 'commits have') : 'it has'} no approving receipt that says "SECURITY: clear" from a model other than the builder's and the head agent's.`,
+    `FAIL  security review: this change needs a deep review, and ${needed.length ? several(open.length, 'commit has', 'commits have') : 'it has'} no approving receipt that says "SECURITY: clear" from a fresh reviewer.`,
     `  Why deep: ${want.why}.`,
     ...coveredList(open),
     `The reviewer does the security pass and writes "SECURITY: clear" in its reply. An open security finding ("SECURITY: open") must be fixed first. ${RECEIPT_STEPS}`,
@@ -1895,12 +2046,12 @@ export function checkOnly(opts, ctx) {
   const cache = useCache ? readCache(join(ctx.commonDir, CACHE_FILE)) : null;
   let tests;
   try {
-    tests = splitTests(ctx.root);
+    tests = splitTests(ctx.root, ctx.git);
   } catch (e) {
     ctx.print(e.message);
     return EXIT.usage;
   }
-  const { planned, skipped } = planChecks({ tier, checks, fast: opts.fast, ...tests, tree, scriptsTree, cache, now: ctx.now() });
+  const { planned, skipped } = planChecks({ tier, checks, fast: opts.fast, ...tests, tree, scriptsTree, kit: isKit(ctx.root, ctx.git), cache, now: ctx.now() });
 
   ctx.print(`Checks for ${branch || 'this commit'} (tier: ${tier})`);
   const who = opts.who || `merge-pr --check ${branch || 'detached'}`;
@@ -2108,8 +2259,8 @@ function mergeSteps(opts, ctx, lock) {
     });
     if (weakened) return halt('weakenings', weakened);
 
-    // The newer gates. The reviews that count (approving, still true to their session record, by a model
-    // that is neither the builder's nor a head agent's) and the review level are each read once, by the
+    // The newer gates. The reviews that count (approving, still true to their session record, by a
+    // fresh reviewer) and the review level are each read once, by the
     // first gate that asks. Both readers throw a plain error when they cannot answer.
     // Kept by which docs files need a review, so gates that see the same commits share one reading.
     const readings = new Map();
@@ -2119,7 +2270,7 @@ function mergeSteps(opts, ctx, lock) {
       const key = `${on('reviewLevels') || on('securityReview')} ${on('changeChecklist')}`;
       if (!readings.has(key)) {
         const first = !readings.size;
-        readings.set(key, loaded(ctx.approvals, flag, 'scripts/receipt.mjs', ctx.receiptsError)({ baseRef, git: ctx.git, models: scope.models, isPaperwork: wide.isPaperwork, protectedTests: (z) => protectedTestsChanged(z, scope.testPaths) }));
+        readings.set(key, loaded(ctx.approvals, flag, 'scripts/receipt.mjs', ctx.receiptsError)({ baseRef, git: ctx.git, models: writerSettings(scope, baseRef, ctx.git), isPaperwork: wide.isPaperwork, protectedTests: (z) => protectedTestsChanged(z, scope.testPaths) }));
         // With the receipts gate on, it has printed these notes already.
         if (first && scope.modes.reviewReceipts === 'off') for (const note of readings.get(key).notes ?? []) ctx.print(`note  receipts: ${note}`);
       }
@@ -2163,11 +2314,11 @@ function mergeSteps(opts, ctx, lock) {
     const cache = useCache ? readCache(join(ctx.commonDir, CACHE_FILE)) : null;
     let tests;
     try {
-      tests = splitTests(ctx.root);
+      tests = splitTests(ctx.root, ctx.git);
     } catch (e) {
       return stop(EXIT.usage, e.message);
     }
-    const plan = planChecks({ tier, checks, ...tests, tree, scriptsTree, cache, now: ctx.now() });
+    const plan = planChecks({ tier, checks, ...tests, tree, scriptsTree, kit: isKit(ctx.root, ctx.git), cache, now: ctx.now() });
     skipped = plan.skipped;
     ctx.print(`Checks for pull request #${opts.pr}, ${head} into ${base} (tier: ${tier})`);
     const onRun = checkRunWriter({ tier, pr: opts.pr, mode: 'merge', branch: head, head: headSha.slice(0, 7), write }, ctx);

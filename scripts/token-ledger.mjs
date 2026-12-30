@@ -41,7 +41,7 @@ import { pathToFileURL } from 'node:url';
 import { loadConfig, parsePlan } from './check-plans.mjs';
 import { isPaperwork, settings } from './merge-pr.mjs';
 import { RECEIPT_DIR } from './receipt.mjs';
-import { readRun } from './run-file.mjs';
+import { leadsOf, readRun } from './run-file.mjs';
 
 const CACHE_VERSION = 5;
 const LIMITS = { turns: 150, peak: 200_000, sleeps: 10 };
@@ -1080,18 +1080,21 @@ const windowOf = (run, now = Date.now()) => [Date.parse(run.start), run.end ? Da
 const inWindow = (ts, [from, to]) => Date.parse(ts) >= from && Date.parse(ts) <= to;
 
 // Sessions with turns in the window, grouped by those turns only: a session's tokens before the
-// start or after the end are never charged here. A head agent thread with a turn on the lead branch
-// is charged to the run. Any other session goes to the first listed branch one of its turns in the
+// start or after the end are never charged here. A head agent thread with a turn on a lead branch
+// is charged to the run, once, however many of its branches it was on. Any other session goes to the first listed branch one of its turns in the
 // window was on. The rest are "unassigned" (shown, not charged). total = head + listed branches.
 // A turn with no time cannot be placed in the window: when it is on one of the run's branches, its
 // tokens go on a "no time" line (shown, not charged) instead of being dropped.
+// gaps: the run's branches no session was seen on. Their work was not counted, or never happened.
 export function groupRun(run, sessions, now = Date.now()) {
   const [from, to] = windowOf(run, now);
   const blank = () => ({ sessions: 0, total: 0, summaries: 0, maxLast: 0 });
-  const listed = [run.leadBranch, ...run.sliceBranches];
-  const out = { branches: Object.fromEntries(listed.map((b) => [b, blank()])), head: blank(), unassigned: blank(), noTime: blank(), total: 0 };
+  const listed = [...leadsOf(run), ...run.sliceBranches];
+  const out = { branches: Object.fromEntries(listed.map((b) => [b, blank()])), head: blank(), unassigned: blank(), noTime: blank(), total: 0, gaps: [] };
+  const seen = new Set();
   for (const s of sessions) {
     const untimed = (s.turnLog || []).filter(([t, , b]) => !Number.isFinite(t) && listed.includes(b)); // NaN, or null once cached
+    for (const [, , b] of untimed) seen.add(b);
     if (untimed.length) {
       out.noTime.sessions++;
       out.noTime.total += untimed.reduce((a, [, n]) => a + n, 0);
@@ -1099,7 +1102,8 @@ export function groupRun(run, sessions, now = Date.now()) {
     const inside = (s.turnLog || []).filter(([t]) => t >= from && t <= to);
     if (!inside.length) continue;
     const on = new Set(inside.map(([, , b]) => b));
-    const g = s.role === 'head' ? (on.has(run.leadBranch) ? out.head : out.unassigned) : out.branches[listed.find((b) => on.has(b))] ?? out.unassigned;
+    for (const b of on) seen.add(b);
+    const g = s.role === 'head' ? (leadsOf(run).some((b) => on.has(b)) ? out.head : out.unassigned) : out.branches[listed.find((b) => on.has(b))] ?? out.unassigned;
     const tokens = inside.reduce((a, [, n]) => a + n, 0);
     g.sessions++;
     g.total += tokens;
@@ -1107,6 +1111,7 @@ export function groupRun(run, sessions, now = Date.now()) {
     g.maxLast = Math.max(g.maxLast, s.lastSize || 0);
     if (g !== out.unassigned) out.total += tokens;
   }
+  out.gaps = listed.filter((b) => !seen.has(b));
   return out;
 }
 
@@ -1142,7 +1147,7 @@ export function reworkShare({ git, run, ref, paperworkPaths, now = Date.now() })
   if (!run.end) return null;
   if (Date.parse(run.end) + REWORK_DAYS * DAY_MS > now) return null;
   const [from, to] = windowOf(run, now).map((t) => t / 1000);
-  const listed = [run.leadBranch, ...run.sliceBranches];
+  const listed = [...leadsOf(run), ...run.sliceBranches];
   const ours = (subject, b) => [' ', '/', "'"].some((c) => subject.endsWith(c + b) || subject.endsWith(`${c}${b}'`));
   const merges = [];
   const seen = new Set();
@@ -1193,6 +1198,7 @@ export function renderRun(r) {
   for (const [b, x] of Object.entries(g.branches)) row(b, x);
   row('unassigned', g.unassigned);
   if (g.noTime?.sessions) row('no time, not charged', g.noTime);
+  if (g.gaps?.length) out.push(`No session found on: ${g.gaps.join(', ')}. Nothing is counted for ${g.gaps.length === 1 ? 'it' : 'them'}.`);
   out.push(`Review rounds per task: ${r.rounds.length ? r.rounds.map(([t, n]) => `${t} ${n}`).join(', ') : 'none'}.`);
   out.push(`Parked slices: ${r.parked}.`);
   const rw = r.rework;

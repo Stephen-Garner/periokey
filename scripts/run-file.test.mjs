@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { RUNS_DIR, readRun, validateRun } from './run-file.mjs';
+import { RUNS_DIR, leadsOf, readRun, validateRun } from './run-file.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./run-file.mjs', import.meta.url));
 const RUN = {
@@ -87,4 +87,17 @@ test('command line: checks each file; exit 0 when all are sound, 1 with every er
     assert.match(fail.stdout, /FAIL .*wave-2\.json[^\n]*\n {2}"tokenLimit" must be a whole number above 0/);
     assert.equal(spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8' }).status, 2);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('several lead branches: "leadBranches" in place of "leadBranch"; a single-branch file reads as before', () => {
+  const many = { leadBranch: undefined, leadBranches: ['lead/wave-1-plan', 'lead/wave-1-build', 'lead/wave-1-verify'] };
+  assert.deepEqual(errs(many), []);
+  assert.deepEqual(leadsOf({ ...RUN, ...many }), many.leadBranches);
+  assert.deepEqual(leadsOf(RUN), ['lead/wave-1']);
+  assert.ok(has(errs({ leadBranches: ['lead/a'] }), 'not both'));
+  assert.ok(has(errs({ ...many, leadBranches: [] }), 'at least one'));
+  assert.ok(has(errs({ ...many, leadBranches: 'lead/a' }), 'at least one'));
+  assert.ok(has(errs({ ...many, leadBranches: ['lead/a', 'build/b'] }), '"build/b"'));
+  assert.ok(has(errs({ ...many, leadBranches: ['lead/a', 'lead/a'] }), 'twice'));
+  assert.ok(has(errs({ ...many, sliceBranches: ['lead/wave-1-build'] }), 'belongs in "leadBranches" only'));
 });

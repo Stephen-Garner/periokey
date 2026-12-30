@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { parseChecklist } from './checklist.mjs';
 import { Buffer } from 'node:buffer';
 import {
+  parseEvents, taskStates,
   parsePlan, validatePlan, checkRepo, checkBuilderChanges, isLeadOnly, lockedPart, modelOf, parseNameStatus,
   leadOnlyPaths, mergeConfig, loadConfig, DEFAULT_CONFIG, CONFIG_FILE, MANIFEST_FILE, CHECKER_API,
   classifyBranch, chooseConfig, checkResearchChanges, checkOtherChanges, checkNewPlans, checkManifest, isSkippedMarkdown, parseCli,
@@ -121,18 +122,15 @@ test('builder and reviewer must be tool/model and be set once work starts', () =
   assert.equal(modelOf('codex/gpt-6.2-high'), 'gpt-6.2-high', 'another family keeps its whole id');
 });
 
-test('builder and reviewer must be different models, even through different tools', () => {
-  assert.ok(has(errorsFor(plan({ status: 'in_review', builder: 'codex/gpt-6.1-sol', reviewer: 'codex/gpt-6.1-sol' })), 'must be a different model'));
-  assert.ok(has(errorsFor(plan({ status: 'in_review', builder: 'codex/gpt-6.1-sol', reviewer: 'cursor/gpt-6.1-sol' })), 'not just a different tool'));
-  assert.deepEqual(errorsFor(plan({ status: 'in_review', builder: 'codex/gpt-6.1-sol', reviewer: 'claude/claude-opus-5-5' })), []);
-});
-
-test('only slices listed in sameModelReviewSlices may use the same model to build and review', () => {
-  const same = { status: 'in_review', builder: 'claude/claude-opus-5-5', reviewer: 'claude/claude-opus-5-5' };
-  const config = mergeConfig({ sameModelReviewSlices: [72] });
-  assert.deepEqual(errorsFor(plan({ id: 72, ...same }), '072-cleanup-pass.md', 'active', config), []);
-  assert.ok(has(errorsFor(plan({ id: 73, ...same }), '073-voice.md', 'active', config), 'must be a different model'));
-  assert.ok(has(errorsFor(plan({ id: 72, ...same }), '072-cleanup-pass.md'), 'must be a different model'), 'the default list is empty');
+test('any model may review: the builder\'s, a head agent\'s, or another, with no per-slice exception (REV-2)', () => {
+  const config = mergeConfig({ models: { headAgent: ['claude/claude-opus-5-5'], builder: 'codex/gpt-6.1-sol', reviewer: 'codex/gpt-6.1-sol' } });
+  for (const status of ['in_progress', 'in_review']) {
+    for (const reviewer of ['codex/gpt-6.1-sol', 'cursor/gpt-6.1-sol', 'claude/claude-opus-5-5', 'antigravity/gemini-4-neon']) {
+      assert.deepEqual(errorsFor(plan({ status, builder: 'codex/gpt-6.1-sol', reviewer }), '001-app-shell.md', 'active', config), [], `${status} ${reviewer}`);
+    }
+  }
+  assert.ok(has(errorsFor(plan({ status: 'in_review', builder: 'codex/gpt-6.1-sol', reviewer: '' })), '"reviewer" is empty'), 'a reviewer must still be named');
+  assert.deepEqual(mergeConfig({ sameModelReviewSlices: [72] }).sameModelReviewSlices, [72], 'an older project\'s setting stays valid');
 });
 
 test('required sections, and Done when must have at least one checkbox', () => {
@@ -776,10 +774,9 @@ test('settings: models fail loud on an unknown key, a bad model name, or a revie
   assert.throws(() => mergeConfig({ models: { headAgent: 'claude/claude-opus-5-5' } }), /"models.headAgent" must be a list/);
   assert.throws(() => mergeConfig({ models: { headAgent: ['claude-opus-5-5'] } }), /"models.headAgent" must be a list of tool\/model-id/);
   assert.throws(() => mergeConfig({ models: { builder: 'opus' } }), /"models.builder" must look like tool\/model-id/);
-  assert.throws(() => mergeConfig({ models: { builder: 'claude/x', reviewer: 'cursor/x' } }), /are both the model "x"/);
-  assert.throws(() => mergeConfig({ models: { builder: 'antigravity/gemini-4-neon', reviewer: 'antigravity/gemini-4-neon-high' } }), /are both the model "gemini-4-neon"/, 'a thinking level does not make another model');
+  assert.equal(mergeConfig({ models: { builder: 'claude/x', reviewer: 'cursor/x' } }).models.reviewer, 'cursor/x', 'the reviewer may be the builder\'s model');
   const shared = mergeConfig({ models: { headAgent: ['claude/x'], builder: 'claude/y', reviewer: 'codex/x' } });
-  assert.equal(shared.models.reviewer, 'codex/x', 'the reviewer may share a head agent model (that head agent never edits code, REV-2)');
+  assert.equal(shared.models.reviewer, 'codex/x', 'the reviewer may share a head agent model (REV-2)');
   const ok = mergeConfig({ models: { headAgent: ['claude/x', 'codex/w'], builder: 'claude/x', reviewer: 'codex/z' } });
   assert.equal(ok.models.reviewer, 'codex/z', 'the head agent and builder may share a model');
 });
@@ -809,36 +806,6 @@ test('settings: branch prefixes, the research folder, paths, and staleMinutes ar
   assert.throws(() => mergeConfig({ staleMinutes: -1 }), /"staleMinutes" must be a number of minutes/);
   assert.throws(() => mergeConfig({ staleMinutes: '90' }), /wrong type/);
   assert.throws(() => mergeConfig({ inbox: 5 }), /wrong type/);
-});
-
-// ---------- The reviewer may share the head agent's model, never the builder's ----------
-
-test('a live slice may not be reviewed by a head agent model; finished and excepted slices are left alone', () => {
-  const config = mergeConfig({ models: { headAgent: ['claude/claude-opus-5-5'] }, sameModelReviewSlices: [72] });
-  const live = { builder: 'codex/gpt-6.1-sol', reviewer: 'cursor/claude-opus-5-5' };
-  for (const status of ['in_progress', 'in_review']) {
-    assert.ok(has(errorsFor(plan({ status, ...live }), '001-app-shell.md', 'active', config), 'also a head agent model'), status);
-  }
-  assert.deepEqual(errorsFor(plan({ status: 'in_review', ...live }), '001-app-shell.md', 'active'), [], 'no head agent models set means no rule');
-  assert.deepEqual(errorsFor(plan({ status: 'in_review', builder: 'codex/gpt-6.1-sol', reviewer: 'x/other-model' }), '001-app-shell.md', 'active', config), []);
-  assert.deepEqual(errorsFor(plan({ status: 'todo', ...live }), '001-app-shell.md', 'active', config), [], 'not live yet');
-  const done = { ...DONE, ...live, review: 'Review: approved by cursor/claude-opus-5-5 on 2026-11-02' };
-  assert.deepEqual(errorsFor(plan(done), '001-app-shell.md', 'completed', config), [], 'done plans are not re-judged');
-  assert.deepEqual(errorsFor(plan({ id: 72, status: 'in_review', ...live }), '072-cleanup-pass.md', 'active', config), [], 'the owner allowed slice 72');
-});
-
-test('a live slice may be reviewed by a head agent model only when the settings name it the reviewer, never by the builder\'s model', () => {
-  const named = mergeConfig({ models: { headAgent: ['antigravity/gemini-4-neon', 'claude/claude-opus-5-5'], builder: 'claude/claude-opus-5-5', reviewer: 'antigravity/gemini-4-neon' } });
-  const other = mergeConfig({ models: { headAgent: ['antigravity/gemini-4-neon', 'claude/claude-opus-5-5'], builder: 'claude/claude-opus-5-5', reviewer: 'codex/gpt-6.1-sol' } });
-  for (const status of ['in_progress', 'in_review']) {
-    const neon = { status, builder: 'claude/claude-opus-5-5', reviewer: 'antigravity/gemini-4-neon-high' };
-    assert.deepEqual(errorsFor(plan(neon), '001-app-shell.md', 'active', named), [], `${status}: the named reviewer, at any thinking level`);
-    const unnamed = errorsFor(plan(neon), '001-app-shell.md', 'active', other);
-    assert.ok(has(unnamed, 'also a head agent model but not models.reviewer'), `${status}: a head agent model the settings do not name: ${unnamed}`);
-    assert.ok(has(errorsFor(plan({ status, builder: 'claude/claude-opus-5-5', reviewer: 'cursor/claude-opus-5-5' }), '001-app-shell.md', 'active', named), 'are both the model "claude-opus-5-5"'), `${status}: the builder's model`);
-    const own = errorsFor(plan({ status, builder: 'antigravity/gemini-4-neon-medium', reviewer: 'antigravity/gemini-4-neon-high' }), '001-app-shell.md', 'active', named);
-    assert.ok(has(own, 'are both the model "gemini-4-neon"'), `${status}: ${own}`);
-  }
 });
 
 // ---------- Branch classes: a branch the checker does not know gets limits ----------
@@ -1183,6 +1150,56 @@ test('status: a live slice with no build branch ahead is stalled; one with a bra
   assert.ok(lines.includes('Next free slice: 004'), lines);
 });
 
+test('status: a slice whose tasks all merged waits for its check; one with work left is stalled, and says how far it got', () => {
+  const at = (h) => `2026-12-30T0${h}:00:00Z`;
+  const tasks = [{ n: 1, title: 'a' }, { n: 2, title: 'b' }, { n: 3, title: 'c' }];
+  const done = (n, h, branch = 'build/001-save-word') => ({ type: 'task-done', at: at(h), slice: 1, branch, data: { task: n } });
+  const merged = (h, tier = 'code', branch = 'build/001-save-word') => ({ type: 'pr-merged', at: at(h), slice: 1, branch, data: { pr: h, tier, branch } });
+  const see = (events, { planTasks = tasks, status = 'in_review', branches = [], onBase } = {}) => {
+    const plans = [{ ...entry('001-save-word.md', { id: 1, status }), tasks: planTasks }];
+    const report = buildStatus({ plans, order: [plans[0].path], branches, events, onBase });
+    return { stalled: report.live[0].stalled, text: formatStatus({ report, now: Date.parse(at(9)) }).find((l) => l.startsWith('  001')), next: report.next };
+  };
+  const all = [done(1, 1), merged(2), done(2, 3), done(3, 4), merged(5)];
+  const waiting = see(all);
+  assert.equal(waiting.stalled, false);
+  assert.match(waiting.text, /MERGED, waiting for a screen check or review: all 3 tasks done, last code merged 4 hours ago/);
+  assert.doesNotMatch(waiting.text, /STALLED/);
+
+  const oneOfThree = see([done(1, 1), merged(2)]);
+  assert.equal(oneOfThree.stalled, true, 'one merged task of three is unfinished work');
+  assert.match(oneOfThree.text, /STALLED: no build branch ahead of the base\. 1 of 3 tasks done\. Start the builder for task 2/);
+  assert.match(see([]).text, /STALLED: no build branch ahead of the base\. Finish it first, or start its builder/);
+
+  assert.equal(see([...all, { type: 'task-started', at: at(6), slice: 1, data: { task: 2 } }]).stalled, true, 'a task opened again is not done');
+  assert.equal(see([...all.slice(0, 4), { type: 'task-dropped', at: at(5), slice: 1, data: { task: 3 } }, merged(6)]).stalled, false, 'a dropped task is not waited for');
+  assert.match(see(all.slice(0, 4)).text, /STALLED.*3 of 3 tasks done\. Every task is recorded as done, but not every one is proven to have merged/, 'the last branch may have been thrown away');
+  assert.equal(see([done(1, 1), done(2, 1), done(3, 1), merged(5, 'paperwork')]).stalled, true, 'a paperwork merge proves no code');
+  assert.equal(see([...all.slice(0, 3), done(3, 7, 'lead/check'), merged(5)]).stalled, false, 'a task the head agent finished after the merge, such as a check');
+  assert.equal(see(all.map((e) => ({ ...e, slice: 2 }))).stalled, true, 'another slice\'s work');
+  assert.equal(see(all, { planTasks: [] }).stalled, true, 'a plan with no task list proves nothing');
+  assert.equal(see([done(1, 1, 'build/001-a'), done(2, 2), done(3, 3), merged(4)]).stalled, true, 'a merge of another branch proves nothing for task 1');
+  const sha = (c) => c.repeat(40);
+  const by = (n, h, c) => ({ ...done(n, h), data: { task: n, commit: sha(c) } });
+  const onBase = (c) => (c === sha('a') ? true : c === sha('b') ? false : null);
+  assert.equal(see([by(1, 1, 'a'), by(2, 1, 'a'), by(3, 1, 'a'), merged(2, 'code', 'build/001-other')], { onBase }).stalled, false, 'each commit is on the base');
+  assert.equal(see([by(1, 1, 'a'), by(2, 1, 'a'), by(3, 1, 'b'), merged(2)], { onBase }).stalled, true, 'one commit is not, whatever merged');
+  assert.equal(see([by(1, 1, 'c'), by(2, 1, 'c'), by(3, 1, 'c'), merged(2)], { onBase }).stalled, false, 'git does not know the commit: the branch decides');
+  const onLead = (n, h, c) => ({ ...by(n, h, c), branch: 'lead/001-kit' });
+  assert.equal(see([by(1, 1, 'a'), by(2, 1, 'a'), onLead(3, 1, 'c'), merged(2)], { onBase }).stalled, true, 'a commit git does not know, from a lead branch that never merged');
+  assert.equal(see([onLead(1, 1, 'a'), onLead(2, 1, 'a'), onLead(3, 1, 'a'), merged(2, 'code', 'lead/001-kit')], { onBase }).stalled, false, 'code may merge from a lead branch too');
+  assert.equal(see([onLead(1, 1, 'c'), onLead(2, 1, 'c'), onLead(3, 1, 'c'), merged(2, 'code', 'lead/001-kit')], { onBase }).stalled, false, 'and that merge is the proof when git does not know the commit');
+  const held = see(all, { branches: [{ name: 'build/001-save-word', ahead: 2 }] });
+  assert.match(held.text, /build\/001-save-word \(\+2\)$/, 'work under way is shown as before');
+});
+
+test('parseEvents: oldest first, so an old line written late never closes a task that was opened again', () => {
+  const line = (type, at) => JSON.stringify({ type, at, slice: 1, data: { task: 1 } });
+  const events = parseEvents([line('task-done', '2026-12-30T01:00:00Z'), line('task-started', '2026-12-30T05:00:00Z'), line('task-done', '2026-12-30T05:00:00+03:00')].join('\n'));
+  assert.deepEqual(events.map((e) => e.type), ['task-done', 'task-done', 'task-started']);
+  assert.equal(taskStates([{ n: 1, title: 'a' }], events, 1)[0].state, 'doing');
+});
+
 test('status: a parked slice is listed by name, is never stalled, and is never the next free slice', () => {
   const plans = [entry('001-save-word.md', { id: 1, status: 'parked' }), entry('002-share.md', { id: 2, status: 'todo' })];
   const report = buildStatus({ plans, order: plans.map((p) => p.path) });
@@ -1300,15 +1317,14 @@ test('git: a build branch that adds its own prefix to leadPrefixes is still a bu
   assert.ok(committed.out.includes('docs/roadmap.md: builders may not change this file'), committed.out);
 });
 
-test('git: a build branch cannot give itself the same-model exception; a lead branch can', () => {
-  const same = plan({ status: 'in_review', builder: 'claude/claude-opus-5-5', reviewer: 'cursor/claude-opus-5-5' });
-  const root = makeRepo({ [P]: same });
+test('git: a build branch cannot raise a limit for itself; a lead branch can', () => {
+  const root = makeRepo({ 'docs/handoff.md': `# Handoff\n${'line\n'.repeat(40)}` });
   git(root, 'checkout', '-qb', 'build/001-app-shell');
-  write(root, CONFIG_FILE, JSON.stringify({ sameModelReviewSlices: [1] }));
+  write(root, CONFIG_FILE, JSON.stringify({ lineLimits: { 'docs/handoff.md': 100 } }));
   git(root, 'add', '-A');
   const builder = runChecker(root, ['--staged']);
   assert.ok(!builder.ok);
-  assert.ok(builder.out.includes('the reviewer must be a different model'), builder.out);
+  assert.match(builder.out, /docs\/handoff\.md has 41 lines; keep it at 30 or fewer/, 'the base branch\'s limit still holds');
   assert.ok(builder.out.includes(`${CONFIG_FILE}: builders may not change this file`), builder.out);
 
   git(root, 'checkout', '-qb', 'lead/allow-001');

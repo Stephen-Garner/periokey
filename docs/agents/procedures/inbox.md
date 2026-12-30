@@ -10,6 +10,17 @@ How agents reach Stephen when he is not in the chat.
 
 The last two are sections of `docs/awaiting-decisions.md`. Only the head agent edits that file, newest items at the top of each section. The line at the top of the file says whether the loop is running or stopped, and what Stephen should look at first. The status command counts the items.
 
+## Reading it
+
+A long inbox costs tokens in every thread, so read the part you need:
+
+```sh
+node scripts/inbox.mjs 12 "word list" sync   # your slice, its feature, and each shared part it touches
+node scripts/inbox.mjs --all                 # everything: when Stephen asks for a full review
+```
+
+It always shows the status, the open asks, and every decision to apply. From "To review" it shows only items that hold one of your words, and counts the rest. Give the words an old item would use, and search again when the task grows. It shows the whole file when a heading is missing.
+
 ## Asking Stephen
 
 What needs him is the stop list in `docs/agents/core.md` ("What only Stephen does"). Workers never ask (CORE-6); they write the question in the plan log and stop. A head agent that hits the list does not wait:

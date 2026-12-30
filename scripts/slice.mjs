@@ -44,12 +44,12 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { STATUSES, baseCandidates, loadConfig, logPathFor, parsePlan, parseTasks } from './check-plans.mjs';
+import { STATUSES, TASK_STATE, baseCandidates, loadConfig, logPathFor, parsePlan, parseTasks, taskStates } from './check-plans.mjs';
 import { appendEvent, currentBranch, readEvents } from './events.mjs';
 import { sliceId } from './token-ledger.mjs';
 
-// The state each event type puts a task in. A task with no event is "todo".
-export const TASK_STATE = Object.freeze({ 'task-started': 'doing', 'task-done': 'done', 'task-dropped': 'dropped' });
+// The rule checker's --status needs these too, and it may import nothing, so they live there.
+export { TASK_STATE, taskStates };
 export const TASK_TYPES = Object.keys(TASK_STATE);
 export const NOTE_MAX = 300;
 export const DEFAULT_MAX_PRS_PER_THREAD = 2;
@@ -74,22 +74,6 @@ const nnn = (n) => String(n).padStart(3, '0');
 const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
 
 // ---------- Task states, from events (the dashboard uses these too) ----------
-
-// tasks: [{ n, title }] from parseTasks. events: oldest first. Returns [{ n, title, state, at }]:
-// the state of a task is its newest event for this slice; at is that event's time, or null.
-// An event loaded from an old plan file (scripts/backfill.mjs) counts like any other; its row also
-// carries backfilled: true and dateOnly: true, so the dashboard can say where it came from.
-export function taskStates(tasks, events, slice) {
-  const newest = new Map();
-  for (const e of events || []) {
-    if (e.slice === slice && e.type in TASK_STATE) newest.set(Number(e.data?.task), e);
-  }
-  return tasks.map((t) => {
-    const e = newest.get(t.n);
-    const old = e?.data?.backfilled === true ? { backfilled: true, ...(e.data.dateOnly === true ? { dateOnly: true } : {}) } : {};
-    return { n: t.n, title: t.title, state: e ? TASK_STATE[e.type] : 'todo', at: e ? e.at : null, ...old };
-  });
-}
 
 // One slice's tasks with their states, and the count: { tasks, done, total, logged }.
 // total leaves out dropped tasks. logged: the slice has at least one task event.

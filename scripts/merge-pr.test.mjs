@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,10 +13,10 @@ import { fileURLToPath } from 'node:url';
 import {
   API_MARKER, CACHE_FILE, EXIT, MANIFEST_FILE, MAX_AGE_MS, MAX_TRIES, MERGE_CALL_SECONDS, MERGE_LOCK_MINUTES,
   FEATURES, cacheKey, checkOnly, checkerApi, checkerArgs, exec, findDuplicateNumbers, formatComment, isCached, isLeadBranch, logStamp, mergePr, parseArgs, parseStatusZ,
-  pickTier, planChecks, protectedTestsChanged, pruneCache, readCache, recordPass, runPostMergeCleanup, mainCheckout, isOneShotShell, cleanupIgnorePids, settings, splitTests, underPath, writeCache,
+  pickTier, planChecks, protectedTestsChanged, pruneCache, readCache, recordPass, runPostMergeCleanup, mainCheckout, isOneShotShell, cleanupIgnorePids, settings, splitTests, underPath, writerSettings, writeCache,
   RETRY_CAP, failStreak, parkedAsk, parseNameStatus, planIsDone, plansMovedToCompleted, riskOf,
   LEVEL_ORDER, MODES, VERIFIED_REASON_MIN, WATCHERS, defaultSliceHealth, guardScope, modeOf, reviewCapsFromBase, reviewScope, stricter, uncoveredBy, verifiedRule,
-  runNodeTests, supportsTestConcurrency,
+  KIT_MARKERS, KIT_PASS, KIT_PASS_DIR, readKitInputs, runNodeTests, supportsTestConcurrency,
 } from './merge-pr.mjs';
 import { baseReceiptSlicesFromGit, branchSlice as receiptBranchSlice, checkReviewRoundCaps, countBranchReceipts, countSliceReceipts, countTaskReceipts, evaluateGraceRound, normalizeTaskId, receiptSliceOf, roundKey } from './receipt.mjs';
 import { checkAsk } from './ask.mjs';
@@ -294,6 +294,10 @@ function fakeMachine(over = {}) {
     scriptsTree: 'scripts1', // the hash of the scripts folder alone
     manifest: null, // list of repo paths in scripts/kit.manifest.json; null means no manifest
     projectTests: [], // extra scripts/*.test.mjs files that belong to the project
+    kit: false, // this folder is the starter kit itself
+    inputs: '100644 blob s1\tscripts/a.test.mjs\0', // `git ls-tree` of what the kit's script tests read
+    trackedTests: ['scripts/a.test.mjs'], // the kit's script tests git tracks
+    gitVersion: '2.50.0',
     baseChecker: `// ${API_MARKER}\n`, // the checker on the base branch; null means it has none
     localChecker: 'export const CHECKER_API = 2;\n', // this folder's own checker
     baseConfig: { checks: CHECKS }, // scripts/kit.config.json on the base branch; null means it has none
@@ -324,6 +328,7 @@ function fakeMachine(over = {}) {
   }
   if (s.localChecker !== null) writeFileSync(join(root, 'scripts', 'check-plans.mjs'), s.localChecker);
   for (const file of s.projectTests) writeFileSync(join(root, file), '');
+  if (s.kit) for (const file of KIT_MARKERS) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), ''); }
   if (s.manifest) writeFileSync(join(root, MANIFEST_FILE), JSON.stringify({ files: Object.fromEntries(s.manifest.map((f) => [f, 'sha'])) }));
   const calls = { git: [], gh: [], ghOptions: [], run: [], out: [] };
   let fetches = 0;
@@ -333,7 +338,17 @@ function fakeMachine(over = {}) {
   const git = (args) => {
     const a = args.join(' ');
     calls.git.push(a);
-    if (a.startsWith('status')) return ok(s.status);
+    if (a.startsWith('status')) {
+      // Like real git: a call that names paths after "--" lists only what is under them.
+      const at = args.indexOf('--');
+      return ok(at < 0 ? s.status : s.status.split('\0').filter((entry) => entry && underPath(entry.slice(3), args.slice(at + 1))).map((entry) => `${entry}\0`).join(''));
+    }
+    if (s.kit && a === 'ls-tree -r -z HEAD -- scripts .githooks .gitattributes') return ok(s.inputs);
+    if (s.kit && a === 'ls-files -v -z --cached --deleted -- scripts .githooks .gitattributes') return ok(s.inputs.replace(/[^\0\t]+\t/g, 'H '));
+    if (s.kit && a === 'ls-files -z -- scripts') return ok(s.trackedTests.map((file) => `${file}\0`).join(''));
+    // Asked only for the kit's marker files that are not on disk. Only the kit tracks them.
+    if (KIT_MARKERS.some((file) => a.startsWith(`ls-files -z -- ${file}`))) return ok(s.kit ? args.slice(3).map((file) => `${file}\0`).join('') : '');
+    if (s.kit && a === '--version') return ok(`git version ${s.gitVersion}\n`);
     if (a.startsWith('fetch')) {
       fetches++;
       if (fetches > 1 && s.moves > 0) { s.moves--; baseGen++; }
@@ -367,6 +382,7 @@ function fakeMachine(over = {}) {
     // The NUL-separated form, so a size warning that came back would be seen; the fake turns each line into one record.
     if (a === 'diff --numstat -z origin/main...HEAD' && s.numstat !== null) return ok(s.numstat.split('\n').filter(Boolean).map((l) => `${l}\0`).join(''));
     if (a.startsWith('show HEAD:') && s.shown[a.slice('show HEAD:'.length)] !== undefined) return ok(s.shown[a.slice('show HEAD:'.length)]);
+    if (a.endsWith(' -- docs/plans/active/') || a.endsWith('...HEAD -- docs/plans/')) return ok();
     throw new Error(`fake git does not know: git ${a}`);
   };
   const gh = (args, options) => {
@@ -395,6 +411,8 @@ function fakeMachine(over = {}) {
 }
 
 const merge = (m, extra = {}) => mergePr({ ...parseArgs(['7']), ...extra }, m.ctx);
+const quick = (m, ...flags) => checkOnly(parseArgs(['--check', '--fast', ...flags]), m.ctx);
+const kitPass = (m) => join(m.commonDir, KIT_PASS_DIR, KIT_PASS); // the kit's one saved pass of its script tests
 const ghSubs = (m) => m.calls.gh.map((c) => c[1]);
 const ran = (m) => m.calls.run.map((r) => r.name);
 
@@ -843,7 +861,7 @@ test('protected tests: if git cannot list the changes, both ways stop with exit 
 });
 
 const RECEIPTS = { config: { features: { reviewReceipts: true } } };
-const UNCOVERED = [{ sha: 'c0ffee1234567890', kind: 'commit', subject: 'Change app', why: "no approving receipt from a model other than the builder's and the head agent's" }];
+const UNCOVERED = [{ sha: 'c0ffee1234567890', kind: 'commit', subject: 'Change app', why: "no approving receipt from a fresh reviewer" }];
 
 test('receipts: flag on, an uncovered commit stops the merge with exit 1 and a plain list, before any check runs', () => {
   const m = fakeMachine({ ...RECEIPTS, files: ['src/app.ts'] });
@@ -1075,11 +1093,12 @@ test('merge lock, real slot script: waited for with --wait and given back; witho
 
 test('splitTests: with a manifest the kit\'s tests and the project\'s tests are told apart', () => {
   const dir = mkdtempSync(join(tmpdir(), 'merge-pr-split-'));
+  const tracksNone = () => ({ code: 0, stdout: '', stderr: '' }); // with a manifest, git is not even handed over
   try {
-    assert.deepEqual(splitTests(dir), { kitTests: [], scriptTests: [] }, 'no scripts folder');
+    assert.deepEqual(splitTests(dir, tracksNone), { kitTests: [], scriptTests: [] }, 'no scripts folder');
     mkdirSync(join(dir, 'scripts'));
     for (const f of ['check-plans.test.mjs', 'slot.test.mjs', 'home-placement.test.mjs', 'helper.mjs']) writeFileSync(join(dir, 'scripts', f), '');
-    assert.deepEqual(splitTests(dir), { kitTests: [], scriptTests: ['scripts/check-plans.test.mjs', 'scripts/home-placement.test.mjs', 'scripts/slot.test.mjs'] }, 'no manifest: one combined list');
+    assert.deepEqual(splitTests(dir, tracksNone), { kitTests: [], scriptTests: ['scripts/check-plans.test.mjs', 'scripts/home-placement.test.mjs', 'scripts/slot.test.mjs'] }, 'no manifest: one combined list');
     const files = { 'scripts/slot.test.mjs': 'x', 'scripts/check-plans.test.mjs': 'x', 'scripts/check-plans.mjs': 'x', 'docs/agents/core.md': 'x', 'scripts/deep/other.test.mjs': 'x' };
     writeFileSync(join(dir, MANIFEST_FILE), JSON.stringify({ files }));
     assert.deepEqual(splitTests(dir), { kitTests: ['scripts/check-plans.test.mjs', 'scripts/slot.test.mjs'], scriptTests: ['scripts/home-placement.test.mjs'] });
@@ -1157,6 +1176,372 @@ test('flow: with no manifest, every scripts test runs as one "script tests" chec
     assert.equal(merge(m), EXIT.ok);
     assert.deepEqual(ran(m), ['rules', 'script tests'], 'a new tree reruns it even though scripts/ did not change');
   } finally { m.cleanup(); }
+});
+
+// ---------- The kit's own script tests, with one saved pass of their own ----------
+
+test('--check --fast in the kit itself: a docs change reuses the script tests; a changed input, Node, or git runs them again', () => {
+  const m = fakeMachine({ kit: true, files: ['docs/handoff.md', 'process/core.md'] });
+  const again = (change = {}, ...flags) => {
+    m.calls.run.length = 0;
+    Object.assign(m.state, change);
+    assert.equal(quick(m, ...flags), EXIT.ok);
+    return ran(m).filter((name) => name !== 'rules');
+  };
+  try {
+    assert.deepEqual(again(), ['script tests', 'typecheck', 'lint']);
+    assert.deepEqual(again({ tree: 'tree2' }), ['typecheck', 'lint'], 'the settings\' checks stay on the whole tree');
+    assert.ok(m.calls.out.includes('pass  script tests (cached: the same inputs already passed)'));
+
+    const scripts = '100644 blob s2\tscripts/a.test.mjs\0';
+    const hook = '100755 blob h1\t.githooks/commit-msg\0';
+    assert.deepEqual(again({ inputs: scripts }), ['script tests'], 'a file in scripts/ changed');
+    assert.deepEqual(again({ inputs: `${hook}${scripts}` }), ['script tests'], 'a hook the tests prefer appeared');
+    assert.deepEqual(again({ inputs: `${hook.replace('h1', 'h2')}${scripts}` }), ['script tests'], 'that hook changed');
+    assert.deepEqual(again({ inputs: `100644 blob g1\t.gitattributes\0${scripts}` }), ['script tests'], 'attributes appeared');
+    assert.deepEqual(again({ gitVersion: '2.51.0' }), ['script tests'], 'another git');
+    m.ctx.nodeVersion = '24.1.0';
+    assert.deepEqual(again(), ['script tests'], 'another Node');
+    assert.deepEqual(again(), [], 'and then all of it is remembered');
+    assert.deepEqual(again({}, '--no-cache'), ['script tests', 'typecheck', 'lint'], '--no-cache runs everything');
+  } finally { m.cleanup(); }
+});
+
+test('flow: in the kit itself, a full check and a merge run the script tests after a docs change, also when the quick check reused them', () => {
+  const m = fakeMachine({ kit: true });
+  const after = (run, tree) => {
+    m.calls.run.length = 0;
+    m.state.tree = tree;
+    assert.equal(run(m), EXIT.ok);
+    return ran(m);
+  };
+  const full = () => checkOnly(parseArgs(['--check']), m.ctx);
+  try {
+    assert.deepEqual(after(quick, 'tree1'), ['rules', 'script tests']);
+    assert.deepEqual(after(quick, 'tree2'), ['rules'], 'the quick check reuses them');
+    assert.deepEqual(after(merge, 'tree2'), ['rules', 'script tests'], 'the merge does not');
+    assert.match(m.calls.gh[1][4], /- script tests: pass \(\d/, 'and its comment gives the time they took');
+    assert.deepEqual(after(quick, 'tree3'), ['rules']);
+    assert.deepEqual(after(full, 'tree3'), ['rules', 'script tests'], 'nor does a full check');
+    m.calls.out.length = 0;
+    assert.deepEqual(after(merge, 'tree3'), ['rules'], 'the old rule stays: a real pass on these exact files counts');
+    assert.ok(m.calls.out.includes('pass  script tests (cached: these exact files already passed)'));
+    assert.match(m.calls.gh[5][4], /- script tests: pass \(cached\)/, 'and the second merge\'s comment says so');
+    assert.ok(!Object.values(readCache(join(m.commonDir, CACHE_FILE))).some((e) => e.name === 'script tests'), 'the shared record never holds them, so writing it cannot bring a pass back');
+  } finally { m.cleanup(); }
+});
+
+test('flow: in the kit itself, script tests that passed while their files changed, or with a file missing, are not remembered', () => {
+  const m = fakeMachine({ kit: true });
+  const realRun = m.ctx.run;
+  const note = /^note {2}script tests: .*not remembered/;
+  const saved = () => existsSync(kitPass(m));
+  try {
+    m.ctx.run = (command, args, options) => {
+      if (options.name === 'script tests') m.state.inputs = '100644 blob s2\tscripts/a.test.mjs\0';
+      return realRun(command, args, options);
+    };
+    assert.equal(merge(m), EXIT.ok);
+    assert.equal(saved(), false, 'the files changed during the run: that pass is about neither version');
+    assert.ok(m.calls.out.some((l) => note.test(l)));
+
+    // The run edits a file without committing it.
+    m.ctx.run = (command, args, options) => {
+      if (options.name === 'script tests') m.state.status = ' M scripts/a.mjs\0';
+      return realRun(command, args, options);
+    };
+    assert.equal(merge(m), EXIT.ok);
+    assert.equal(saved(), false, 'an unsaved edit during the run');
+
+    m.ctx.run = realRun;
+    m.state.status = '';
+    m.state.inputs = '';
+    assert.equal(merge(m), EXIT.ok);
+    assert.equal(saved(), false, 'git lists no scripts');
+    m.calls.run.length = 0;
+    m.calls.out.length = 0;
+    assert.equal(merge(m), EXIT.ok);
+    assert.deepEqual(ran(m), ['rules', 'script tests'], 'so the next run runs them again');
+    assert.ok(m.calls.out.some((l) => note.test(l)));
+
+    m.state.inputs = '100644 blob s2\tscripts/a.test.mjs\0';
+    m.calls.out.length = 0;
+    assert.equal(merge(m), EXIT.ok);
+    assert.equal(saved(), true, 'a quiet run is remembered');
+    assert.ok(!m.calls.out.some((l) => note.test(l)));
+  } finally { m.cleanup(); }
+});
+
+test('--check --fast in the kit itself: with unsaved docs the script tests run; a pass is not saved, and a failure drops the older pass', () => {
+  const m = fakeMachine({ kit: true, status: ' M docs/handoff.md\0' });
+  const check = (change, code = EXIT.ok) => {
+    m.calls.run.length = 0;
+    Object.assign(m.state, change);
+    assert.equal(quick(m), code);
+    return ran(m);
+  };
+  try {
+    for (const time of ['first', 'second']) {
+      m.calls.run.length = 0;
+      assert.equal(quick(m), EXIT.ok);
+      assert.deepEqual(ran(m), ['rules', 'script tests'], time);
+    }
+    assert.equal(existsSync(kitPass(m)), false);
+    assert.deepEqual(readCache(join(m.commonDir, CACHE_FILE)), {});
+
+    assert.deepEqual(check({ status: '' }), ['rules', 'script tests'], 'nothing unsaved: this pass is saved');
+    assert.deepEqual(check({ tree: 'tree2' }), ['rules'], 'a docs commit reuses it');
+    assert.deepEqual(check({ status: ' M docs/handoff.md\0', codes: { 'script tests': 1 } }, EXIT.failed), ['rules', 'script tests'], 'unsaved docs: the tests run, and fail');
+
+    // Those docs are committed and the merge starts. What the script tests read is still the same.
+    m.calls.run.length = 0;
+    Object.assign(m.state, { status: '', tree: 'tree3', codes: {} });
+    assert.equal(merge(m), EXIT.ok);
+    assert.deepEqual(ran(m), ['rules', 'script tests'], 'the pass from before the failure is not reused');
+    assert.deepEqual(check({ tree: 'tree4' }), ['rules'], 'the pass from after it is');
+    assert.match(m.calls.out.join('\n'), /pass {2}script tests \(cached: the same inputs already passed\)/);
+  } finally { m.cleanup(); }
+});
+
+test('flow: in the kit itself, a failed --no-cache run drops the older script test pass and no other pass', () => {
+  const m = fakeMachine({ kit: true, files: ['process/core.md'] });
+  const before = m.state.inputs;
+  const again = (change = {}, extra = {}, code = EXIT.ok) => {
+    m.calls.run.length = 0;
+    Object.assign(m.state, change);
+    assert.equal(merge(m, extra), code);
+    return ran(m).filter((name) => name !== 'rules');
+  };
+  try {
+    assert.deepEqual(again(), ['script tests', 'typecheck', 'lint', 'test']);
+    assert.deepEqual(again({ inputs: '100644 blob s2\tscripts/a.test.mjs\0' }), ['script tests'], 'a second pass, on other scripts');
+    assert.deepEqual(again({ codes: { 'script tests': 1 } }, { noCache: true }, EXIT.failed), ['script tests']);
+    assert.deepEqual(again({ codes: {} }), ['script tests'], 'only the tests that failed run again');
+    assert.deepEqual(again(), [], 'their newer pass is remembered');
+    assert.deepEqual(again({ inputs: before }), ['script tests'], 'only the newest pass is kept, so going back to the first scripts runs them');
+  } finally { m.cleanup(); }
+});
+
+test('flow: in the kit itself, when the older pass cannot be cleared the script tests do not start, nothing merges, and the next run does not reuse that pass', () => {
+  const m = fakeMachine({ kit: true });
+  const again = (code, run = quick, ...flags) => {
+    m.calls.run.length = 0;
+    assert.equal(run(m, ...flags), code);
+    return ran(m);
+  };
+  try {
+    assert.deepEqual(again(EXIT.ok), ['rules', 'script tests']);
+    assert.deepEqual(again(EXIT.ok), ['rules'], 'there is a pass to reuse');
+    const older = readFileSync(kitPass(m), 'utf8');
+    rmSync(kitPass(m));
+    mkdirSync(kitPass(m)); // a folder there cannot be removed as a file
+    m.state.codes = { 'script tests': 1 };
+    assert.deepEqual(again(EXIT.failed, quick, '--no-cache'), ['rules'], 'they do not start');
+    assert.match(m.calls.out.join('\n'), /FAIL {2}script tests: not run, because the older pass in .* could not be cleared first/);
+    assert.deepEqual(again(EXIT.failed, merge), ['rules']);
+    assert.deepEqual(ghSubs(m), ['view'], 'no comment and no merge');
+
+    // The older pass turns out to be still there, whole.
+    rmSync(kitPass(m), { recursive: true });
+    writeFileSync(kitPass(m), older);
+    assert.deepEqual(again(EXIT.failed), ['rules', 'script tests'], 'the next run runs them, and shows the failure');
+    m.state.codes = {};
+    assert.deepEqual(again(EXIT.ok), ['rules', 'script tests']);
+    assert.deepEqual(again(EXIT.ok), ['rules'], 'a new pass is remembered again');
+  } finally { m.cleanup(); }
+});
+
+test('--check --fast in the kit itself: a saved pass in a folder that cannot be written to is not reused', { skip: process.getuid?.() === 0 && 'root can write to any folder' }, () => {
+  const m = fakeMachine({ kit: true });
+  const dir = join(m.commonDir, KIT_PASS_DIR);
+  try {
+    assert.equal(quick(m), EXIT.ok);
+    chmodSync(dir, 0o555);
+    m.calls.run.length = 0;
+    assert.equal(quick(m), EXIT.failed);
+    assert.deepEqual(ran(m), ['rules']);
+  } finally {
+    chmodSync(dir, 0o755);
+    m.cleanup();
+  }
+});
+
+test('--check --fast in the kit itself: a failure while git cannot list the inputs still drops the older pass', () => {
+  for (const broken of ['ls-tree', '--version']) {
+    const m = fakeMachine({ kit: true });
+    const realGit = m.ctx.git;
+    try {
+      assert.equal(quick(m), EXIT.ok);
+      m.ctx.git = (args) => (args[0] === broken ? { code: 1, stdout: '', stderr: 'no' } : realGit(args));
+      m.state.codes = { 'script tests': 1 };
+      assert.equal(quick(m), EXIT.failed, `git ${broken} fails, so the tests run`);
+      m.ctx.git = realGit;
+      m.state.codes = {};
+      m.calls.run.length = 0;
+      assert.equal(quick(m), EXIT.ok);
+      assert.deepEqual(ran(m), ['rules', 'script tests'], `git ${broken} works again: the pass from before the failure is not reused`);
+    } finally { m.cleanup(); }
+  }
+});
+
+// Runs `other` once, at the moment run A reaches the check called `name`.
+function during(m, name, other) {
+  const realRun = m.ctx.run;
+  m.ctx.run = (command, args, options) => {
+    if (options.name === name) {
+      m.ctx.run = realRun;
+      other();
+    }
+    return realRun(command, args, options);
+  };
+}
+
+test('--check --fast in the kit itself: a pass that another run drops after this one planned its checks is not reused', () => {
+  const m = fakeMachine({ kit: true });
+  try {
+    assert.equal(quick(m), EXIT.ok);
+    during(m, 'rules', () => {
+      m.state.codes = { 'script tests': 1 };
+      assert.equal(quick(m, '--no-cache'), EXIT.failed);
+      m.state.codes = {};
+      m.calls.run.length = 0;
+    });
+    assert.equal(quick(m), EXIT.ok);
+    assert.deepEqual(ran(m), ['rules', 'script tests'], 'run A runs them itself');
+  } finally { m.cleanup(); }
+});
+
+test('flow: in the kit itself, a run that saves another check does not bring back a script test pass that failed meanwhile', () => {
+  const m = fakeMachine({ kit: true, files: ['process/core.md'] });
+  try {
+    during(m, 'typecheck', () => {
+      m.state.codes = { 'script tests': 1 };
+      assert.equal(quick(m, '--no-cache'), EXIT.failed);
+      m.state.codes = {};
+    });
+    assert.equal(merge(m), EXIT.ok);
+    assert.ok(Object.values(readCache(join(m.commonDir, CACHE_FILE))).some((e) => e.name === 'typecheck'), 'run A saved its other checks after that');
+    m.calls.run.length = 0;
+    assert.equal(quick(m), EXIT.ok);
+    assert.deepEqual(ran(m), ['rules', 'script tests']);
+  } finally { m.cleanup(); }
+});
+
+test('flow: in the kit itself, script tests that passed while another run of them started or failed are not remembered', () => {
+  for (const code of [EXIT.failed, EXIT.ok]) {
+    const m = fakeMachine({ kit: true });
+    try {
+      during(m, 'script tests', () => {
+        m.state.codes = { 'script tests': code };
+        assert.equal(quick(m, '--no-cache'), code);
+        m.state.codes = {};
+      });
+      assert.equal(merge(m), EXIT.ok);
+      assert.ok(m.calls.out.some((l) => /^note {2}script tests: .*not remembered.*another run/.test(l)));
+      m.calls.run.length = 0;
+      assert.equal(quick(m), EXIT.ok);
+      assert.deepEqual(ran(m), ['rules', 'script tests']);
+    } finally { m.cleanup(); }
+  }
+});
+
+test('--check --fast in the kit itself: while a run is going on, or after one was stopped halfway, no pass counts until a run finishes', () => {
+  const m = fakeMachine({ kit: true });
+  const realRun = m.ctx.run;
+  try {
+    assert.equal(quick(m), EXIT.ok);
+    const older = readFileSync(kitPass(m), 'utf8');
+    m.ctx.run = (command, args, options) => {
+      if (options.name === 'script tests') throw new Error('stopped');
+      return realRun(command, args, options);
+    };
+    assert.throws(() => quick(m, '--no-cache'), /stopped/);
+    assert.equal(existsSync(kitPass(m)), false, 'the older pass went before the tests started');
+    writeFileSync(kitPass(m), older); // even a whole pass does not count beside the mark of that run
+    m.ctx.run = realRun;
+    m.calls.run.length = 0;
+    assert.equal(quick(m), EXIT.ok);
+    assert.deepEqual(ran(m), ['rules', 'script tests']);
+    m.calls.run.length = 0;
+    assert.equal(quick(m), EXIT.ok);
+    assert.deepEqual(ran(m), ['rules'], 'the finished run cleared the old mark, and its pass counts');
+  } finally { m.cleanup(); }
+});
+
+test('flow: in the kit itself, a script test that git tracks and that is missing here fails a check and a merge', () => {
+  const gone = 'scripts/gone.test.mjs';
+  for (const [story, trackedTests, expected] of [
+    ['one is missing', ['scripts/a.test.mjs', gone], /missing here: scripts\/gone\.test\.mjs\./],
+    ['all are missing', ['scripts/a.test.mjs', gone], /missing here: scripts\/a\.test\.mjs, scripts\/gone\.test\.mjs\./],
+    ['git lists none', [], /git could not list the test files/],
+  ]) {
+    const m = fakeMachine({ kit: true });
+    try {
+      assert.equal(quick(m), EXIT.ok);
+      m.state.trackedTests = trackedTests;
+      if (story === 'all are missing') rmSync(join(m.root, 'scripts', 'a.test.mjs'));
+      for (const run of [quick, (x) => checkOnly(parseArgs(['--check']), x.ctx), merge]) {
+        m.calls.run.length = 0;
+        m.calls.out.length = 0;
+        assert.equal(run(m), EXIT.usage, story);
+        assert.deepEqual(ran(m), [], 'nothing runs, and no older pass is used');
+        assert.match(m.calls.out.join('\n'), expected, story);
+      }
+      assert.deepEqual(ghSubs(m), ['view'], 'no comment and no merge');
+    } finally { m.cleanup(); }
+  }
+});
+
+test('flow: in the kit itself, a script test committed while the rules ran is not covered by that pass, so the next quick check runs it', () => {
+  const full = (m) => checkOnly(parseArgs(['--check']), m.ctx);
+  for (const run of [quick, full, merge]) {
+    const m = fakeMachine({ kit: true });
+    const testsRun = () => m.calls.run.filter((r) => r.name === 'script tests').map((r) => r.args.slice(2));
+    try {
+      during(m, 'rules', () => {
+        writeFileSync(join(m.root, 'scripts', 'new.test.mjs'), '');
+        m.state.inputs += '100644 blob n1\tscripts/new.test.mjs\0';
+        m.state.trackedTests = ['scripts/a.test.mjs', 'scripts/new.test.mjs'];
+      });
+      assert.equal(run(m), EXIT.ok);
+      assert.deepEqual(testsRun(), [['scripts/a.test.mjs']], 'the list is from before that commit');
+      assert.equal(existsSync(kitPass(m)), false, 'so the pass is not saved');
+      assert.ok(m.calls.out.some((l) => /^note {2}script tests: .*not remembered/.test(l)));
+
+      // The new test fails. A saved pass would have hidden that.
+      m.calls.run.length = 0;
+      m.state.codes = { 'script tests': 1 };
+      assert.equal(quick(m), EXIT.failed);
+      assert.deepEqual(testsRun(), [['scripts/a.test.mjs', 'scripts/new.test.mjs']]);
+
+      m.state.codes = {};
+      assert.equal(quick(m), EXIT.ok);
+      m.calls.run.length = 0;
+      assert.equal(quick(m), EXIT.ok);
+      assert.deepEqual(ran(m), ['rules'], 'a pass of both tests is remembered');
+    } finally { m.cleanup(); }
+  }
+});
+
+test('flow: in the kit itself with marker files missing too, a missing script test still fails a check and a merge', () => {
+  const full = (m) => checkOnly(parseArgs(['--check']), m.ctx);
+  const tests = ['scripts/a.test.mjs', 'scripts/b.test.mjs'];
+  for (const markers of [KIT_MARKERS.slice(0, 1), KIT_MARKERS.slice(1), KIT_MARKERS]) {
+    for (const gone of [tests.slice(0, 1), tests]) {
+      const story = `missing: ${[...markers, ...gone].join(', ')}`;
+      const m = fakeMachine({ kit: true, projectTests: ['scripts/b.test.mjs'], trackedTests: tests });
+      try {
+        for (const file of [...markers, ...gone]) rmSync(join(m.root, file));
+        for (const run of [quick, full, merge]) {
+          m.calls.out.length = 0;
+          assert.equal(run(m), EXIT.usage, story);
+          assert.ok(m.calls.out.join('\n').includes(`git tracks test files that are missing here: ${gone.join(', ')}.`), story);
+        }
+        assert.deepEqual(ran(m), [], 'nothing runs');
+        assert.deepEqual(ghSubs(m), ['view'], 'no comment and no merge');
+      } finally { m.cleanup(); }
+    }
+  }
 });
 
 test('supportsTestConcurrency: true from Node 18.19, 20.10, and 21 on; false before', () => {
@@ -1804,7 +2189,7 @@ test('test protection: a weakening with no reason stops --check and the merge, w
   try {
     assert.equal(checkOnly(parseArgs(['--check', '--fast']), m.ctx), EXIT.failed);
     const out = m.calls.out.join('\n');
-    assert.match(out, /note {2}weakenings: 2 changes that weaken a guard\. Each needs the builder's reason and a ruling by a reviewer on another model:\n {2}expectation-changed {4}apps\/web\/save\.test\.ts: 1 line that holds an assertion was removed or changed\n {2}ratchet-raised {9}kit\.ratchets\.json: the count/);
+    assert.match(out, /note {2}weakenings: 2 changes that weaken a guard\. Each needs the builder's reason and a ruling by a fresh reviewer:\n {2}expectation-changed {4}apps\/web\/save\.test\.ts: 1 line that holds an assertion was removed or changed\n {2}ratchet-raised {9}kit\.ratchets\.json: the count/);
     assert.match(out, /FAIL {2}weakenings: 1 of them has no reason that will do\. Add one line for each to docs\/weakenings\/build-003-save-word\.md \(make the file if it is not there\), commit, push, and run this again:\n {2}- apps\/web\/save\.test\.ts: <why this change is right, in one plain sentence> {3}\(no reason line yet\)$/);
     assert.deepEqual(ran(m), [], 'no check ran');
     const asked = m.sorted[0];
@@ -1841,11 +2226,11 @@ test('test protection: a merge needs each weakening ruled "allowed" by another m
   const m = withEvents(withWeakenings(fakeMachine({ ...REASONS({ events: true }), files: ['apps/web/save.test.ts'], numstat: '1\t1\tapps/web/save.test.ts\n', nameStatus: z('M', 'apps/web/save.test.ts') }), [WEAK_TEST, WEAK_RATCHET], [ALLOWED, { ...ALLOWED, ruledBy: 'gpt-7-nova' }]));
   try {
     assert.equal(merge(m), EXIT.ok);
-    assert.ok(m.calls.out.includes('pass  weakenings (2 ruled "allowed" by a reviewer on another model)'));
+    assert.ok(m.calls.out.includes('pass  weakenings (2 ruled "allowed" by a fresh reviewer)'));
     assert.deepEqual(m.ruled[0].items.map((i) => i.id), ['aaaaaaaaaaa1', 'aaaaaaaaaaa2']);
     assert.deepEqual(m.ruled[0].models, [MODELS_SET, MODELS_SET], 'the models in use and the base branch\'s decide whose ruling counts');
     const body = m.calls.gh.find((c) => c[1] === 'comment')[4];
-    assert.match(body, /\nWeakenings \(2\): each has the builder's reason and a ruling of "allowed" by a reviewer on another model\.\n- expectation-changed: `apps\/web\/save\.test\.ts`\. Reason: The API now answers 201 for a new word\. Ruled by gpt-6\.1-sol\.\n- ratchet-raised: `kit\.ratchets\.json`\. Reason: The map screen needs one more effect\. Ruled by gpt-7-nova\.$/);
+    assert.match(body, /\nWeakenings \(2\): each has the builder's reason and a ruling of "allowed" by a fresh reviewer\.\n- expectation-changed: `apps\/web\/save\.test\.ts`\. Reason: The API now answers 201 for a new word\. Ruled by gpt-6\.1-sol\.\n- ratchet-raised: `kit\.ratchets\.json`\. Reason: The map screen needs one more effect\. Ruled by gpt-7-nova\.$/);
     assert.deepEqual(m.events.filter((e) => e.type === 'weakening').map((e) => e.data), [
       { pr: 7, kind: 'expectation-changed', file: 'apps/web/save.test.ts', reason: 'The API now answers 201 for a new word.', ruling: 'allowed', ruledBy: 'gpt-6.1-sol' },
       { pr: 7, kind: 'ratchet-raised', file: 'kit.ratchets.json', reason: 'The map screen needs one more effect.', ruling: 'allowed', ruledBy: 'gpt-7-nova' },
@@ -1855,15 +2240,15 @@ test('test protection: a merge needs each weakening ruled "allowed" by another m
 });
 
 test('test protection: no ruling, a ruling by the builder\'s own model, or a ruling of "refused" stops the merge before any check', () => {
-  const own = { ruling: null, ruledBy: null, why: "the only ruling is by claude-opus-5-5, the model that built the change or a head agent's; a different model must rule" };
+  const own = { ruling: null, ruledBy: null, why: "the only ruling is by claude-opus-5-5, the same model as the builder or a head agent, and its session began before commit abc1234 was written, so it may be the author; a fresh reviewer must rule" };
   const missing = { ruling: null, ruledBy: null, why: 'no reviewer has ruled on this exact change and reason' };
   const refused = { ruling: 'refused', ruledBy: 'gpt-6.1-sol', why: '' };
-  for (const [ruling, line] of [[own, /expectation-changed {4}apps\/web\/save\.test\.ts: the only ruling is by claude-opus-5-5, the model that built the change/], [missing, /apps\/web\/save\.test\.ts: no reviewer has ruled on this exact change and reason/], [refused, /apps\/web\/save\.test\.ts: refused by gpt-6\.1-sol/]]) {
+  for (const [ruling, line] of [[own, /expectation-changed {4}apps\/web\/save\.test\.ts: the only ruling is by claude-opus-5-5, the same model as the builder/], [missing, /apps\/web\/save\.test\.ts: no reviewer has ruled on this exact change and reason/], [refused, /apps\/web\/save\.test\.ts: refused by gpt-6\.1-sol/]]) {
     const m = withEvents(withWeakenings(fakeMachine({ ...REASONS({ events: true }), files: ['apps/web/save.test.ts'] }), [WEAK_TEST, WEAK_RATCHET], [ruling, ALLOWED]));
     try {
       assert.equal(merge(m), EXIT.failed);
       const out = m.calls.out.join('\n');
-      assert.match(out, /FAIL {2}weakenings: 1 of them is not ruled "allowed" by a reviewer on another model:/);
+      assert.match(out, /FAIL {2}weakenings: 1 of them is not ruled "allowed" by a fresh reviewer:/);
       assert.match(out, line);
       assert.match(out, /node scripts\/receipt\.mjs fingerprints <branch>.*"- <file>: allowed" or "- <file>: refused"/);
       assert.deepEqual(ran(m), [], 'no check ran');
@@ -2357,7 +2742,8 @@ function realRepos() {
   const runScript = (argv, pr) => spawnSync(process.execPath, [join(work, 'scripts', 'merge-pr.mjs'), ...argv], {
     cwd: work,
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_LOG: ghLog, GH_PR_JSON: JSON.stringify(pr) },
+    // Let the child run its own tests. Node skips nested test runs with the parent's test context.
+    env: { ...process.env, NODE_TEST_CONTEXT: undefined, PATH: `${bin}:${process.env.PATH}`, GH_LOG: ghLog, GH_PR_JSON: JSON.stringify(pr) },
   });
   const ghCalls = () => (existsSync(ghLog) ? readFileSync(ghLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
   return { dir, remote, work, runScript, ghCalls, appCheckRan: () => existsSync(join(dir, 'app-check-ran')), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
@@ -2393,6 +2779,193 @@ test('end to end: a docs-only lead branch gets main merged in, pushed, checked i
     git(r.remote, 'merge-base', '--is-ancestor', 'main', 'lead/handoff');
     const logs = join(git(r.work, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'kit-logs');
     assert.ok(existsSync(logs), 'full output is kept in the git folder');
+  } finally { r.cleanup(); }
+});
+
+test('readKitInputs with real git: only the kit has them, only what the script tests read moves them, and anything unsure gives none', () => {
+  const r = realRepos();
+  const ctx = { root: r.work, git: (args) => exec('git', args, r.work), nodeVersion: '22.11.0' };
+  const put = (file, text) => { mkdirSync(dirname(join(r.work, file)), { recursive: true }); writeFileSync(join(r.work, file), text); };
+  const save = () => { git(r.work, 'add', '-A'); git(r.work, 'commit', '-q', '-m', 'x'); };
+  const undo = () => { git(r.work, 'reset', '-q', '--hard'); git(r.work, 'clean', '-q', '-fdx'); };
+  try {
+    assert.equal(readKitInputs(ctx), null, 'an ordinary project with no manifest');
+    for (const marker of KIT_MARKERS) {
+      put(marker, 'x');
+      assert.equal(readKitInputs(ctx), null, `${marker} alone does not make a kit`);
+      undo();
+    }
+    for (const marker of KIT_MARKERS) put(marker, 'x');
+    save();
+    const kit = readKitInputs(ctx);
+    assert.ok(kit);
+    assert.equal(readKitInputs(ctx, ['scripts/ok.test.mjs']), kit, 'the tests that ran are the ones git has');
+    for (const tests of [[], ['scripts/other.test.mjs'], ['scripts/ok.test.mjs', 'scripts/other.test.mjs']]) assert.equal(readKitInputs(ctx, tests), '', `not the ones git has: ${tests}`);
+    put(MANIFEST_FILE, '{"files":{}}');
+    assert.equal(readKitInputs(ctx), null, 'a project with a manifest is never the kit');
+    undo();
+
+    for (const file of ['docs/handoff.md', 'process/core.md', 'kit/sync.mjs', 'template/AGENTS.md', 'src/app.js']) put(file, 'changed\n');
+    save();
+    assert.equal(readKitInputs(ctx), kit, 'files the script tests never read');
+
+    const seen = new Set([kit]);
+    const moved = (what) => {
+      const now = readKitInputs(ctx);
+      assert.ok(now, what);
+      assert.ok(!seen.has(now), `${what} must give a new key`);
+      seen.add(now);
+    };
+    put('scripts/presets/any.json', '{}'); save(); moved('a file deeper in scripts/');
+    chmodSync(join(r.work, 'scripts', 'ok.test.mjs'), 0o755); save(); moved('a file mode');
+    put('.githooks/commit-msg', '#!/bin/sh\n'); save(); moved('a new hook');
+    put('.githooks/commit-msg', '#!/bin/sh\nexit 1\n'); save(); moved('a broken hook');
+    put('.gitattributes', '* text eol=crlf\n'); save(); moved('attributes');
+    const now = readKitInputs(ctx);
+    assert.notEqual(readKitInputs({ ...ctx, nodeVersion: '22.12.0' }), now, 'another Node');
+    assert.notEqual(readKitInputs({ ...ctx, git: (args) => (args[0] === '--version' ? { code: 0, stdout: 'git version 0.0.1\n', stderr: '' } : ctx.git(args)) }), now, 'another git');
+
+    for (const broken of ['ls-tree', 'ls-files', 'status', '--version']) {
+      assert.equal(readKitInputs({ ...ctx, git: (args) => (args[0] === broken ? { code: 1, stdout: '', stderr: 'no' } : ctx.git(args)) }), '', `git ${broken} fails`);
+    }
+    for (const flag of ['skip-worktree', 'assume-unchanged']) {
+      git(r.work, 'update-index', `--${flag}`, 'scripts/presets/any.json');
+      put('scripts/presets/any.json', 'hidden change');
+      assert.equal(git(r.work, 'status', '--porcelain'), '');
+      assert.equal(readKitInputs(ctx), '', `git hides the edit with --${flag}`);
+      git(r.work, 'update-index', `--no-${flag}`, 'scripts/presets/any.json');
+      undo();
+    }
+    rmSync(join(r.work, 'scripts/presets/any.json'));
+    const cleanStatus = (args) => args[0] === 'status' ? { code: 0, stdout: '' } : ctx.git(args);
+    assert.equal(readKitInputs({ ...ctx, git: cleanStatus }), '', 'a preset disappeared after git checked the status');
+    undo();
+    put('scripts/ok.test.mjs', 'edited'); assert.equal(readKitInputs(ctx), '', 'an unsaved edit'); undo();
+    put('scripts/new.mjs', ''); assert.equal(readKitInputs(ctx), '', 'a new file'); undo();
+    git(r.work, 'rm', '-q', '-r', '.githooks'); put('.gitignore', '.githooks/\n'); save();
+    assert.ok(readKitInputs(ctx));
+    put('.githooks/commit-msg', 'exit 1\n');
+    assert.equal(git(r.work, 'status', '--porcelain'), '', 'a plain status does not show an ignored hook');
+    assert.equal(readKitInputs(ctx), '', 'but the tests would use it'); undo();
+    symlinkSync('../docs/handoff.md', join(r.work, 'scripts', 'link.md')); save();
+    assert.equal(readKitInputs(ctx), '', 'a link can point outside what the key covers');
+    git(r.work, 'rm', '-q', '-r', 'scripts'); save();
+    assert.equal(readKitInputs(ctx), '', 'no scripts folder');
+  } finally { r.cleanup(); }
+});
+
+test('splitTests with real git: in the kit itself a missing tracked test fails, one removed with git rm does not, and a project is left alone', () => {
+  const r = realRepos();
+  const list = (gitCall = (args) => exec('git', args, r.work)) => splitTests(r.work, gitCall).scriptTests;
+  try {
+    writeFileSync(join(r.work, 'scripts', 'two.test.mjs'), '');
+    git(r.work, 'add', '-A');
+    git(r.work, 'commit', '-q', '-m', 'x');
+    rmSync(join(r.work, 'scripts', 'two.test.mjs'));
+    writeFileSync(join(r.work, MANIFEST_FILE), '{"files":{}}');
+    assert.deepEqual(list(() => assert.fail('git is not asked in a project with a manifest')), ['scripts/ok.test.mjs']);
+    rmSync(join(r.work, MANIFEST_FILE));
+    assert.deepEqual(list(), ['scripts/ok.test.mjs'], 'a project with no manifest');
+
+    for (const marker of KIT_MARKERS) { mkdirSync(dirname(join(r.work, marker)), { recursive: true }); writeFileSync(join(r.work, marker), 'x'); }
+    assert.throws(() => list(), /missing here: scripts\/two\.test\.mjs\./);
+    rmSync(join(r.work, 'scripts', 'ok.test.mjs'));
+    assert.throws(() => list(), /missing here: scripts\/ok\.test\.mjs, scripts\/two\.test\.mjs\./);
+    git(r.work, 'restore', 'scripts/ok.test.mjs');
+    git(r.work, 'rm', '-q', 'scripts/two.test.mjs');
+    writeFileSync(join(r.work, 'scripts', 'new.test.mjs'), '');
+    assert.deepEqual(list(), ['scripts/new.test.mjs', 'scripts/ok.test.mjs'], 'removed on purpose; and a new test, not added yet, runs too');
+    assert.throws(() => list(() => ({ code: 128, stdout: '', stderr: 'no' })), /git could not list/);
+  } finally { r.cleanup(); }
+});
+
+test('splitTests with real git: the kit with one or both marker files missing is still the kit; a project that tracks one of them is not', () => {
+  const r = realRepos();
+  const list = (gitCall = (args) => exec('git', args, r.work)) => splitTests(r.work, gitCall).scriptTests;
+  const save = (file) => {
+    mkdirSync(dirname(join(r.work, file)), { recursive: true });
+    writeFileSync(join(r.work, file), '');
+    git(r.work, 'add', '-A');
+    git(r.work, 'commit', '-q', '-m', 'x');
+  };
+  const drop = (files) => { for (const file of files) rmSync(join(r.work, file), { force: true }); };
+  const tests = ['scripts/ok.test.mjs', 'scripts/two.test.mjs'];
+  try {
+    save(tests[1]);
+    save(KIT_MARKERS[0]);
+    drop([tests[1]]);
+    assert.deepEqual(list(), [tests[0]], 'a project with one of the two files');
+    git(r.work, 'restore', '.');
+
+    save(KIT_MARKERS[1]);
+    for (const markers of [KIT_MARKERS.slice(0, 1), KIT_MARKERS.slice(1), KIT_MARKERS]) {
+      drop(markers);
+      assert.deepEqual(list(), tests, `only ${markers} missing: every test is here, so they run`);
+      assert.throws(() => list(() => ({ code: 128, stdout: '', stderr: 'no' })), /git could not list/, 'git cannot say if this is the kit');
+      for (const gone of [tests.slice(1), tests]) {
+        drop(gone);
+        assert.throws(() => list(), (e) => e.message.includes(`missing here: ${gone.join(', ')}.`), `missing: ${[...markers, ...gone]}`);
+      }
+      git(r.work, 'restore', '.');
+    }
+  } finally { r.cleanup(); }
+});
+
+test('end to end: a quick check after a docs commit runs the tests when git left out scripts/presets', () => {
+  const r = realRepos();
+  const preset = 'scripts/presets/one.json';
+  const check = (...flags) => r.runScript(['--check', '--fast', ...flags], {});
+  try {
+    git(r.work, 'switch', '-q', '-c', 'lead/x');
+    for (const file of [...KIT_MARKERS, preset]) {
+      mkdirSync(dirname(join(r.work, file)), { recursive: true });
+      writeFileSync(join(r.work, file), '{}');
+    }
+    writeFileSync(join(r.work, 'scripts/ok.test.mjs'), `import { readFileSync } from 'node:fs';\nreadFileSync('${preset}');\n`);
+    git(r.work, 'add', '-A');
+    git(r.work, 'commit', '-q', '-m', 'Read a preset');
+    assert.equal(check().status, 0);
+    writeFileSync(join(r.work, 'docs/handoff.md'), 'changed');
+    git(r.work, 'commit', '-qam', 'Docs');
+    git(r.work, 'sparse-checkout', 'set', '--no-cone', '/*', '!/scripts/presets/');
+    assert.equal(existsSync(join(r.work, preset)), false);
+    assert.equal(git(r.work, 'status', '--porcelain'), '', 'git sees no changes');
+    const quick = check();
+    const fresh = check('--no-cache');
+    assert.equal(fresh.status, EXIT.failed, fresh.stdout + fresh.stderr);
+    assert.match(fresh.stdout, /FAIL  script tests/);
+    assert.equal(quick.status, fresh.status, quick.stdout + quick.stderr);
+    assert.match(quick.stdout, /FAIL  script tests/);
+  } finally { r.cleanup(); }
+});
+
+test('end to end: in the kit itself, --check --fast reuses the script tests after a docs commit and runs them again after a hook commit; a full --check runs them', () => {
+  const r = realRepos();
+  const save = (file, text) => {
+    mkdirSync(dirname(join(r.work, file)), { recursive: true });
+    writeFileSync(join(r.work, file), text);
+    git(r.work, 'add', '-A');
+    git(r.work, 'commit', '-q', '-m', 'x');
+  };
+  const scriptTests = (...flags) => {
+    const out = r.runScript(['--check', ...flags], {});
+    assert.equal(out.status, 0, out.stdout + out.stderr);
+    return out.stdout.match(/^pass {2}script tests \((cached)?/m)[1] ?? 'ran';
+  };
+  try {
+    git(r.work, 'switch', '-q', '-c', 'lead/x');
+    save('docs/handoff.md', 'one\n');
+    assert.equal(scriptTests('--fast'), 'ran');
+    save('docs/handoff.md', 'two\n');
+    assert.equal(scriptTests('--fast'), 'ran', 'an ordinary project: a docs commit still runs them');
+    assert.equal(scriptTests('--fast'), 'cached', 'and the same files do not');
+    for (const marker of KIT_MARKERS) save(marker, 'x');
+    assert.equal(scriptTests('--fast'), 'ran');
+    save('docs/handoff.md', 'three\n');
+    assert.equal(scriptTests('--fast'), 'cached');
+    assert.equal(scriptTests(), 'ran', 'a full check');
+    save('.githooks/commit-msg', 'exit 1\n');
+    assert.equal(scriptTests('--fast'), 'ran');
   } finally { r.cleanup(); }
 });
 
@@ -2451,6 +3024,54 @@ test('end to end: with reviewReceipts on, a code commit with no receipt is refus
     assert.equal(out.status, 1, out.stdout + out.stderr);
     assert.match(out.stdout, new RegExp(`FAIL {2}receipts: 1 commit has no approving review receipt[^\\n]*\\n {2}${git(r.work, 'rev-parse', '--short=7', 'HEAD')} Unreviewed change: `));
     assert.deepEqual(r.ghCalls().map((c) => c[1]), ['view'], 'no comment, no merge');
+  } finally { r.cleanup(); }
+});
+
+test('writerSettings: adds a builder named only in a plan, from active and changed plans, on the branch and the base', () => {
+  const plan = (builder) => `---\nid: 3\nbuilder: ${builder}\nreviewer: "x/y"\n---\n\nbuilder: codex/in-the-text\n`;
+  const files = {
+    'HEAD:docs/plans/active/003-a.md': plan('"codex/sol"'),
+    'origin/main:docs/plans/active/003-a.md': plan('codex/old-builder'),
+    'HEAD:docs/plans/completed/002-b.md': plan("'grok/closed-here'"),
+    'HEAD:docs/plans/active/004-c.md': plan('claude/known'),
+    'HEAD:docs/plans/active/005-d.md': 'no header\nbuilder: codex/not-a-header\n',
+  };
+  const git = (args) => {
+    if (args[0] === 'ls-tree') return { code: 0, stdout: 'docs/plans/active/003-a.md\0docs/plans/active/004-c.md\0docs/plans/active/005-d.md\0' };
+    if (args[0] === 'diff') return { code: 0, stdout: 'docs/plans/completed/002-b.md\0docs/plans/logs/x.txt\0' };
+    return args[1] in files ? { code: 0, stdout: files[args[1]] } : { code: 128, stdout: '' };
+  };
+  const scope = { plansDirs: ['docs/plans'], models: [{ builder: 'claude/known', headAgent: [], reviewer: '' }] };
+  assert.deepEqual(writerSettings(scope, 'origin/main', git).map((m) => m.builder).sort(), ['claude/known', 'codex/old-builder', 'codex/sol', 'grok/closed-here']);
+  assert.deepEqual(writerSettings(scope, 'origin/main', () => ({ code: 0, stdout: '' })), scope.models, 'no plans: only the settings');
+  assert.throws(() => writerSettings(scope, 'origin/main', () => ({ code: 128, stdout: '', stderr: 'bad object' })), /cannot list the plans.*bad object/);
+});
+
+test('end to end: a session on a builder named only in the plan cannot approve code written after it began', async () => {
+  const { buildReceipt, receiptPath } = await import('./receipt.mjs');
+  const r = realRepos();
+  try {
+    copyFileSync(join(dirname(SCRIPT), 'receipt.mjs'), join(r.work, 'scripts', 'receipt.mjs'));
+    writeFileSync(join(r.work, 'scripts', 'check-plans.mjs'), `${STUB_CHECKER}export const modelOf = (f) => (String(f).match(/^[a-z0-9-]+\\/([A-Za-z0-9._-]+)$/) || [])[1] ?? null;\nexport const mergeConfig = (raw) => raw;\nexport const parsePlan = () => ({});\n`);
+    writeFileSync(join(r.work, 'scripts', 'kit.config.json'), JSON.stringify({ checks: [], features: { reviewReceipts: true }, models: MODELS_SET }));
+    mkdirSync(join(r.work, 'docs', 'plans', 'active'), { recursive: true });
+    writeFileSync(join(r.work, 'docs', 'plans', 'active', '002-x.md'), '---\nid: 2\nbuilder: codex/plan-only\nreviewer: codex/plan-only\n---\n');
+    git(r.work, 'add', '-A'); git(r.work, 'commit', '-q', '-m', 'Receipts on, and a plan'); git(r.work, 'push', '-q', 'origin', 'main');
+    git(r.work, 'switch', '-q', '-c', 'build/002-x');
+    writeFileSync(join(r.work, 'src', 'app.js'), 'export const one = 111;\n');
+    git(r.work, 'commit', '-q', '-am', 'The change');
+    const pr = { number: 17, state: 'OPEN', isDraft: false, headRefName: 'build/002-x', baseRefName: 'main' };
+    const shown = spawnSync(process.execPath, ['scripts/receipt.mjs', 'fingerprints'], { cwd: r.work, encoding: 'utf8' });
+    assert.equal(shown.status, 0, shown.stderr);
+    const session = join(r.dir, 'author.jsonl');
+    writeFileSync(session, reviewerRecord('plan-only', '2020-01-01T00:00:00.000Z', shown.stdout, 'VERDICT: approve\nTASK: 002\n'));
+    const receipt = buildReceipt(readFileSync(session, 'utf8'), session);
+    mkdirSync(join(r.work, 'docs', 'receipts'), { recursive: true });
+    writeFileSync(join(r.work, receiptPath(receipt)), JSON.stringify(receipt));
+    git(r.work, 'add', '-A'); git(r.work, 'commit', '-q', '-m', 'Receipt'); git(r.work, 'push', '-q', 'origin', 'build/002-x');
+    const out = r.runScript(['17'], pr);
+    assert.equal(out.status, 1, out.stdout + out.stderr);
+    assert.match(out.stdout, /written by plan-only, the same model as the builder or a head agent; not counted: its session began before commit/);
   } finally { r.cleanup(); }
 });
 
@@ -2541,7 +3162,7 @@ test('end to end: test protection with real git, the real sorter, receipts, and 
     review('builder-model', 'claude-opus-5-5', '2026-11-18T10:00:00.000Z');
     const ownModel = r.runScript(['15'], pr);
     assert.equal(ownModel.status, 1, ownModel.stdout + ownModel.stderr);
-    assert.match(ownModel.stdout, /src\/price\.test\.js: the only ruling is by claude-opus-5-5, the model that built the change or a head agent's/);
+    assert.match(ownModel.stdout, /src\/price\.test\.js: the only ruling is by claude-opus-5-5, the same model as the builder or a head agent, and its session began before/);
     assert.deepEqual(r.ghCalls().map((c) => c[1]), ['view', 'view', 'view'], 'three tries, nothing posted or merged');
 
     review('other-model', 'gpt-6.1-sol', '2026-11-18T11:00:00.000Z');
@@ -2549,7 +3170,7 @@ test('end to end: test protection with real git, the real sorter, receipts, and 
     assert.equal(merged.status, 0, merged.stdout + merged.stderr);
     // token-ledger.mjs imports merge-pr.mjs, so this run also proves the script loads the event log without hanging on that loop.
     assert.doesNotMatch(merged.stdout + merged.stderr, /Warning|unsettled/);
-    assert.match(merged.stdout, /pass {2}weakenings \(1 ruled "allowed" by a reviewer on another model\)/);
+    assert.match(merged.stdout, /pass {2}weakenings \(1 ruled "allowed" by a fresh reviewer\)/);
     const calls = r.ghCalls();
     assert.deepEqual(calls.slice(3).map((c) => c[1]), ['view', 'comment', 'merge', 'view']);
     assert.match(calls[4][4], /\nWeakenings \(1\): [^\n]+\n- expectation-changed: `src\/price\.test\.js`\. Reason: Tax went from 8 to 10 percent in the spec\. Ruled by gpt-6\.1-sol\.$/);
@@ -2645,7 +3266,7 @@ test('#4 #9 #12 end to end: a lead branch that stops protecting a test and a set
 
     const merged = r.runScript(['17'], pr);
     assert.equal(merged.status, 0, merged.stdout + merged.stderr);
-    assert.match(merged.stdout, /pass {2}weakenings \(3 ruled "allowed" by a reviewer on another model\)/);
+    assert.match(merged.stdout, /pass {2}weakenings \(3 ruled "allowed" by a fresh reviewer\)/);
     // The branch turned events off, yet the base branch's switch holds for this one merge.
     const log = join(git(r.work, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'kit-events.jsonl');
     const events = readFileSync(log, 'utf8').trimEnd().split('\n').map((l) => JSON.parse(l));
@@ -2893,7 +3514,7 @@ test('modes, observe: a gate that would stop the merge prints one "watching only
   try {
     assert.equal(merge(m), EXIT.ok);
     assert.match(printed(m), /^watching only: reviewReceipts would have stopped this merge: receipts: 1 commit has no approving review receipt[^\n]*\n {2}c0ffee1 Change app: no approving receipt/m);
-    assert.deepEqual(wouldBlock(m), [{ gate: 'reviewReceipts', pr: 7, reason: "receipts: 1 commit has no approving review receipt from a model other than the builder's and the head agent's:" }]);
+    assert.deepEqual(wouldBlock(m), [{ gate: 'reviewReceipts', pr: 7, reason: "receipts: 1 commit has no approving review receipt from a fresh reviewer:" }]);
     assert.equal(types(m).includes('merge-blocked'), false, 'watching is not blocking');
     assert.equal(types(m).at(-1), 'merged');
     assert.deepEqual(ghSubs(m).slice(-2), ['merge', 'view']);
@@ -3135,7 +3756,7 @@ test('end to end: a lead branch that moves a switch from enforce to observe, and
     save('docs/weakenings/lead-watch-only.md', '- scripts/kit.config.json: We watch both for two weeks before they may stop a merge again.\n', 'Reason');
     const noRuling = r.runScript(['18'], pr);
     assert.equal(noRuling.status, 1, noRuling.stdout + noRuling.stderr);
-    assert.match(noRuling.stdout, /FAIL {2}weakenings: 1 of them is not ruled "allowed" by a reviewer on another model:\n {2}check-removed {10}scripts\/kit\.config\.json: no reviewer has ruled on this exact change and reason/);
+    assert.match(noRuling.stdout, /FAIL {2}weakenings: 1 of them is not ruled "allowed" by a fresh reviewer:\n {2}check-removed {10}scripts\/kit\.config\.json: no reviewer has ruled on this exact change and reason/);
 
     const shown = receipt('fingerprints');
     assert.equal(shown.status, 0, shown.stderr);
@@ -3148,7 +3769,7 @@ test('end to end: a lead branch that moves a switch from enforce to observe, and
     git(r.work, 'push', '-q', 'origin', 'lead/watch-only');
     const merged = r.runScript(['18'], pr);
     assert.equal(merged.status, 0, merged.stdout + merged.stderr);
-    assert.match(merged.stdout, /pass {2}weakenings \(1 ruled "allowed" by a reviewer on another model\)/);
+    assert.match(merged.stdout, /pass {2}weakenings \(1 ruled "allowed" by a fresh reviewer\)/);
     assert.deepEqual(r.ghCalls().slice(-4).map((c) => c[1]), ['view', 'comment', 'merge', 'view']);
   } finally { r.cleanup(); }
 });
@@ -3395,7 +4016,7 @@ test('changeChecklist enforce: each row that fits the change needs "ok" or "does
   try {
     assertStopped(m, 'checklist');
     const out = printed(m);
-    assert.match(out, /^FAIL {2}checklist: 2 rows of the change checklist have no "ok" or "does not apply" in an approving review receipt from a model other than the builder's and the head agent's:$/m);
+    assert.match(out, /^FAIL {2}checklist: 2 rows of the change checklist have no "ok" or "does not apply" in an approving review receipt from a fresh reviewer:$/m);
     assert.match(out, /^ {2}CL-3: Data saved by the old version still loads {3}\(no answer in an approving receipt that covers ccccccc, the newest commit that touches it\)$/m);
     assert.match(out, /^ {2}CL-5: The new key is in \.env\.example {3}\(the reviewer wrote "finding": fix it, then have it reviewed again\)$/m);
     assert.match(out, /The reviewer runs "node scripts\/receipt\.mjs fingerprints <branch>" and answers each kit-checklist line it prints, in the CHECKLIST part of its reply: "- CL-3: ok" or "- CL-3: does not apply, <why>"\. Then make the receipt \(node scripts\/receipt\.mjs make <reviewer session file>\), commit and push it, and run this again\./);
@@ -3502,7 +4123,7 @@ test('reviewLevels enforce: every commit needs an approving receipt at the worke
   try {
     assertStopped(m, 'review level');
     const out = printed(m);
-    assert.match(out, /^FAIL {2}review level: this change needs a deep review, and 1 commit has no approving receipt at that level from a model other than the builder's and the head agent's\.$/m);
+    assert.match(out, /^FAIL {2}review level: this change needs a deep review, and 1 commit has no approving receipt at that level from a fresh reviewer\.$/m);
     assert.match(out, /^ {2}Why deep: the change touches the high-risk path src\/auth\/ \(src\/auth\/login\.ts\)\.$/m);
     assert.match(out, /^ {2}ddddddd Change sign-in$/m);
     assert.doesNotMatch(out, /ccccccc/, 'the commit a deep review covers is not listed');
@@ -3558,7 +4179,7 @@ test('securityReview enforce: at deep, every commit needs an approving receipt t
     try {
       assertStopped(m, 'security review');
       const out = printed(m);
-      assert.match(out, /^FAIL {2}security review: this change needs a deep review, and 1 commit has no approving receipt that says "SECURITY: clear" from a model other than the builder's and the head agent's\.$/m);
+      assert.match(out, /^FAIL {2}security review: this change needs a deep review, and 1 commit has no approving receipt that says "SECURITY: clear" from a fresh reviewer\.$/m);
       assert.match(out, /^ {2}ccccccc Change app$/m);
       assert.match(out, /The reviewer does the security pass and writes "SECURITY: clear" in its reply\. An open security finding \("SECURITY: open"\) must be fixed first\. Then make the receipt/);
     } finally { m.cleanup(); }
@@ -3912,7 +4533,7 @@ test('finding 9: a deep change with no receipt at all is stopped by the level an
       assert.doesNotMatch(printed(m), /says the security pass is clear/);
       assert.match(printed(m), name === 'securityReview'
         ? /^FAIL {2}security review: this change needs a deep review, and it has no approving receipt that says "SECURITY: clear"/m
-        : /^FAIL {2}review level: this change needs a deep review, and no approving receipt covers it at all\. A receipt from a model other than the builder's and the head agent's is needed\.$/m);
+        : /^FAIL {2}review level: this change needs a deep review, and no approving receipt covers it at all\. A receipt from a fresh reviewer is needed\.$/m);
     } finally { m.cleanup(); }
   }
   // A standard docs-only change still needs no review.

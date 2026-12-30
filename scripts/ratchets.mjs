@@ -6,7 +6,7 @@
 //   The saved counts live in kit.ratchets.json at the project root. This script recounts and fails
 //   when a count is above its saved number. It lowers a saved number when the real count drops, and
 //   never raises one: raising a ratchet is a weakening, which needs a reason and a ruling by a
-//   reviewer on a different model. A raise by hand in the file would show up in git, so "check" also
+//   fresh reviewer. A raise by hand in the file would show up in git, so "check" also
 //   compares the file with the base branch's copy (<remote>/<baseBranch>, from scripts/kit.config.json)
 //   and refuses a saved number above the base's, or a count or counter the base has and this copy
 //   dropped. A count with no saved number fails too: the kit's starting file saves every built-in
@@ -50,7 +50,7 @@ export const RATCHETS_FILE = 'kit.ratchets.json';
 export const USE_EFFECT = 'useEffect uses';
 const USE_EFFECT_RE = /\buseEffect\s*\(/g;
 const USAGE = 'Usage: node scripts/ratchets.mjs check [--all] | update | show [--json]';
-const WEAKENING = 'Raising a ratchet is a weakening: it needs a reason and a ruling by a reviewer on a different model before it can merge. Put the number back.';
+const WEAKENING = 'Raising a ratchet is a weakening: it needs a reason and a ruling by a fresh reviewer before it can merge. Put the number back.';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isText = (v) => typeof v === 'string' && v.trim().length > 0;
