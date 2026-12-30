@@ -1,0 +1,1 @@
+- src/engine.test.ts: Each flagged typed array belongs to one test and records fake keys, and the simulated timers belong to that test's own context so the runner resets them afterward.

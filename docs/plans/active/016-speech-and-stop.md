@@ -39,6 +39,11 @@ Offline simulations only. Use made-up input and test doubles for speech, windows
 
 - Stephen confirmed both readings in task 1. The on-site checks in 014 and 015 stay blocked and do not prevent offline tests.
 
+- 2026-12-25 (builder, task 2) Allow one window check at a time. Give each check 2 seconds, including the wait for an old request on Start. Leave the old reply in order. After an interrupted check, timeout or failed check, open speech only after a fresh match. A normal first Start still gives the user time to click into the chart. Each entry needs its own new check.
+- 2026-12-25 (builder, task 2) Skip polls while the helper sends keys. Its own checks still run before each key. Allow 2 seconds plus the configured delay and 50 ms of processing time per key. These are simulation limits, unverified on office hardware. Stop cannot undo keys already sent. Keep the count warning and block a pending Live restart if the helper confirms a partial entry before speech reopens.
+- 2026-12-25 (builder, task 2) Give each session its own phrase queue so an old AI request cannot delay or pause a new session. Practice can still take manual input while paused.
+- 2026-12-25 (builder, task 2, R1.1) Use the same strict message check for late Stop and focus loss. Only a positive count in a complete, safe warning pauses a waiting Live restart. Keep `stoppedCount` specific to Stop.
+
 ## Review
 
 Pending.

@@ -1,0 +1,1 @@
+- R1.1 Nit: fixed: a late focus loss after one or more keys pauses a pending Live restart with the safe count warning. Zero keys and unrelated failures allow recovery.
