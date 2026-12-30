@@ -503,3 +503,135 @@ test("a reply over any per-type or total action limit, or with bleeding twice in
     "accept",
   );
 });
+
+test("refusing labels and edits in the fixed rules preserves valid AI routing", () => {
+  for (const text of [
+    "tooth number #33 buccal 323",
+    "tooth #33 buccal 323",
+    "tooth33 buccal 323",
+    "tooth #323",
+    "replace tooth 33 buccal 323",
+    "correct that sixteen",
+    "erase that zero",
+    "go to 323",
+    "123",
+    "three to four",
+  ])
+    assert.equal(routes(text), false, text);
+  for (const text of [
+    "tooth number #16 buccal 323",
+    "go to tooth #5 lingual",
+    "change the last three to four three four",
+    "change tooth 5 to 323",
+    "fix the last three",
+    "delete that last 3",
+    "remove the previous 3",
+    "replace that three two three",
+    "correct that three two three",
+    "erase that three two three",
+    "resume at tooth 3 buccal three two three",
+  ])
+    assert.equal(routes(text), true, text);
+});
+
+test("refusing extra instruction forms does not widen the optional check", () => {
+  for (const text of [
+    "jumping to 323",
+    "changing the last one to 323",
+    "fixed that 323",
+    "go2 323",
+    "No. 5 323",
+    "No. minus two buccal 323",
+    "No. three point five buccal 323",
+    "tooth’s 33 buccal 323",
+    "tooth number number 16 buccal 323",
+    "tooth No. 33 buccal 323",
+    "tooth No. minus two buccal 323",
+    "tooth No. three point five buccal 323",
+  ])
+    assert.equal(routes(text), false, text);
+  for (const text of [
+    "three two three, no, four",
+    "three two three, no. four",
+    "323, no, 434",
+    "tooth No. 16 buccal 323",
+    "pick up from tooth 5",
+    "change tooth 5 to 323",
+  ])
+    assert.equal(routes(text), true, text);
+});
+
+test("R2.1 spoken no keeps replacement digits available only for clear corrections", () => {
+  for (const text of [
+    "actually, no, 434",
+    "wait, no, 434",
+    "sorry, no, 323",
+    "323, um, no, 434",
+    "323 bleeding, no, 434",
+    "buccal, no, 434",
+    "tooth 5 buccal, no, 434",
+    "323, wait, no, 434",
+    "actually, no, 23",
+    "323, no, 434",
+    "three two three, no. four",
+  ]) {
+    const parsed = parsePhrase(text);
+    assert.equal(parsed.status, "reject", text);
+    assert.equal(needsAiFilter(text, parsed), true, text);
+  }
+  for (const text of [
+    "oh, no, 434",
+    "no, 434",
+    "No. 33 buccal 323",
+    "actually tooth um No. 33 buccal 323",
+    "actually No. 33 buccal 323",
+    "actually No. 33 um buccal 323",
+    "actually No. thirty three buccal 323",
+    "actually No.33 323",
+    "actually No33 323",
+    "actually no minus two buccal 323",
+    "actually no three point five buccal 323",
+    "actually, no, 304",
+  ])
+    assert.equal(routes(text), false, text);
+});
+
+test("R2.2 ordinary talk about no one skips the optional check", () => {
+  for (const text of [
+    "no one is here",
+    "no one told me",
+    "there is no one waiting",
+  ])
+    assert.equal(routes(text), false, text);
+});
+
+test("R3.1 a pointer after an edit cue keeps joined and spaced corrections alike", () => {
+  for (const edit of [
+    "change that",
+    "scratch that",
+    "undo that",
+    "change it",
+    "fix those",
+    "redo previous",
+    "undo last",
+  ]) {
+    for (const depths of ["434", "4 3 4"]) {
+      const text = `${edit}, no, ${depths}`;
+      const parsed = parsePhrase(text);
+      assert.equal(parsed.status, "reject", text);
+      assert.equal(needsAiFilter(text, parsed), true, text);
+    }
+  }
+  for (const text of [
+    "that, no, 434",
+    "323 that, no, 434",
+    "buccal it, no, 434",
+    "change that tooth No. 33",
+    "change that No.33",
+    "change that No. 33 um buccal 323",
+    "change that, no, minus two",
+    "fix those, no, three point five",
+    "undo that, no, 304",
+  ])
+    assert.equal(routes(text), false, text);
+});

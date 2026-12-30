@@ -39,6 +39,13 @@ Offline simulations only. Use made-up input and test doubles for speech, windows
 
 - Stephen confirmed both readings in task 1. The on-site checks in 014 and 015 stay blocked and do not prevent offline tests.
 
+- Task 1 accepts complete groups of three depths after a leading “next tooth”, including fillers and bleeding marks. At least three readings must be clear numbers, as in other readings mixed with speech. An extra number could name a tooth. Other numeric labels need an intervening surface word from the same list the optional AI check uses. Keep the # marker even beside digits so the parser sees the label.
+- Task 1 checks for directions before dropping fillers so “moving to” cannot add a 2. The fixed rules and optional AI check share edit words, including replace, correct and erase. Test both key setups with in-memory copies of the Eaglesoft profile. Only the simulated configured copy uses two digits for 10 to 15.
+- Task 1 uses the individual offline tests in place of the page recipe. The standard fast check groups kit tests despite its name, so run the code checks separately.
+- Task 1 review. Use the extra verb forms only to block ambiguous readings. Keep the optional AI edit list unchanged. Check abbreviated and contracted labels for bad numbers without treating every label as a named tooth for AI. Treat a joined tooth number like a number marked with #. Require a clear first depth after “next tooth”.
+- Task 1 second review. Use the previous reading, edit cue or surface to tell a correction from a label. Skip fillers and bleeding marks when looking back. Keep digits attached to No. or Nos. marked as labels. Ignore “no one” only when it stands for nobody and there are no other readings or commands. “Waiting” alone in that context is ordinary speech.
+- Task 1 third review. Share the existing list of pointer words with the parser. Only look past one such word before “no” when an edit or correction word directly precedes it.
+
 ## Review
 
 Pending.

@@ -318,3 +318,266 @@ test("'tooth number' reads the tooth number the same as 'tooth' alone, so a bad 
   );
   assert.equal(parsePhrase("My teeth hurt for three days").status, "ignore");
 });
+
+test("navigation or an edit cancels every run in the phrase", () => {
+  for (const text of [
+    "go to three two three",
+    "go too 323",
+    "go two 3 2 3",
+    "go 2 323",
+    "go to323 then later 434",
+    "goto 323",
+    "go to tooth 5 buccal 323",
+    "pick up from tooth 5 buccal 323",
+    "move to 323",
+    "jump to 323",
+    "change the last three to four three four",
+    "change tooth fourteen to 323",
+    "change tooth three lingual four three four",
+    "323 fix the last one",
+    "323 was wrong",
+    "delete 323",
+    "remove three two three",
+    "323 then go to five then later 434",
+    "323 change the last one then later 434",
+  ])
+    assertStatus(text, "reject");
+});
+
+test("a number label without a clear surface must never become a depth", () => {
+  for (const text of [
+    "tooth three two three",
+    "tooth three three two three",
+    "teeth 5 323",
+    "tooth number fourteen 323",
+    "teeth um number for three two three",
+    "number 5 three two three",
+    "#5 323",
+    "# 14 323",
+    "tooth #3 323",
+    "tooth is five three two three",
+    "tooth 5 is 323",
+    "tooth too 323",
+    "tooth for 323",
+    "tooth 5323",
+    "tooth5 323",
+    "teeth5 323",
+    "number5 323",
+    "tooth number #33 buccal 323",
+    "number 5323",
+    "#5323",
+    "next tooth number 5 323",
+    "next tooth 5 323",
+    "323 tooth 5",
+    "323 tooth 5 then later 434",
+    "323 tooth 5 buccal 434 number 6 323",
+  ])
+    assertStatus(text, "reject");
+});
+
+test("a next-tooth triplet, separated labels and internal sound-alikes stay measurements", () => {
+  assert.deepEqual(accepted("next tooth three two three"), depths(3, 2, 3));
+  assert.deepEqual(accepted("Next tooth, 4 3 4."), depths(4, 3, 4));
+  assert.deepEqual(accepted("teeth 5 lingual 323"), depths(3, 2, 3));
+  assert.deepEqual(accepted("tooth #5 buccal 323"), depths(3, 2, 3));
+  assert.deepEqual(accepted("three for three to four"), depths(3, 4, 3, 2, 4));
+});
+
+test("navigation cannot turn a direction into a depth or leave a later run", () => {
+  for (const text of [
+    "moving to three two three",
+    "moving on to 323",
+    "moving on um to 323",
+    "moving on to323 then later 434",
+    "goto323 then later 434",
+    "next uh to 323",
+    "323 moving um too 434",
+    "switch to three two three",
+    "return to three two three",
+    "going to 323",
+    "next to 323",
+    "on to 323",
+    "resume at tooth 3 buccal three two three",
+    "323 continue from tooth 4 lingual 434",
+    "start at tooth 5 facial 323",
+    "move to the next tooth three two three",
+  ])
+    assertStatus(text, "reject");
+  assertStatus("I'm moving to a new place", "ignore");
+  assert.deepEqual(accepted("moving on three to four"), depths(3, 2, 4));
+  assert.deepEqual(accepted("okay next two three two"), depths(2, 3, 2));
+});
+
+test("a spoken replacement or erasure cancels every run", () => {
+  for (const text of [
+    "replace that three two three",
+    "correct that three two three",
+    "erase that three two three",
+    "323 put four three four",
+    "323 make the last one 434",
+  ])
+    assertStatus(text, "reject");
+});
+
+test("next tooth allows complete groups with fillers and bleeding, never an extra label", () => {
+  assert.deepEqual(
+    accepted("okay next tooth three two three"),
+    depths(3, 2, 3),
+  );
+  assert.deepEqual(
+    accepted("okay next uh tooth three two three"),
+    depths(3, 2, 3),
+  );
+  assert.deepEqual(accepted("next tooth three two three bleeding"), [
+    ...depths(3, 2, 3),
+    { type: "bleeding" },
+  ]);
+  assert.deepEqual(
+    accepted("next tooth three two three, four three two"),
+    depths(3, 2, 3, 4, 3, 2),
+  );
+  assert.deepEqual(accepted("um next tooth 3 bleed 2 and 3 then 434"), [
+    ...depths(3),
+    { type: "bleeding" },
+    ...depths(2, 3, 4, 3, 4),
+  ]);
+  for (const text of [
+    "okay next tooth 5 323 bleeding",
+    "next tooth 5 323 434",
+    "next tooth number 3 2 3",
+    "next tooth #3 2 3",
+    "next tooth 33 2 3",
+    "next tooth three bleeding bleeding two three",
+    "next tooth three two three correct that four three two",
+  ])
+    assertStatus(text, "reject");
+});
+
+test("R1.1 other forms of instructions cancel the whole phrase", () => {
+  for (const text of [
+    "jumping to 323",
+    "jumped to 323",
+    "moved to 323",
+    "switched to 323",
+    "returned to 323",
+    "starting at tooth 5 buccal 323",
+    "resuming at tooth 3 buccal 323",
+    "continuing from tooth 4 lingual 434",
+    "picking up from tooth 5 buccal 323",
+    "323 picked up from tooth 5 buccal 434",
+    "onto 323",
+    "went to 323",
+    "goes to 323",
+    "changing the last one to 323",
+    "changed the last one to 323",
+    "changing tooth 5 buccal to 323",
+    "fixing the last one 323",
+    "323 fixed that then later 434",
+    "making that 323",
+    "putting in 323",
+    "undoing that 323",
+    "redid that 323",
+  ])
+    assertStatus(text, "reject");
+  for (const verb of [
+    "delete",
+    "remove",
+    "replace",
+    "correct",
+    "erase",
+    "scratch",
+    "start",
+    "resume",
+    "continue",
+    "jump",
+    "pick",
+    "switch",
+    "return",
+  ]) {
+    const stem = verb.replace(/e$/, "");
+    for (const ending of ["ing", "ed"])
+      assertStatus(`323 ${stem}${ending} tooth 5 buccal 434`, "reject");
+  }
+});
+
+test("R1.2 contractions, past tense and abbreviations can introduce a label", () => {
+  for (const text of [
+    "tooth's 5 323",
+    "tooth’s five 323",
+    "tooth’s5 323",
+    "teeth were5 323",
+    "No. minus two buccal 323",
+    "No. three point five buccal 323",
+    "No. 33 buccal 323",
+    "323, no. four buccal 434",
+    "teeth’re 5 323",
+    "teeth's 5 323",
+    "tooth was 5 323",
+    "teeth were 5 323",
+    "No. 5 323",
+    "no 5 323",
+    "No.5 323",
+    "No5 323",
+    "Nos. 5 6 323",
+    "323 then tooth No. 5 434",
+    "tooth No. 33 buccal 323",
+    "tooth No. minus two buccal 323",
+    "tooth No. three point five buccal 323",
+    "No. -5 323",
+    "No. 3.5 323",
+    "323, no, four",
+  ])
+    assertStatus(text, "reject");
+  assert.deepEqual(accepted("tooth No. 5 buccal 323"), depths(3, 2, 3));
+  assert.deepEqual(accepted("No. 5 lingual 434"), depths(4, 3, 4));
+  assertStatus("no problem", "ignore");
+});
+
+test("R1.3 joined directions and tooth labels stay distinct from lead-ins", () => {
+  for (const text of [
+    "go2 323",
+    "323 go2 434",
+    "jump2 323",
+    "changing5 323",
+    "onto323 then later 434",
+    "next tooth5 2 3",
+    "okay next tooth12 2 3 then 434",
+  ])
+    assertStatus(text, "reject");
+  assert.deepEqual(accepted("tooth5 buccal 323"), depths(3, 2, 3));
+});
+
+test("R1.4 next tooth needs a clear first depth even for complete groups", () => {
+  for (const word of ["to", "too", "for", "fore", "won", "ate", "tree"])
+    assertStatus(`next tooth ${word} three two three four five`, "reject");
+  assert.deepEqual(
+    accepted("next tooth three to three four for five"),
+    depths(3, 2, 3, 4, 4, 5),
+  );
+});
+
+test("R2.2 ordinary talk about no one stays quiet without hiding chart instructions", () => {
+  for (const text of [
+    "no one is here",
+    "no one told me",
+    "there is no one waiting",
+  ])
+    assertStatus(text, "ignore");
+  for (const text of [
+    "no one point five",
+    "no one 323",
+    "323 no one is here",
+    "there is no one waiting 434",
+    "waiting 323",
+    "change tooth no one",
+    "no 1",
+  ])
+    assertStatus(text, "reject");
+});
+
+test("R2.1 a joined abbreviation between readings stays ambiguous", () => {
+  assertStatus("323 No5 buccal 434", "reject");
+  assertStatus("323 No.5 buccal 434", "reject");
+  assertStatus("oh, no, 434", "reject");
+  assert.deepEqual(accepted("tooth um No.5 buccal 323"), depths(3, 2, 3));
+});

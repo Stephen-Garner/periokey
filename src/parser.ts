@@ -30,7 +30,7 @@ type Token =
       strong: boolean;
     }
   | { kind: "out_of_range"; word: string }
-  | { kind: "filler" }
+  | { kind: "filler"; word: string }
   | { kind: "unknown"; word: string };
 
 const NUMBER_WORDS: Record<string, number> = {
@@ -140,20 +140,95 @@ function lookup<T>(table: Record<string, T>, word: string): T | undefined {
 // why: "-2" and "3.5" are not depths; caught before punctuation is stripped so they never read as 2 or 3 5.
 const SIGNED_OR_DECIMAL = /((?<![a-z0-9])[-+\u2212]\d+(?:\.\d+)?|\d*\.\d+)/;
 
-// why: inside chatter these words mean the speaker is changing what they just said.
-const CORRECTION_WORDS = new Set([
+// why: these words change something already charted, but only count with a number or tooth word nearby, so "see you in three months" never calls the AI.
+export const CORRECTION_CUES = new Set([
   "actually",
+  "change",
+  "instead",
+  "make",
+  "wait",
   "sorry",
   "meant",
   "mean",
-  "instead",
-  "scratch",
-  "redo",
-  "oops",
-  "wait",
-  "correction",
+  "put",
+  "pick",
 ]);
-const CORRECTION_VERBS = new Set(["make", "change"]);
+// why: these words name a chart edit outright, so "that" or "last" is enough chart context.
+export const EDIT_CUES = new Set([
+  "scratch",
+  "undo",
+  "redo",
+  "wrong",
+  "correction",
+  "fix",
+  "delete",
+  "remove",
+  "replace",
+  "correct",
+  "erase",
+]);
+export const POINTER_WORDS = new Set([
+  "that",
+  "last",
+  "it",
+  "previous",
+  "those",
+]);
+// why: a past or ongoing instruction makes the readings unsafe, but does not by itself warrant sending speech to the optional AI check.
+const INSTRUCTION_WORDS = new Set([
+  ...CORRECTION_CUES,
+  ...EDIT_CUES,
+  "oops",
+  "go",
+  "goes",
+  "going",
+  "gone",
+  "went",
+  "goto",
+  "onto",
+  "makes",
+  "making",
+  "made",
+  "puts",
+  "putting",
+  "means",
+  "meaning",
+  "undoes",
+  "undoing",
+  "undid",
+  "undone",
+  "redoes",
+  "redoing",
+  "redid",
+  "redone",
+]);
+for (const verb of [
+  "move",
+  "jump",
+  "switch",
+  "return",
+  "resume",
+  "continue",
+  "start",
+  "pick",
+  "change",
+  "fix",
+  "delete",
+  "remove",
+  "replace",
+  "correct",
+  "erase",
+  "scratch",
+  "wait",
+]) {
+  const stem = verb.replace(/e$/, "");
+  INSTRUCTION_WORDS.add(verb);
+  INSTRUCTION_WORDS.add(verb + (/(ch|x)$/.test(verb) ? "es" : "s"));
+  INSTRUCTION_WORDS.add(stem + "ed");
+  INSTRUCTION_WORDS.add(stem + "ing");
+}
+const NUMBER_LABELS = new Set(["number", "numbers", "no", "nos"]);
+const LABEL_LINKS = new Set(["is", "are", "was", "were", "s", "re"]);
 const NEGATIONS = new Set(["no", "not"]);
 
 // why: "three two three, no, four" changes the depths just said, so typing any part of it would chart the wrong number.
@@ -192,13 +267,21 @@ function tokenizeWord(word: string): Token[] {
   if (OUT_OF_RANGE_WORDS.has(word)) return [{ kind: "out_of_range", word }];
   const command = lookup(COMMANDS, word);
   if (command) return [{ kind: "command", ...command }];
-  if (FILLERS.has(word)) return [{ kind: "filler" }];
+  if (FILLERS.has(word)) return [{ kind: "filler", word }];
   return [{ kind: "unknown", word }];
 }
 
 type Word = { text: string; signedOrDecimal: boolean };
 
 const TOOTH_NAMES = new Set(["tooth", "teeth"]);
+export const SURFACE_WORDS = new Set([
+  "buccal",
+  "lingual",
+  "facial",
+  "palatal",
+  "mesial",
+  "distal",
+]);
 const TEENS: Record<string, number> = {
   sixteen: 16,
   seventeen: 17,
@@ -234,21 +317,58 @@ function wholeNumberAt(
   return value === undefined ? null : { value, text: word.text, length: 1 };
 }
 
-// why: "tooth number sixteen" and "teeth um three" name a tooth like "tooth sixteen"; the AI filter reads the same tooth flag, so the two can never disagree.
-function afterToothPrefix(words: Word[], i: number): boolean {
-  let j = i - 1;
-  let sawNumberWord = false;
-  for (; j >= 0; j--) {
-    const word = words[j];
-    if (!word || word.signedOrDecimal) return false;
-    if (FILLERS.has(word.text)) continue;
-    if (word.text === "number" && !sawNumberWord) {
-      sawNumberWord = true;
+// why: a filler or a bleeding mark can separate the reading from "no". A surface or an edit word can also introduce a correction.
+function spokenCorrection(words: Word[], no: number, start: number): boolean {
+  const replacement = wholeNumberAt(words, start);
+  if (!replacement) return false;
+  let end = start + replacement.length;
+  while (FILLERS.has(words[end]?.text ?? "")) end++;
+  const next = words[end]?.text ?? "";
+  if (next === "point" || SURFACE_WORDS.has(next)) return false;
+
+  for (let i = no - 1; i >= 0; i--) {
+    const word = words[i]?.text ?? "";
+    if (FILLERS.has(word) || lookup(COMMANDS, word)?.command === "bleeding")
       continue;
-    }
-    return TOOTH_NAMES.has(word.text);
+    // why: "change that, no, 434" is an edit, but "that" alone cannot introduce replacement depths.
+    const cue = POINTER_WORDS.has(word) ? (words[i - 1]?.text ?? "") : word;
+    return (
+      wholeNumberAt(words, i) !== null ||
+      SURFACE_WORDS.has(word) ||
+      CORRECTION_CUES.has(cue) ||
+      EDIT_CUES.has(cue)
+    );
   }
   return false;
+}
+
+// why: a bare label or contraction needs the same range and sign checks as a named tooth, but only an explicit tooth number can trigger an AI tooth edit.
+function labelBefore(words: Word[], i: number): "tooth" | "label" | null {
+  let label: "#" | "number" | null = null;
+  let link = false;
+  for (let j = i - 1; j >= 0; j--) {
+    const word = words[j];
+    if (!word || word.signedOrDecimal) break;
+    if (FILLERS.has(word.text)) continue;
+    if (word.text === "#") {
+      label ??= "#";
+      continue;
+    }
+    // why: "actually, no, 434" replaces depths. Keep checking signs, decimals and numbers before a surface as whole labels.
+    if (word.text === "no" && !link && !label && spokenCorrection(words, j, i))
+      break;
+    if (NUMBER_LABELS.has(word.text) && label !== "number") {
+      label = "number";
+      continue;
+    }
+    if (LABEL_LINKS.has(word.text)) {
+      link = true;
+      continue;
+    }
+    if (TOOTH_NAMES.has(word.text)) return link ? "label" : "tooth";
+    break;
+  }
+  return label ? "label" : null;
 }
 
 const SPOKEN_SIGNS = new Set(["minus", "negative"]);
@@ -294,6 +414,7 @@ function splitWords(text: string): Word[] {
   const words: Word[] = [];
   text
     .toLowerCase()
+    .replace(/\b(nos?)\.?(?=\d)/g, "$1 # ")
     .split(SIGNED_OR_DECIMAL)
     .forEach((part, index) => {
       // why: split with a capture group puts each signed or decimal number at an odd index.
@@ -302,8 +423,20 @@ function splitWords(text: string): Word[] {
         return;
       }
       for (const word of part
-        .replace(/[-_]/g, " ")
-        .replace(/[^a-z0-9\s]/g, " ")
+        .replace(/#/g, " # ")
+        .replace(/\b(?:go|on|next)\s+to(?=\d)/g, "$& ")
+        .replace(/\b[a-z]+(?=\d)/g, (prefix) => {
+          // why: "tooth5" is an explicit label, just like "tooth #5", even after "next".
+          if (TOOTH_NAMES.has(prefix)) return prefix + " # ";
+          if (
+            INSTRUCTION_WORDS.has(prefix) ||
+            NUMBER_LABELS.has(prefix) ||
+            LABEL_LINKS.has(prefix)
+          )
+            return prefix + " ";
+          return prefix;
+        })
+        .replace(/[^a-z0-9#\s]/g, " ")
         .split(/\s+/))
         if (word.length > 0) words.push({ text: word, signedOrDecimal: false });
     });
@@ -319,21 +452,24 @@ export function tokenize(text: string): Token[] {
       tokens.push({ kind: "out_of_range", word: current.text });
       continue;
     }
-    const afterTooth = afterToothPrefix(words, i);
-    const signedOrDecimal = afterTooth
-      ? spokenSignedOrDecimalAt(words, i)
-      : null;
+    const label = labelBefore(words, i);
+    const signedOrDecimal = label ? spokenSignedOrDecimalAt(words, i) : null;
     if (signedOrDecimal) {
       tokens.push({ kind: "out_of_range", word: signedOrDecimal.text });
       i += signedOrDecimal.length - 1;
       continue;
     }
     // why: "tooth 33" or "tooth thirty-three" names no tooth; read whole, it is never split into the depths 3 and 3.
-    const whole = afterTooth ? wholeNumberAt(words, i) : null;
+    const whole = label ? wholeNumberAt(words, i) : null;
     if (whole) {
       tokens.push(
         whole.value >= 1 && whole.value <= MAX_TOOTH
-          ? { kind: "number", value: whole.value, strong: true, tooth: true }
+          ? {
+              kind: "number",
+              value: whole.value,
+              strong: true,
+              ...(label === "tooth" ? { tooth: true } : {}),
+            }
           : { kind: "out_of_range", word: whole.text },
       );
       i += whole.length - 1;
@@ -392,6 +528,50 @@ function extractRuns(tokens: Token[]): Action[] {
   return actions;
 }
 
+// why: "moving on" can introduce readings, but in "moving on to", "to" is a direction. Check before dropping fillers or reading "to" as 2.
+function directionInFillers(spoken: Token[]): boolean {
+  let afterNextOrOn = false;
+  for (const [i, token] of spoken.entries()) {
+    if (token.kind === "filler") {
+      if (token.word === "moving") {
+        const next = spoken[i + 1];
+        if (next?.kind !== "filler" || next.word !== "on") return true;
+      }
+      if (token.word === "next" || token.word === "on") afterNextOrOn = true;
+      continue;
+    }
+    if (
+      afterNextOrOn &&
+      token.kind === "number" &&
+      !token.strong &&
+      token.value === 2
+    )
+      return true;
+    afterNextOrOn = false;
+  }
+  return false;
+}
+
+// why: a tooth label can look like a depth even after digit splitting. Only a surface clearly separates the label from the readings.
+function ambiguousInstruction(tokens: Token[]): boolean {
+  return tokens.some((token, i) => {
+    if (token.kind !== "unknown") return false;
+    const next = tokens[i + 1];
+    if (INSTRUCTION_WORDS.has(token.word)) return true;
+    if (
+      !TOOTH_NAMES.has(token.word) &&
+      !NUMBER_LABELS.has(token.word) &&
+      token.word !== "#"
+    )
+      return false;
+    if (next?.kind === "unknown") return LABEL_LINKS.has(next.word);
+    if (next?.kind === "out_of_range") return true;
+    if (next?.kind !== "number") return false;
+    const separator = tokens[i + 2];
+    return separator?.kind !== "unknown" || !SURFACE_WORDS.has(separator.word);
+  });
+}
+
 // why: a depth run inside chatter types only when nothing else in the phrase could change its meaning (INV-1).
 function chatterHazard(tokens: Token[]): string | null {
   if (negatedDepths(tokens)) return "a correction must be said again plainly";
@@ -421,16 +601,6 @@ function chatterHazard(tokens: Token[]): string | null {
       next.command === "bleeding"
     )
       return "bleeding said twice in a row";
-    if (token?.kind === "unknown") {
-      if (CORRECTION_WORDS.has(token.word))
-        return "a correction must be said again plainly";
-      if (
-        CORRECTION_VERBS.has(token.word) &&
-        next?.kind === "unknown" &&
-        (next.word === "that" || next.word === "it")
-      )
-        return "a correction must be said again plainly";
-    }
   }
   return null;
 }
@@ -444,9 +614,57 @@ function tooManyDepths(actions: Action[]): ParseResult | null {
   };
 }
 
+// why: "next tooth" introduces complete three-site groups. An extra number could be a tooth label. Bleeding marks do not count as sites.
+function nextToothGroups(spoken: Token[], tokens: Token[]): boolean {
+  const first = tokens[0];
+  if (first?.kind !== "unknown" || first.word !== "tooth") return false;
+  const firstDepth = tokens[1];
+  if (firstDepth?.kind !== "number" || !firstDepth.strong) return false;
+  const leadIn = spoken.slice(0, spoken.indexOf(first));
+  if (!leadIn.some((token) => token.kind === "filler" && token.word === "next"))
+    return false;
+  let depths = 0;
+  let strong = 0;
+  for (const token of tokens.slice(1)) {
+    if (isDepth(token)) {
+      depths++;
+      if (token.strong) strong++;
+    } else if (token.kind !== "command" || token.command !== "bleeding")
+      return false;
+  }
+  return strong >= MIN_RUN_IN_CHATTER && depths % 3 === 0;
+}
+
 export function parsePhrase(text: string): ParseResult {
-  const tokens = tokenize(text).filter((token) => token.kind !== "filler");
+  const spoken = tokenize(text);
+  const tokens = spoken.filter((token) => token.kind !== "filler");
   if (tokens.length === 0) return { status: "ignore" };
+
+  // why: "no one" can mean nobody, even with "waiting". Keep extra numbers, commands and chart words visible.
+  const direction = directionInFillers(spoken);
+  if (/\bno\s+one\b/i.test(text) && !direction) {
+    const cues = tokens.filter(
+      (token) =>
+        token.kind !== "unknown" ||
+        TOOTH_NAMES.has(token.word) ||
+        SURFACE_WORDS.has(token.word) ||
+        (token.word !== "waiting" && INSTRUCTION_WORDS.has(token.word)),
+    );
+    if (cues.length === 1 && cues[0]?.kind === "number" && cues[0].value === 1)
+      return { status: "ignore" };
+  }
+
+  if (nextToothGroups(spoken, tokens)) tokens.shift();
+  const hasNumber = tokens.some(
+    (t) => t.kind === "out_of_range" || (t.kind === "number" && t.strong),
+  );
+  if (direction || (hasNumber && ambiguousInstruction(tokens))) {
+    if (!hasNumber) return { status: "ignore" };
+    return {
+      status: "reject",
+      reason: "say the depths again without instructions or labels",
+    };
+  }
 
   if (tokens.some((token) => token.kind === "unknown")) {
     const actions = extractRuns(tokens);
