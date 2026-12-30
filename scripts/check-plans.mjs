@@ -35,12 +35,12 @@
 //   extraLeadOnly          more lead-only paths, added to the defaults (a path ending in "/" means the whole folder)
 //   lineLimits             { "file": maxLines } for files every agent reads every time (added to the defaults;
 //                          a file listed here and in the defaults uses your number)
-//   sameModelReviewSlices  slice ids the owner allowed to be built and reviewed by the same model
+//   sameModelReviewSlices  no longer needed: any slice may be (REV-2). Still read, so older settings stay valid
 //   emDashSkipDirs         folders whose Markdown may contain em dashes (for example copied outside text)
 //   models                 { "headAgent": ["tool/model-id", ...], "builder": "tool/model-id", "reviewer": "tool/model-id" }
-//                          the one place the project's models are written. The reviewer must differ from the
-//                          builder. It may share a head agent's model; that head agent then never edits code on
-//                          a branch it sends to review (REV-2). Ids compare without Antigravity's thinking level.
+//                          the one place the project's models are written. The reviewer may be the builder's
+//                          model or a head agent's; a different one is the usual pick (REV-2). Ids compare
+//                          without Antigravity's thinking level.
 //   checks                 the project's own checks, run by scripts/merge-pr.mjs: a list of
 //                          { "name": "test", "run": "pnpm test", "slot": true }. "slot": true means the command
 //                          is a full test run and must hold the machine's test slot while it runs.
@@ -346,12 +346,6 @@ export function mergeConfig(raw) {
   for (const [k, v] of [['builder', builder], ['reviewer', reviewer]]) {
     if (typeof v !== 'string' || (v && !modelOf(v))) bad(`"models.${k}" must look like tool/model-id, or "" if not chosen yet`);
   }
-  if (reviewer) {
-    const r = modelOf(reviewer);
-    // The reviewer may share a head agent's model: that head agent then never edits code (REV-2).
-    if (builder && modelOf(builder) === r) bad(`"models.reviewer" and "models.builder" are both the model "${r}"; the reviewer must be a different model`);
-  }
-
   const names = new Set();
   config.checks.forEach((check, i) => {
     const where = `"checks" entry ${i + 1}`;
@@ -595,19 +589,10 @@ export function validatePlan(text, file, folder, config = DEFAULT_CONFIG) {
   const { status, builder, reviewer } = header;
   const needsBuilder = ['in_progress', 'in_review', 'parked', 'done'].includes(status);
   const needsReviewer = ['in_review', 'done'].includes(status);
-  const sameModelAllowed = config.sameModelReviewSlices.includes(header.id);
   if (needsBuilder && !builder) err(`status is "${status}" but "builder" is empty`);
   if (needsReviewer && !reviewer) err(`status is "${status}" but "reviewer" is empty`);
-  if (builder && reviewer && modelOf(builder) && modelOf(builder) === modelOf(reviewer) && !sameModelAllowed) {
-    err(`builder and reviewer are both the model "${modelOf(builder)}"; the reviewer must be a different model, not just a different tool`);
-  }
-  // A head agent's model may review only when the settings name it the reviewer: that head agent then
-  // edits no code (REV-2). Checked only while the slice is live: finished plans are not re-judged.
-  const headModels = (config.models?.headAgent ?? []).map(modelOf);
-  const namedReviewer = config.models?.reviewer ? modelOf(config.models.reviewer) : null;
-  if (LIVE_STATUSES.includes(status) && typeof reviewer === 'string' && modelOf(reviewer) && headModels.includes(modelOf(reviewer)) && modelOf(reviewer) !== namedReviewer && !sameModelAllowed) {
-    err(`reviewer is the model "${modelOf(reviewer)}", which is also a head agent model but not models.reviewer (${CONFIG_FILE}); a head agent model may review only when the settings name it the reviewer (REV-2)`);
-  }
+  // Builder and reviewer may be the same model (REV-2). That the reviewer is a separate, fresh session
+  // is checked from its session record, in scripts/receipt.mjs.
 
   // The new plan fields: their values are checked whenever a plan has them; checkNewPlans requires them.
   const { invariants, owns } = header;
@@ -1346,12 +1331,10 @@ export function countInbox(text) {
 // The event log (scripts/events.mjs writes it): one JSON object per line, in the repo's shared git folder.
 export const EVENTS_NAME = 'kit-events.jsonl';
 
-// How many asks for Stephen are open in the event log's text: an "ask" event is open until an "answer"
-// event names its id (data.ask). A line is skipped as scripts/events.mjs skips it: not valid JSON, not an
-// object, no text type, or a time that is not text that reads as a time.
-export function countOpenAsks(text) {
-  const asks = new Set();
-  const answered = new Set();
+// The events in the log's text, oldest first; the file's order breaks a tie. A line is skipped as scripts/events.mjs skips it: not valid
+// JSON, not an object, no text type, or a time that is not text that reads as a time.
+export function parseEvents(text) {
+  const events = [];
   for (const line of String(text).split('\n')) {
     let e;
     try {
@@ -1359,7 +1342,60 @@ export function countOpenAsks(text) {
     } catch {
       continue;
     }
-    if (!e || typeof e !== 'object' || Array.isArray(e) || typeof e.type !== 'string' || typeof e.at !== 'string' || Number.isNaN(Date.parse(e.at))) continue;
+    if (e && typeof e === 'object' && !Array.isArray(e) && typeof e.type === 'string' && typeof e.at === 'string' && !Number.isNaN(Date.parse(e.at))) events.push(e);
+  }
+  return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+// The state each event type puts a task in. A task with no event is "todo".
+export const TASK_STATE = Object.freeze({ 'task-started': 'doing', 'task-done': 'done', 'task-dropped': 'dropped' });
+
+// tasks: [{ n, title }] from parseTasks. events: oldest first. Returns [{ n, title, state, at }]:
+// the state of a task is its newest event for this slice; at is that event's time, or null.
+// An event loaded from an old plan file (scripts/backfill.mjs) counts like any other; its row also
+// carries backfilled: true and dateOnly: true, so the dashboard can say where it came from.
+export function taskStates(tasks, events, slice) {
+  const newest = new Map();
+  for (const e of events || []) {
+    if (e.slice === slice && e.type in TASK_STATE) newest.set(Number(e.data?.task), e);
+  }
+  return tasks.map((t) => {
+    const e = newest.get(t.n);
+    const old = e?.data?.backfilled === true ? { backfilled: true, ...(e.data.dateOnly === true ? { dateOnly: true } : {}) } : {};
+    return { n: t.n, title: t.title, state: e ? TASK_STATE[e.type] : 'todo', at: e ? e.at : null, ...old };
+  });
+}
+
+// What the log says about a live slice that has no build branch ahead of the base:
+//   { done, total, next, merged, waiting }. total leaves out dropped tasks. next: the first task not done.
+//   merged: the time of its newest code merge, or null. waiting: every task is recorded as done and each one
+//   is proven to be on the base, so what is left is a screen check or a review, not building.
+// Proof for a task: its recorded commit is on the base (onBase: true or false, or null when git does not know
+// the commit). With no such answer it needs a later code merge of the very branch it was finished on, build or
+// lead. Only a task with no recorded commit, finished off a build branch, needs none: a check by the head agent.
+export function sliceProgress({ slice, tasks, events, buildPrefix = 'build/', onBase = () => null }) {
+  const states = taskStates(tasks, events, slice).filter((t) => t.state !== 'dropped');
+  const open = states.filter((t) => t.state !== 'done');
+  const merges = events.filter((e) => e.type === 'pr-merged' && e.slice === slice && e.data?.tier !== 'paperwork');
+  const newest = (list) => list.reduce((a, e) => (a === null || Date.parse(e.at) > Date.parse(a) ? e.at : a), null);
+  const merged = newest(merges);
+  const proven = (task) => {
+    const e = events.findLast((x) => x.type === 'task-done' && x.slice === slice && Number(x.data?.task) === task.n);
+    const known = e.data?.commit ? onBase(e.data.commit) : null;
+    if (known !== null) return known;
+    const branch = String(e.branch ?? '');
+    return (!e.data?.commit && !branch.startsWith(buildPrefix)) || merges.some((m) => (m.data?.branch ?? m.branch) === branch && Date.parse(m.at) >= Date.parse(e.at));
+  };
+  const waiting = states.length > 0 && open.length === 0 && merged !== null && states.every(proven);
+  return { done: states.length - open.length, total: states.length, next: open[0]?.n ?? null, merged, waiting };
+}
+
+// How many asks for Stephen are open in the event log's text: an "ask" event is open until an "answer"
+// event names its id (data.ask).
+export function countOpenAsks(text) {
+  const asks = new Set();
+  const answered = new Set();
+  for (const e of parseEvents(text)) {
     if (e.type === 'ask' && typeof e.id === 'string') asks.add(e.id);
     if (e.type === 'answer' && typeof e.data?.ask === 'string') answered.add(e.data.ask);
   }
@@ -1385,7 +1421,9 @@ export function firstUnplannedRow(roadmapText) {
 //   plans     [{ path, file, header }] (header may be null for a plan that could not be read)
 //   order     plan paths in roadmap order
 //   branches  [{ name, ahead }]: remote branches not merged into the base, with commits ahead of it
-export function buildStatus({ plans, order = [], branches = [], config = DEFAULT_CONFIG }) {
+//   events    the event log (parseEvents): which tasks are done and what merged. A plan's tasks: plans[].tasks
+//   onBase    commit -> is it on the base branch? (sliceProgress)
+export function buildStatus({ plans, order = [], branches = [], config = DEFAULT_CONFIG, events = [], onBase }) {
   const readable = plans.filter((p) => p.header && Number.isInteger(p.header.id));
   const byId = new Map(readable.map((p) => [p.header.id, p]));
   const byPath = new Map(readable.map((p) => [p.path, p]));
@@ -1396,7 +1434,9 @@ export function buildStatus({ plans, order = [], branches = [], config = DEFAULT
     .sort((a, b) => a.header.id - b.header.id)
     .map((p) => {
       const builds = branches.filter((b) => b.name.startsWith(`${config.buildPrefix}${num(p)}-`) && b.ahead > 0);
-      return { slice: num(p), path: p.path, status: p.header.status, branches: builds, stalled: LIVE_STATUSES.includes(p.header.status) && builds.length === 0 };
+      const idle = LIVE_STATUSES.includes(p.header.status) && builds.length === 0;
+      const progress = idle ? sliceProgress({ slice: p.header.id, tasks: p.tasks ?? [], events, buildPrefix: config.buildPrefix, onBase }) : null;
+      return { slice: num(p), path: p.path, status: p.header.status, branches: builds, stalled: idle && !progress.waiting, progress };
     });
 
   const waiting = [];
@@ -1425,7 +1465,7 @@ const ago = (minutes) => (minutes < 120 ? `${minutes} minute${minutes === 1 ? ''
 //   base      { ref, commit, behind } or null    lastPush  { ref, subject, minutes } or null
 //   inbox     { review, decided } or null        unplanned a roadmap row, or null
 //   asks      { open, note } or null: open asks for Stephen in the event log; note says why the count is 0
-export function formatStatus({ report, config = DEFAULT_CONFIG, base = null, lastPush = null, inbox = null, asks = null, unplanned = null, notes = [] }) {
+export function formatStatus({ report, config = DEFAULT_CONFIG, base = null, lastPush = null, inbox = null, asks = null, unplanned = null, notes = [], now = Date.now() }) {
   const lines = [];
   if (!base) lines.push(`Base: not found (looked for ${config.remote}/${config.baseBranch} and ${config.baseBranch})`);
   else lines.push(`Base: ${base.ref} at ${base.commit}${base.behind > 0 ? `. Your checkout is ${base.behind} commit${base.behind === 1 ? '' : 's'} behind it: start from ${base.ref}` : ''}`);
@@ -1436,7 +1476,14 @@ export function formatStatus({ report, config = DEFAULT_CONFIG, base = null, las
   lines.push(`Live slices: ${report.live.length || 'none'}`);
   for (const s of report.live) {
     const builds = s.branches.map((b) => `${b.name} (+${b.ahead})`).join(', ');
-    const note = s.stalled ? 'STALLED: no build branch ahead of the base. Finish it first, or start its builder' : builds;
+    const p = s.progress;
+    let note = builds;
+    if (p?.waiting) note = `MERGED, waiting for a screen check or review: all ${p.total} task${p.total === 1 ? '' : 's'} done, last code merged ${ago(Math.max(0, Math.round((now - Date.parse(p.merged)) / 60000)))} ago. Do that check, then close the slice`;
+    else if (s.stalled) {
+      const count = p?.done ? ` ${p.done} of ${p.total} tasks done.` : '';
+      const what = p?.done && p.next ? `Start the builder for task ${p.next}` : p?.done ? 'Every task is recorded as done, but not every one is proven to have merged: look for its branch' : 'Finish it first, or start its builder';
+      note = `STALLED: no build branch ahead of the base.${count} ${what}`;
+    }
     lines.push(`  ${s.slice} ${s.status}  ${s.path}${note ? `  ${note}` : ''}`);
   }
   lines.push(report.next ? `Next free slice: ${report.next.slice}  ${report.next.path}` : `Next free slice: none, ${report.why}`);
@@ -1693,25 +1740,30 @@ function statusFacts(repo, config, fetch) {
   return { base, branches, lastPush, notes };
 }
 
-// Open asks in this repo's event log: { open, note }. A missing or unreadable log counts as 0, with a note.
-function readOpenAsks(repo) {
+// This repo's event log: { open, events, note }. A missing or unreadable log counts as empty, with a note.
+function readEventLog(repo) {
   let file;
   try {
     file = resolve(repo, gitRun(repo, ['rev-parse', '--git-common-dir']).trim(), EVENTS_NAME);
   } catch {
-    return { open: 0, note: 'no git folder here, so no event log to read' };
+    return { open: 0, events: [], note: 'no git folder here, so no event log to read' };
   }
-  if (!existsSync(file)) return { open: 0, note: 'no event log yet' };
+  if (!existsSync(file)) return { open: 0, events: [], note: 'no event log yet' };
   try {
-    return { open: countOpenAsks(readFileSync(file, 'utf8')), note: null };
+    const text = readFileSync(file, 'utf8');
+    return { open: countOpenAsks(text), events: parseEvents(text), note: null };
   } catch (e) {
-    return { open: 0, note: `the event log could not be read: ${e.message}` };
+    return { open: 0, events: [], note: `the event log could not be read: ${e.message}` };
   }
 }
 
 function printStatus(repo, fetch) {
   const config = loadConfig(repo);
-  const plans = listPlans(repo, config).map((plan) => ({ ...plan, header: parsePlan(readFileSync(join(repo, plan.path), 'utf8')).header }));
+  const plans = listPlans(repo, config).map((plan) => {
+    const text = readFileSync(join(repo, plan.path), 'utf8');
+    return { ...plan, header: parsePlan(text).header, tasks: parseTasks(text) };
+  });
+  const log = readEventLog(repo);
   const readText = (p) => (existsSync(join(repo, p)) ? readFileSync(join(repo, p), 'utf8') : null);
   const roadmap = readText(config.roadmap);
   const inboxText = readText(config.inbox);
@@ -1721,11 +1773,15 @@ function printStatus(repo, fetch) {
     notes.push(`Note: ${INVARIANTS_FILE} has no line "${INVARIANTS_MARKER}", so the checker does not read it. Add the line once its table has the columns Id, Rule, Area, Check, State.`);
   }
   const order = roadmap === null ? [] : roadmapLinks(roadmap, config.roadmap);
-  const report = buildStatus({ plans, order, branches, config });
+  const onBase = (commit) => {
+    if (!base || !/^[0-9a-f]{40,64}$/.test(commit) || !gitOk(repo, ['cat-file', '-e', `${commit}^{commit}`])) return null;
+    return gitOk(repo, ['merge-base', '--is-ancestor', commit, base.ref]);
+  };
+  const report = buildStatus({ plans, order, branches, config, events: log.events, onBase });
   const lines = formatStatus({
     report, config, base, lastPush, notes,
     inbox: inboxText === null ? null : countInbox(inboxText),
-    asks: readOpenAsks(repo),
+    asks: log,
     unplanned: roadmap === null ? null : firstUnplannedRow(roadmap),
   });
   console.log(lines.join('\n'));

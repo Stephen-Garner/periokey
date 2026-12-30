@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_GRACE_REVIEW_ROUND, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_TASK_REVIEW_ROUNDS, OPTIONAL_FIELDS, RECEIPT_DIR, RECHECK_HEAD, REV6_WARN_ROUND, approvals, archivedSessionPath, baseReceiptSlicesFromGit, branchSlice, buildReceipt, checkReceipts, checkReviewRoundCaps, checkWeakenings, countBranchReceipts, countSliceReceipts, countTaskReceipts, evaluateGraceRound, formatFingerprints, neededCommits, normalizeTaskId, parseSession, receiptMatches, receiptPath, readSessionFile, recheckLinks, formatRoundException, reviewCapAsk, roundKey, sliceRounds, splitRoundExceptions, subjectSlice, verifyReceiptRecord } from './receipt.mjs';
+import { DEFAULT_GRACE_REVIEW_ROUND, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_TASK_REVIEW_ROUNDS, OPTIONAL_FIELDS, RECEIPT_DIR, RECHECK_HEAD, REV6_WARN_ROUND, approvals, archivedSessionPath, baseReceiptSlicesFromGit, branchSlice, buildReceipt, checkReceipts, checkReviewRoundCaps, checkWeakenings, countBranchReceipts, countSliceReceipts, countTaskReceipts, evaluateGraceRound, formatFingerprints, neededCommits, normalizeTaskId, sessionStart, parseSession, receiptMatches, receiptPath, readSessionFile, recheckLinks, formatRoundException, reviewCapAsk, roundKey, sliceRounds, splitRoundExceptions, subjectSlice, verifyReceiptRecord } from './receipt.mjs';
 import { findingsFor } from './findings.mjs';
 import { listAsks } from './ask.mjs';
 import { readEvents } from './events.mjs';
@@ -391,13 +391,13 @@ test('neededCommits: code commits and hand-resolved merges; docs, receipts, and 
 const MODELS = { builder: 'claude/claude-opus-5-5', headAgent: ['claude/claude-opus-5-5', 'codex/gpt-6-astra'], reviewer: 'codex/gpt-6.1-sol' };
 
 // A branch with one code commit that touched a protected test, plus a receipt committed for it.
-function reviewed({ model = 'gpt-6.1-sol', verdict = 'approve', rulings } = {}) {
+function reviewed({ model = 'gpt-6.1-sol', verdict = 'approve', rulings, at = TS } = {}) {
   const r = repo();
   commitFile(r.work, 'scripts/a.test.mjs', '// a test, edited\n', 'Edit a test');
   commitFile(r.work, 'src/app.js', 'export const one = 11;\n', 'Change app');
   const list = need(r, 'origin/main').list;
   const session = join(r.dir, 'reviewer.jsonl');
-  writeFileSync(session, codexRecord({ model, output: formatFingerprints(list), text: reply({ verdict, rulings }) }));
+  writeFileSync(session, codexRecord({ model, output: formatFingerprints(list), text: reply({ verdict, rulings }) }).replaceAll(TS, at));
   const receipt = buildReceipt(readFileSync(session, 'utf8'), session);
   commitFile(r.work, receiptPath(receipt), `${JSON.stringify(receipt, null, 2)}\n`, 'Receipt');
   const check = () => checkReceipts({ baseRef: 'origin/main', tip: 'HEAD', git: r.run, models: MODELS, isPaperwork: PAPER, protectedTests: GUARDED });
@@ -415,13 +415,13 @@ test('checkReceipts: an approving receipt from another model, ruling on each pro
   } finally { r.cleanup(); }
 });
 
-test('checkReceipts: a receipt from the builder\'s or a head agent\'s model, or "changes needed", covers nothing', () => {
-  for (const [opts, note] of [[{ model: 'claude-opus-5-5' }, /builder's or a head agent's model/], [{ model: 'gpt-6-astra' }, /builder's or a head agent's model/], [{ verdict: 'changes needed' }, null]]) {
+test('checkReceipts: a session of the builder\'s or a head agent\'s model that began before the code, or "changes needed", covers nothing', () => {
+  for (const [opts, note] of [[{ model: 'claude-opus-5-5' }, /same model as the builder or a head agent; not counted: its session began before commit/], [{ model: 'gpt-6-astra' }, /same model as the builder or a head agent; not counted: its session began before commit/], [{ verdict: 'changes needed' }, null]]) {
     const r = reviewed(opts);
     try {
       const out = r.check();
       assert.deepEqual(out.uncovered.map((u) => u.subject), ['Edit a test', 'Change app'], JSON.stringify(opts));
-      assert.match(out.uncovered[0].why, /no approving receipt from a model other than the builder's and the head agent's/);
+      assert.match(out.uncovered[0].why, /no approving receipt from a fresh reviewer/);
       if (note) assert.match(out.notes.join('\n'), note);
     } finally { r.cleanup(); }
   }
@@ -648,14 +648,14 @@ test('checkWeakenings: the old words count the same: "still guards" allows, "wea
   } finally { r.cleanup(); }
 });
 
-test('checkWeakenings: a ruling by the builder\'s or a head agent\'s model never counts', () => {
+test('checkWeakenings: a ruling by a session of the builder\'s or a head agent\'s model that began before the change never counts', () => {
   for (const model of ['claude-opus-5-5', 'gpt-6-astra']) {
     const r = ruledOn([{ model, rulings: ALLOW_BOTH }]);
     try {
       const [first] = r.check().rulings;
       assert.equal(first.ruling, null, model);
       assert.equal(first.ruledBy, null);
-      assert.match(first.why, new RegExp(`the only ruling is by ${model}, the model that built the change or a head agent's; a different model must rule`));
+      assert.match(first.why, new RegExp(`the only ruling is by ${model}, the same model as the builder or a head agent, and its session began before commit .*; a fresh reviewer must rule`));
     } finally { r.cleanup(); }
   }
 });
@@ -993,7 +993,7 @@ test('approvals: a "changes needed" round, the builder\'s own model, and a recei
   try {
     const out = own.counted();
     assert.deepEqual(out.usable, []);
-    assert.match(out.notes.join('\n'), /written by claude-opus-5-5, the builder's or a head agent's model; not counted/);
+    assert.match(out.notes.join('\n'), /written by claude-opus-5-5, the same model as the builder or a head agent; not counted/);
   } finally { own.cleanup(); }
   for (const edit of [{ level: 'deep' }, { security: 'clear' }, { checklist: [{ id: 'CL-3', answer: 'ok' }] }, { counts: { important: 0, nit: 0, preExisting: 0 } }]) {
     const r = reviewedFully({ count: 'COUNT: 1 important, 0 nit, 0 pre-existing', level: 'LEVEL: standard', security: '', checklist: [] });
@@ -3092,27 +3092,81 @@ test('5.5.16 R2.2: on a branch with no slice number, make reports slice 3\'s own
   );
 });
 
-// ---------- The reviewer may share a head agent model (5.5.17) ----------
+// ---------- Any model may review, in a session of its own (REV-2) ----------
 
-test('the receipt gates: a head agent model counts only as models.reviewer in every version; a builder model never counts, at any thinking level', () => {
-  const NEON_LEADS = { builder: 'claude/claude-opus-5-5', headAgent: ['antigravity/gemini-4-neon'], reviewer: 'antigravity/gemini-4-neon' };
-  const NEON_BUILDS = { builder: 'antigravity/gemini-4-neon', headAgent: ['claude/claude-opus-5-5'], reviewer: 'codex/gpt-6.1-sol' };
-  const ASTRA_REVIEWS = { ...NEON_LEADS, reviewer: 'codex/gpt-6.1-sol' };
+const LATER = '2099-01-01T00:00:00.000Z'; // after every commit these tests make
+
+test('the receipt gates: a fresh session on the builder\'s or a head agent\'s model counts; one that began before the code does not', () => {
+  for (const model of ['claude-opus-5-5', 'gpt-6-astra']) {
+    const fresh = reviewed({ model, at: LATER });
+    try {
+      const out = fresh.check();
+      assert.deepEqual(out.uncovered, [], `${model}: a fresh reviewer covers every commit`);
+      assert.match(out.notes.join('\n'), /same model as the builder or a head agent; counted, since its session began after the code was written/);
+    } finally { fresh.cleanup(); }
+    const w = ruledOn([{ model, at: LATER, rulings: ALLOW_BOTH }]);
+    try {
+      assert.deepEqual(w.check().rulings.map((x) => [x.ruling, x.ruledBy]), [['allowed', model], ['allowed', model]]);
+    } finally { w.cleanup(); }
+  }
+});
+
+test('the receipt gates: the start is the oldest time in the record, so a resumed or copied conversation cannot pass as fresh', () => {
+  const r = reviewed({ model: 'claude-opus-5-5', at: LATER });
+  try {
+    assert.deepEqual(r.check().uncovered, []);
+    writeFileSync(r.session, `${JSON.stringify({ type: 'event_msg', timestamp: TS, payload: { type: 'user_message', message: 'an older turn' } })}\n${readFileSync(r.session, 'utf8')}`);
+    const out = r.check();
+    assert.equal(out.uncovered.length, 2);
+    assert.match(out.notes.join('\n'), /its session began before commit [0-9a-f]{7} was written, or within the same second, so it may be the author/);
+  } finally { r.cleanup(); }
+  assert.equal(sessionStart(codexRecord()), Date.parse(TS));
+  assert.equal(sessionStart(claudeRecord()), Date.parse(TS));
+  assert.equal(sessionStart(agRecord()), Date.parse('2026-12-09T23:40:00Z'));
+  assert.ok(Number.isNaN(sessionStart('{"type":"x"}\nnot json')));
+});
+
+test('the receipt gates: with a shared model, a session with no times, or a reviewed commit git no longer has, does not count', () => {
+  const r = reviewed({ model: 'claude-opus-5-5', at: LATER });
+  try {
+    const gate = (run) => checkReceipts({ baseRef: 'origin/main', tip: 'HEAD', git: run, models: MODELS, isPaperwork: PAPER, protectedTests: GUARDED });
+    const gone = gate((args, input) => (args[0] === 'show' && args.includes('--format=%ct') ? { code: 128, stdout: '', stderr: 'bad object' } : r.run(args, input)));
+    assert.equal(gone.uncovered.length, 2);
+    assert.match(gone.notes.join('\n'), /is gone, so nothing proves it began after that commit/);
+  } finally { r.cleanup(); }
+  const undated = reviewed({ model: 'claude-opus-5-5', at: 'no time' });
+  try {
+    assert.equal(undated.check().uncovered.length, 2);
+    assert.match(undated.check().notes.join('\n'), /does not say when it began/);
+  } finally { undated.cleanup(); }
+});
+
+test('the receipt gates: a session begun in the commit\'s own second does not count; one begun in the next second does', () => {
+  const r = reviewed({ model: 'claude-opus-5-5', at: LATER });
+  try {
+    const at = Date.parse(LATER);
+    const gate = (offset) => checkReceipts({ baseRef: 'origin/main', tip: 'HEAD', models: MODELS, isPaperwork: PAPER, protectedTests: GUARDED,
+      git: (args, input) => (args[0] === 'show' && args.includes('--format=%ct') ? { code: 0, stdout: `${(at + offset) / 1000}\n`, stderr: '' } : r.run(args, input)) }).uncovered.length;
+    assert.deepEqual([gate(0), gate(-1000), gate(1000)], [2, 0, 2]);
+  } finally { r.cleanup(); }
+  const partway = reviewed({ model: 'claude-opus-5-5', at: '2099-01-01T00:00:00.100Z' });
+  try {
+    const git = (args, input) => (args[0] === 'show' && args.includes('--format=%ct') ? { code: 0, stdout: `${Date.parse(LATER) / 1000}\n`, stderr: '' } : partway.run(args, input));
+    assert.equal(checkReceipts({ baseRef: 'origin/main', tip: 'HEAD', git, models: MODELS, isPaperwork: PAPER, protectedTests: GUARDED }).uncovered.length, 2, '100 ms into the same second');
+  } finally { partway.cleanup(); }
+});
+
+test('the receipt gates: a model nobody names as a writer needs no start time, as before', () => {
+  const undated = reviewed({ model: 'gemini-4-neon-high', at: 'no time' });
+  try {
+    assert.deepEqual(undated.check().uncovered, [], 'its record has no time at all, and it still counts');
+  } finally { undated.cleanup(); }
   const r = reviewed({ model: 'gemini-4-neon-high' });
   try {
     const gate = (models) => checkReceipts({ baseRef: 'origin/main', tip: 'HEAD', git: r.run, models, isPaperwork: PAPER, protectedTests: GUARDED });
-    assert.deepEqual(gate(NEON_LEADS).uncovered, [], 'the head agent model is the reviewer: its receipt covers');
-    assert.deepEqual(gate([NEON_LEADS, NEON_LEADS]).uncovered, [], 'the reviewer in both versions');
-    assert.equal(gate(ASTRA_REVIEWS).uncovered.length, 2, 'a head agent model that is not the reviewer still covers nothing');
-    assert.equal(gate([NEON_LEADS, ASTRA_REVIEWS]).uncovered.length, 2, 'a branch cannot make a head agent the reviewer for its own merge');
-    assert.equal(gate(NEON_BUILDS).uncovered.length, 2, 'the builder "gemini-4-neon" is "gemini-4-neon-high" too');
-    assert.equal(gate([NEON_LEADS, NEON_BUILDS]).uncovered.length, 2, 'a builder in either version never counts, even as the other version\'s reviewer');
-    assert.match(gate(NEON_BUILDS).notes.join('\n'), /written by gemini-4-neon-high, the builder's or a head agent's model; not counted/);
+    assert.deepEqual(gate(MODELS).uncovered, []);
+    const NEON = { ...MODELS, builder: 'antigravity/gemini-4-neon' };
+    assert.equal(gate(NEON).uncovered.length, 2, 'the builder "gemini-4-neon" is "gemini-4-neon-high" too');
+    assert.equal(gate([MODELS, NEON]).uncovered.length, 2, 'a writer in either version is checked, so a branch cannot rename it away');
   } finally { r.cleanup(); }
-  const w = ruledOn([{ model: 'gemini-4-neon-medium', rulings: ALLOW_BOTH }]);
-  try {
-    assert.deepEqual(w.check([W1, W2], NEON_LEADS).rulings.map((x) => x.ruling), ['allowed', 'allowed']);
-    assert.deepEqual(w.check([W1, W2], [NEON_LEADS, ASTRA_REVIEWS]).rulings.map((x) => x.ruling), [null, null]);
-    assert.deepEqual(w.check([W1, W2], NEON_BUILDS).rulings.map((x) => x.ruling), [null, null]);
-  } finally { w.cleanup(); }
 });

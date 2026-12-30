@@ -1,0 +1,1 @@
+- R1.1 Important: intended: Stephen asked for this on 2026-12-30, in every project: "it doesn't matter which model is reviewing or writing the code". docs/project-rules.md now says so, and keeps PerioKey's pair and fix rule as the default.

@@ -32,7 +32,7 @@ Your message names the last reviewed commit and the earlier findings' note. Two 
 
 ## How to work
 
-- Work alone (CORE-6), in one run. If your model wrote code on this branch, stop and say so (CORE-5).
+- Work alone (CORE-6), in one run. If you wrote code on this branch in this session, stop and say so (CORE-5).
 - Report only what you can reproduce: install dependencies the locked way; run the slice's test files one by one, in the foreground (CORE-11, CORE-12). Say what you skipped (CORE-8). Stop anything you started (CORE-13).
 
 ## Reply in exactly this shape

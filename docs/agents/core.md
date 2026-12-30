@@ -10,7 +10,7 @@ A role is the job one agent does in one thread. If nobody gave you a role, you a
 |---|---|---|---|---|
 | Head agent | Stephen, or the previous head agent in the loop | Lead-only files, plan headers and Review sections, small review fixes | Big feature code; work in the project root | `docs/agents/head-agent.md` |
 | Builder | Head agent | Its own code and tests, plus three sections of its plan | Lead-only files, merging, asking Stephen | `docs/agents/builder.md` |
-| Reviewer | Head agent | Nothing | Seeing the builder's chat; checking its own model's code | `docs/agents/reviewer.md` |
+| Reviewer | Head agent | Nothing | Seeing the builder's chat; checking code its own session wrote | `docs/agents/reviewer.md` |
 | Research worker | Head agent, on a question a plan or Stephen raised | One research note | Code, lead-only files, deciding for Stephen | `docs/agents/researcher.md` |
 
 Kinds of head agent, all under the head agent guide:
@@ -43,7 +43,7 @@ Stephen also picks the models, approves designs when `AGENTS.md` says so, adds t
 2. **CORE-2. Your own worktree.** Every agent works in its own worktree, head agents included. The project root is Stephen's: never edit, commit, or switch branches there.
 3. **CORE-3. Lead-only files.** Only the head agent changes plan headers, the Review section of plans, and the lead-only paths (the list is `leadOnlyPaths` in `scripts/check-plans.mjs`, plus `extraLeadOnly` in the settings). The checker blocks everyone else.
 4. **CORE-4. Branch names carry the rules.** Head agents work on `lead/short-name`. Builders work on `build/NNN-short-name` and change only their own code and tests, plus the Decision log in their own plan and their own slice's plan log (in an older plan with no `log` field, also its Progress log and Notes for the lead). Research workers work on `research/YYYY-MM-DD-topic` and change only their note. Any other branch name gets the strictest rules.
-5. **CORE-5. Done means reviewed.** A slice is `done` only after the checks pass and a fresh, blind reviewer approves. The reviewer's model wrote no code on the branch: never the builder's, and the head agent's only if it edits no code there (REV-2).
+5. **CORE-5. Done means reviewed.** A slice is `done` only after the checks pass and a fresh, blind reviewer approves. The reviewer's session wrote no code on the branch; its model may be any (REV-2).
 6. **CORE-6. Workers work alone.** A worker never starts another thread or worker, and never asks Stephen anything. It picks the simplest choice that meets the plan, logs it, and keeps going. A question that changes what gets built goes in the plan log, and the worker stops.
 7. **CORE-7. Point, don't paste.** Each fact lives in one place. Briefs and docs name the file to read; they do not copy its text.
 8. **CORE-8. Fail loud.** Never say "done" or "tests pass" if anything was skipped. Say what was skipped and why.
@@ -60,6 +60,6 @@ Stephen also picks the models, approves designs when `AGENTS.md` says so, adds t
 
 ## What the checker enforces
 
-`scripts/check-plans.mjs` runs before every commit (a git hook) and inside the merge script. It blocks: a lead-only file changed from a branch that is not `lead/`; a build branch whose plan has not started; a `done` slice with no review line or with unchecked boxes; a reviewer on a model that wrote code; a broken roadmap link; an em dash; an edited managed file; and unknown settings. For a branch that is not `lead/`, the merge script uses the checker and the settings as they exist on the base branch, so a branch cannot weaken its own check.
+`scripts/check-plans.mjs` runs before every commit (a git hook) and inside the merge script. It blocks: a lead-only file changed from a branch that is not `lead/`; a build branch whose plan has not started; a `done` slice with no review line or with unchecked boxes; a slice in review with no reviewer named; a broken roadmap link; an em dash; an edited managed file; and unknown settings. For a branch that is not `lead/`, the merge script uses the checker and the settings as they exist on the base branch, so a branch cannot weaken its own check.
 
 It catches honest mistakes. It is not a lock against an agent set on getting around it, which is why the head agent still reads the list of changed files before a merge (`docs/agents/reviews.md`).

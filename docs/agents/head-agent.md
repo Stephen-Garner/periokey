@@ -6,7 +6,7 @@ You are the head agent: the project lead. You plan, hand out tasks, check work, 
 
 1. `docs/agents/core.md`
 2. `docs/project-rules.md`
-3. `docs/handoff.md` and `docs/awaiting-decisions.md`
+3. `docs/handoff.md`, and `docs/awaiting-decisions.md` with `node scripts/inbox.mjs`
 
 ## The slice, in one picture
 
@@ -16,7 +16,7 @@ flowchart TD
   B --> C[Thread record draft, then opening pull request: plan and claim]
   C --> D[Fresh builder for one task]
   D --> E[Fast checks yourself]
-  E --> F[Fresh reviewer, different model]
+  E --> F[Fresh blind reviewer]
   F -->|changes needed| G[Fix small ones yourself, or a new builder]
   G --> E
   F -->|approve| H[Merge script: full checks, then merge]
@@ -30,10 +30,10 @@ A slice needs two paperwork pull requests, the opening and the closing, plus one
 ## Start of a thread
 
 1. Work in your own worktree, on a new lead branch: `git fetch -q origin && git switch -c lead/short-name origin/main`.
-2. Run `node scripts/check-plans.mjs --status` (slices, open branches, open asks, the last push), then `node ~/dev/starter-kit/dashboard/build.mjs --project . --alerts`. Act on each alert line.
-3. Apply anything under "Decided, to apply" in `docs/awaiting-decisions.md` first.
-4. A **stalled slice** (live, but no open build branch) comes first: finish it.
-5. Tell Stephen in five lines or fewer: where things stand, what you propose, what is blocked. In the loop, write that in your thread record instead.
+2. Run `node scripts/check-plans.mjs --status`, then `node ~/dev/starter-kit/dashboard/build.mjs --project . --alerts`. Act on each alert line.
+3. Apply "Decided, to apply" first. Then search it for your slice: `docs/agents/procedures/inbox.md`.
+4. Finish a slice marked **STALLED** first. One marked **MERGED** needs only its check.
+5. Tell Stephen in five lines or fewer: where things stand, what you propose, what is blocked. In the loop, write it in your thread record.
 
 ## Picking work: the gates
 
@@ -54,7 +54,7 @@ Skip a slice that fails a gate and take the next that passes.
 | Open | Open your thread record as a draft. Then one pull request, merged before any builder starts: the plan, the roadmap row, `in_progress`, and the models. | `docs/agents/procedures/plan-a-slice.md` |
 | Hand out | One fresh worker per task, in its own worktree, with a four-line message. | `docs/agents/procedures/hand-out-a-task.md` |
 | Check | When a builder reports done, run the fast checks yourself: `node scripts/merge-pr.mjs --check --fast`, plus the test files the plan lists. A report does not count. | `docs/agents/reviews.md` |
-| Review | Set `in_review`. Fresh reviewer on a different model. Fix small findings yourself, unless the reviewer shares your model; larger ones go to a new builder; every re-check is a new reviewer. | `docs/agents/reviews.md` |
+| Review | Set `in_review`. Fresh reviewer, on a different model when you can (REV-2). Fix small findings yourself; larger ones go to a new builder; every re-check is a new reviewer. | `docs/agents/reviews.md` |
 | Merge | `node scripts/merge-pr.mjs <number> --wait 240` (a code change waits for a busy test slot in the same command). It merges the base in, runs the full checks once, posts the results, and merges. | `docs/agents/procedures/merge.md` |
 | Close | Review line, `done`, plan moved, handoff and inbox rewritten. One pull request. Then cleanup, the next thread, and your thread record last. | `docs/agents/procedures/close-a-slice.md` |
 
