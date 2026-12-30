@@ -14,6 +14,7 @@ Rules, traps, and procedures only this project has. Anything this project does d
 
 - 2026-11-24: **The head agent never fixes review findings itself.** Every fix, however small, goes to a fresh builder. Why: the head agent's model must never review or write code its own reviewer checks (CORE-5).
 - Build with `codex/gpt-6.3-astra` (`reasoningEffort: "high"`, `serviceTier: "priority"`). Review blind in a fresh `antigravity/gemini-4-neon` thread (`thought_level: "high"` or `"xhigh"`). Neon coordinates at high effort. Astra is the backup. The head agent never edits code on builder branches. Send every fix to a fresh Astra builder. Keep `features.testReasons` in `"observe"` mode.
+- **Any model may review (Stephen, 2026-12-30, kit 5.6.0).** The rule checker no longer refuses the same model for building and reviewing. The model pair above stays the default here, and so does its rule on who fixes findings, which comes before the general one in `docs/agents/reviews.md`. Name another reviewer in a plan only when Stephen asks for it, always in a separate fresh session (REV-2).
 - 2026-11-24: **No real dental software for agents.** Agents test in practice mode, with unit/Rust tests, and on Windows CI (`windows-latest`). Real Eaglesoft typing is checked by a person on-site (README, "At the dental office").
 - 2026-12-04: **Scheduled loop monitor (per Stephen).** An automated T3 Code scheduled task monitors the loop every 25 minutes under the strict stop and recovery caps in `docs/decisions/003-loop-monitoring.md`.
 
