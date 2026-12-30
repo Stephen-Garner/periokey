@@ -1,0 +1,57 @@
+{
+  "task": "kit-5-6-0",
+  "verdict": "approve",
+  "model": "gpt-6.3-astra",
+  "tool": "codex",
+  "at": "2026-12-30T23:01:23.535Z",
+  "session": "/Users/stephengarner/.codex/archived_sessions/rollout-2026-12-30T16-00-31-01a2c92f-0422-7861-8f61-82eb668705e4.jsonl",
+  "fingerprints": [
+    {
+      "fingerprint": "2c3df7c99cc987dd8558b5a0fc50d6af7a531e59",
+      "commit": "6ef7d48d5c5f158fc3062620cde2d3914119b8b2"
+    }
+  ],
+  "protectedTests": [
+    {
+      "file": "scripts/cases.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/check-plans.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/merge-pr.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/receipt.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/run-file.test.mjs",
+      "ruling": "allowed"
+    },
+    {
+      "file": "scripts/token-ledger.test.mjs",
+      "ruling": "allowed"
+    }
+  ],
+  "weakenings": [
+    "12c42b225ae2",
+    "6d900cc5fbf4",
+    "969f605bff12",
+    "ea03ebe26d2f",
+    "f73993bc32f5"
+  ],
+  "counts": {
+    "important": 0,
+    "nit": 0,
+    "preExisting": 0
+  },
+  "level": "standard",
+  "recheck": {
+    "receipt": "docs/receipts/kit-5-6-0-4b931c61.json",
+    "uncovered": []
+  }
+}
